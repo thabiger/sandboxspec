@@ -28,6 +28,8 @@ def test_resolve_python_and_golang_templates(repo_root: Path) -> None:
     python = guest.resolve_template(repo_root, "python")
     assert python.order == ["base", "python"]
     assert "python3" in python.packages
+    base = guest.resolve_template(repo_root, "base")
+    assert any("update-alternatives" in " ".join(recipe["argv"]) for recipe in base.recipes)
     golang = guest.resolve_template(repo_root, "golang")
     assert golang.order == ["base", "golang"]
     assert "golang-go" in golang.packages

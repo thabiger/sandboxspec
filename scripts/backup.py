@@ -34,7 +34,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             "  host-generated manifest, SHA-256 hashes and archive safety validation",
         ]
     )
-    digest = cli.plan_hash(plan.backup_id, args.project, body)
+    digest = cli.plan_hash(
+        args.project,
+        plan.sandbox.id,
+        plan.workspace,
+        str(plan.session_count),
+        body,
+    )
     cli.print_plan("Backup plan", body, digest=digest)
     cli.require_confirmation(
         digest=digest,

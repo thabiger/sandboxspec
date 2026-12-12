@@ -142,17 +142,18 @@ def test_policy_apply_requires_confirmation() -> None:
         policy.apply_policy(FakeRunner(), policy.PolicyPlan(sandbox="demo-api"), confirmed=False)
 
 
-def test_check_network_parser() -> None:
+def test_check_network_parser_deny_exit_status() -> None:
     runner = FakeRunner(
         lambda argv, _kwargs: result(
             argv,
+            1,
             stdout=json.dumps(
                 {
                     "allowed": False,
                     "target": "openrouter.ai:443",
                     "context": "sandbox:demo-api",
                     "rule": "default-deny",
-                    "reason": "no allow",
+                    "reason": "Denied by local rule",
                 }
             ),
         )
@@ -161,7 +162,36 @@ def test_check_network_parser() -> None:
     assert check.allowed is False and check.decision == "deny"
 
 
-def test_native_rule_protocol_mismatch() -> None:
+def test_matching_owned_rule_ids_handles_scoped_origin() -> None:
+    rules = policy.load_native_rules(
+        FakeRunner(
+            lambda argv, _kwargs: result(
+                argv,
+                stdout=json.dumps(
+                    policy_payload(
+                        [
+                            native_rule(
+                                "scoped-owned",
+                                "deny",
+                                "opencode.ai:443",
+                                origin="scoped",
+                                editable=True,
+                            ),
+                            native_rule(
+                                "kit-rule",
+                                "allow",
+                                "opencode.ai:443",
+                                origin="scoped",
+                                editable=False,
+                            ),
+                        ]
+                    )
+                ),
+            )
+        )
+    )
+    desired = ComposedRules(denies=[NetworkRule("opencode.ai:443", "deny")])
+    assert policy.matching_owned_rule_ids(rules, desired, "demo-api") == ["scoped-owned"]
     rule = NativeRule(
         id="r",
         name="r",

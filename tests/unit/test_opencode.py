@@ -57,6 +57,23 @@ def test_merge_arrays_replace_and_objects_merge() -> None:
     assert opencode.merge_json(base, override) == {"a": {"b": 1, "c": [3]}, "d": [2]}
 
 
+def test_deploy_config_normalizes_guest_ownership(tmp_path: Path) -> None:
+    composed = tmp_path / "opencode.json"
+    composed.write_text('{"$schema": "https://opencode.ai/config.json"}', encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def handler(argv: list[str], _kwargs: dict):
+        calls.append(argv)
+        if "cat" in argv:
+            return result(argv, stdout='{"$schema": "https://opencode.ai/config.json"}')
+        return result(argv)
+
+    opencode.deploy_config(FakeRunner(handler), "demo-api", composed, confirmed=True)
+    chown = next(call for call in calls if "chown" in call)
+    assert "-u" in chown and "root" in chown
+    assert "agent:agent" in chown
+
+
 def test_session_list_and_export(tmp_path: Path) -> None:
     def handler(argv: list[str], _kwargs: dict):
         if "session" in argv and "list" in argv:

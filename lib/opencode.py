@@ -115,6 +115,10 @@ def deploy_config(
     copy_result = runner.run(["sbx", "cp", str(composed_path), f"{sandbox}:{guest_path}"])
     if copy_result.returncode != 0:
         raise ConflictError(f"native file copy failed: {redact_text(copy_result.stderr)}")
+    # `sbx cp` can preserve a host-side owner that is not the guest agent user.
+    # Normalize ownership and mode before reading back as the agent user.
+    run_guest(runner, sandbox, ["chown", "agent:agent", guest_path], user="root")
+    run_guest(runner, sandbox, ["chmod", "600", guest_path], user="root")
     read_back = run_guest(runner, sandbox, ["cat", guest_path])
     if read_back.returncode != 0:
         raise ConflictError("could not read back deployed OpenCode config")

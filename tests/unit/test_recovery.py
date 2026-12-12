@@ -35,6 +35,12 @@ def test_valid_archive_passes(tmp_path: Path) -> None:
     assert members[0].name == "workspace/a.txt"
 
 
+def test_archive_root_entry_is_allowed(tmp_path: Path) -> None:
+    archive = _tar(tmp_path / "root.tar.gz", [(tarfile.TarInfo("."), b"")])
+    members = recovery.validate_archive(archive, max_uncompressed_gib=1)
+    assert members[0].name == "."
+
+
 @pytest.mark.parametrize("name", ["../evil", "/etc/passwd", "workspace/../../evil"])
 def test_traversal_and_absolute_entries_rejected(tmp_path: Path, name: str) -> None:
     archive = _tar(tmp_path / "bad.tar.gz", [_file(name)])

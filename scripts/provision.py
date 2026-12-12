@@ -141,6 +141,14 @@ def _plan_body(context: ProjectContext) -> tuple[str, str]:
         native_output,
         policy.format_policy_plan(policy_plan),
         opencode_json,
+        json.dumps(
+            {
+                "packages": context.template.packages,
+                "checks": context.template.checks,
+                "recipes": context.template.recipes,
+            },
+            sort_keys=True,
+        ),
         "".join(f"{issue.code}:{issue.message}" for issue in context.security_issues),
     )
     return "\n".join(lines), digest
@@ -201,6 +209,7 @@ def _write_receipt(
     policy_result: policy.PolicyApplyResult | None,
     bootstrap: guest.BootstrapResult | None,
     status: str,
+    adopted_rule_ids: Sequence[str] = (),
 ) -> None:
     opencode_hash = config.file_sha256_str(json.dumps(context.opencode_config, indent=2, sort_keys=True))
     receipt = {
@@ -215,8 +224,13 @@ def _write_receipt(
         },
         "sandbox": {"name": context.project["name"], "id": sandbox_id},
         "policy": {
-            "owned_rule_ids": (policy_result.added_rule_ids if policy_result else [])
-            or (context.receipt or {}).get("policy", {}).get("owned_rule_ids", []),
+            "owned_rule_ids": sorted(
+                {
+                    *((context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])),
+                    *(policy_result.added_rule_ids if policy_result else []),
+                    *adopted_rule_ids,
+                }
+            ),
             "revoked_rule_ids": policy_result.revoked_rule_ids if policy_result else [],
         },
         "template": {
@@ -241,7 +255,13 @@ def _write_receipt(
     context.state.write_receipt(context.project["name"], receipt)
 
 
-def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
+def main_apply(
+    project_name: str,
+    *,
+    confirm_hash: str | None = None,
+    native_plan_approved: bool = False,
+    resume: bool = False,
+) -> int:
     context = load_context(project_name)
     body, digest = _plan_body(context)
     cli.print_plan("Project provisioning plan", body, digest=digest)
@@ -259,15 +279,24 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
     _preflight_baseline(context)
     _disk_preflight(context)
     existing = environment.find_sandbox(context.runner, context.project["name"])
-    if existing is not None:
+    if existing is not None and not resume:
         raise ConflictError(
             f"sandbox {project_name!r} already exists; use `make apply PROJECT={project_name}` "
-            "for reconciliation or remove it explicitly"
+            "for reconciliation, or `--resume` to finish commissioning an interrupted create"
         )
+    if existing is None and resume:
+        raise ConflictError(f"cannot resume: sandbox {project_name!r} does not exist")
     with context.state.lock(f"project-{project_name}"):
-        context.state.journal("provision.start", {"project": project_name})
+        context.state.journal("provision.start", {"project": project_name, "resume": resume})
         try:
-            environment.create_environment(context.runner, context.files, project_name, confirmed=True)
+            if not resume:
+                environment.create_environment(
+                    context.runner,
+                    context.files,
+                    project_name,
+                    confirmed=True,
+                    native_plan_approved=native_plan_approved,
+                )
             info = environment.inspect_sandbox(context.runner, project_name)
             environment.assert_project_identity(info, context.project)
             native_rules = _native_rules(context)
@@ -279,6 +308,12 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
                 if policy_plan.operations
                 else None
             )
+            native_after_policy = (
+                policy_result.native_rules if policy_result else policy.load_native_rules(context.runner)
+            )
+            adopted_rule_ids: list[str] = []
+            if resume and context.receipt is None:
+                adopted_rule_ids = policy.matching_owned_rule_ids(native_after_policy, context.composed, project_name)
             bootstrap = guest.bootstrap_guest(context.runner, project_name, context.template, confirmed=True)
             _init_workspace(context)
             _deploy_config(context)
@@ -292,7 +327,8 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
                 sandbox_id=info.id,
                 policy_result=policy_result,
                 bootstrap=bootstrap,
-                status="commissioned-offline-reviewed",
+                status="commissioned",
+                adopted_rule_ids=adopted_rule_ids,
             )
             context.state.journal("provision.complete", {"project": project_name, "sandbox_id": info.id})
             print(f"\nProvisioned {project_name} ({info.id}).")
@@ -310,10 +346,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="provision.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--confirm-hash")
+    parser.add_argument(
+        "--native-plan-approved",
+        action="store_true",
+        help="pass --force to the reviewed native env create plan (requires --confirm-hash)",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="finish commissioning an existing interruptedly-created sandbox",
+    )
     args = parser.parse_args(argv)
     if not args.project:
         raise Cancelled("PROJECT is required (for example: make provision PROJECT=demo-api)")
-    return main_apply(args.project, confirm_hash=args.confirm_hash)
+    if args.native_plan_approved and not args.confirm_hash:
+        raise Cancelled("--native-plan-approved requires --confirm-hash for the reviewed plan")
+    return main_apply(
+        args.project,
+        confirm_hash=args.confirm_hash,
+        native_plan_approved=args.native_plan_approved,
+        resume=args.resume,
+    )
 
 
 if __name__ == "__main__":

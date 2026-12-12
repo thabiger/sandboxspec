@@ -33,6 +33,18 @@
    not a dependency.
 8. The reference guest has a managed service on guest port 49374; the protected
    reference is not upgraded or mutated by this repository.
+9. `sbx policy check` returns exit status **1** for a denied request while still
+   printing valid JSON. Verification parses the JSON regardless of that expected
+   exit status.
+10. Sandbox-scoped local rules report `origin: "scoped"` (kit rules are also
+    scoped but have `editable: false`). Ownership and drift logic distinguishes
+    editable scoped rules from kit/global rules.
+11. `sbx cp` can create a root-owned guest file; composite deployment explicitly
+    chowns/chmods the OpenCode JSON to the guest `agent` user.
+12. `sbx secret set-custom` cannot copy an existing custom secret to a new scope
+    without the value. Rescoping is an interactive operator step; see
+    `docs/network-and-secrets.md`.
+
 
 ## Not yet verified live
 

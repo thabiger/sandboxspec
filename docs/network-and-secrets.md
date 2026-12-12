@@ -72,3 +72,31 @@ For local-only projects, deny hosted inference routes and verify with
 (`allow_hosted_data_transfer: true`), a project-scoped credential and approved
 routes. Hosted Go remains blocked until the installed provider ID, auth workflow
 and endpoints are verified live.
+
+### Rescoping an existing custom secret (operator-run)
+
+Native `sbx v0.56.0` cannot copy an existing custom secret to another scope
+without re-entering the value. `sbx secret set-custom --sandbox example-sandbox
+--placeholder <existing>` prompts for the secret value and fails under
+`--no-input`. Do not extract the value from native storage or paste it into
+automation, chat or logs.
+
+The safe operator procedure is:
+
+```bash
+sbx secret ls --json   # inspect scope, target and placeholder metadata
+# 1. create the sandbox-scoped credential, entering the value interactively:
+sbx secret set-custom --sandbox example-sandbox --host opencode.ai --env OPENCODE_API_KEY
+# 2. verify it is scoped to example-sandbox and still works there
+sbx secret ls --json
+sbx inspect example-sandbox
+# 3. only then remove the global mapping:
+sbx secret rm --placeholder <global-placeholder>
+# rerun make verify for every local-only project
+```
+
+Until this migration is completed, local-only projects must have effective
+sandbox-scoped denies and must not rely on the global credential. A deny is the
+enforceable control; the placeholder may still be present in an already-created
+sandbox.
+

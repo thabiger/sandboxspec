@@ -118,6 +118,8 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
             raise ConflictError(
                 "effective policy verification failed:\n" + "\n".join(violation.reason for violation in violations)
             )
+        native_after = policy_result.native_rules if policy_result else policy.load_native_rules(context.runner)
+        adopted_rule_ids = policy.matching_owned_rule_ids(native_after, context.composed, project_name)
         receipt = dict(context.receipt or {})
         receipt.update(
             {
@@ -135,6 +137,7 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
                         {
                             *((context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])),
                             *(policy_result.added_rule_ids if policy_result else []),
+                            *adopted_rule_ids,
                         }
                         - set(policy_result.revoked_rule_ids if policy_result else [])
                     )

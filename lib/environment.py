@@ -327,6 +327,7 @@ def create_environment(
     name: str,
     *,
     confirmed: bool,
+    native_plan_approved: bool = False,
 ) -> None:
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a sandbox")
@@ -339,8 +340,12 @@ def create_environment(
         "--name",
         name,
         "--skip-host-commands",
-        *[str(env.path) for env in files],
     ]
+    if native_plan_approved:
+        # Only after the exact native plan is reviewed and bound to the
+        # automation plan hash. This is never a default.
+        argv.append("--force")
+    argv.extend(str(env.path) for env in files)
     code = runner.run_interactive(argv)
     if code != 0:
         raise ConflictError(f"native environment creation failed with exit status {code}")

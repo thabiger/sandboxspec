@@ -124,6 +124,17 @@ def verify(project_name: str) -> VerifyReport:
             )
         else:
             report.add("effective policy decisions", "PASS", "all desired allow/deny decisions match")
+        expected_owned = policy.matching_owned_rule_ids(native_rules, context.composed, project_name)
+        receipt_owned = set((context.receipt or {}).get("policy", {}).get("owned_rule_ids", []))
+        missing_owned = [rule_id for rule_id in expected_owned if rule_id not in receipt_owned]
+        if missing_owned:
+            report.add(
+                "policy ownership",
+                "FAIL",
+                f"{len(missing_owned)} effective managed rule(s) are absent from the receipt",
+            )
+        else:
+            report.add("policy ownership", "PASS", "all effective managed rules are recorded")
     except Exception as exc:  # noqa: BLE001
         report.add("network policy", "FAIL", redact_text(str(exc)))
     if context.receipt is None:

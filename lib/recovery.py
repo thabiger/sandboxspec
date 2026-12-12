@@ -64,7 +64,7 @@ class BackupResult:
 
 
 def new_backup_id(project: str) -> str:
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()).lower()
     value = f"{project}-{stamp}"
     validate_backup_id(value)
     return value
@@ -108,7 +108,7 @@ def plan_backup(
 
 def format_backup_plan(plan: BackupPlan) -> str:
     lines = [
-        f"Backup plan {plan.backup_id}",
+        "Backup plan (backup ID is generated at apply time)",
         f"  Project: {plan.project}",
         f"  Sandbox: {plan.sandbox.name} ({plan.sandbox.id}), state {plan.sandbox.state}",
         f"  Workspace: {plan.workspace}",
@@ -129,8 +129,10 @@ def _sha256(path: Path) -> str:
 
 
 def _validate_tar_member_name(name: str) -> None:
+    if name in {".", "./"}:
+        return
     path = Path(name)
-    if name.startswith("/") or name.startswith("..") or "/../" in name or name in {".", ".."}:
+    if name.startswith("/") or name.startswith("..") or "/../" in name or name == "..":
         raise BackupError(f"archive entry escapes the workspace: {name!r}")
     if any(part == ".." for part in path.parts):
         raise BackupError(f"archive entry contains ..: {name!r}")

@@ -8,3 +8,13 @@ checks:
   - argv: ["docker", "version"]
   - argv: ["docker", "compose", "version"]
 recommended_profiles: [base, os-packages, opencode, vscode]
+recipes:
+  - argv:
+      - /bin/sh
+      - -c
+      - |
+        if ! command -v vim >/dev/null 2>&1 && [ -x /usr/bin/vim.basic ]; then
+          update-alternatives --install /usr/bin/vim vim /usr/bin/vim.basic 30
+        fi
+    user: root
+    reason: Repair missing Debian vim alternatives when only vim.basic is present

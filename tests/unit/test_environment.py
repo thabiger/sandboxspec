@@ -73,6 +73,25 @@ def test_create_uses_skip_host_commands_and_inspects(repo_root: Path) -> None:
     assert "--force" not in create_call
 
 
+def test_create_uses_native_force_only_when_reviewed(repo_root: Path) -> None:
+    from lib import config
+
+    project = config.load_project(repo_root, "demo-api")
+    files = environment.load_composition(repo_root, project)
+
+    def handler(argv: list[str], _kwargs: dict[str, Any]):
+        if argv[:2] == ["sbx", "ls"]:
+            return result(argv, stdout="[]")
+        if argv[:2] == ["sbx", "inspect"]:
+            return result(argv, stdout=json.dumps(inspect_payload("demo-api")))
+        return result(argv)
+
+    runner = FakeRunner(handler)
+    environment.create_environment(runner, files, "demo-api", confirmed=True, native_plan_approved=True)
+    create_call = next(call for call in runner.calls if call[:3] == ["sbx", "env", "create"])
+    assert "--force" in create_call
+
+
 def test_assert_mountless_rejects_host_and_broad_ports() -> None:
     info = environment.SandboxInfo(
         name="demo-api",

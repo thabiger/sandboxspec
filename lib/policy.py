@@ -80,6 +80,36 @@ class NetworkRule:
         return f"{self.decision} {self.destination}{suffix}"
 
 
+def _split_target(value: str) -> tuple[str, str | None]:
+    normalized = value.strip().lower().rstrip(".")
+    if normalized.startswith("["):
+        end = normalized.find("]")
+        if end < 0:
+            return normalized, None
+        host = normalized[1:end]
+        rest = normalized[end + 1 :]
+        return host, rest[1:] if rest.startswith(":") else None
+    if ":" in normalized:
+        host, port = normalized.rsplit(":", 1)
+        return host, port
+    return normalized, None
+
+
+def destination_covers(deny_destination: str, allow_destination: str) -> bool:
+    deny_host, deny_port = _split_target(deny_destination)
+    allow_host, allow_port = _split_target(allow_destination)
+    if deny_port is not None and allow_port is not None and deny_port != allow_port:
+        return False
+    if deny_host == allow_host:
+        return True
+    if deny_host.startswith("*."):
+        suffix = deny_host[1:]
+        return allow_host.endswith(suffix) and allow_host != suffix[1:]
+    if deny_host.startswith("**."):
+        return allow_host.endswith(deny_host[2:])
+    return False
+
+
 def _rule_from_config(entry: Mapping[str, Any], decision: str) -> NetworkRule:
     query = tuple(sorted((str(key), str(value)) for key, value in (entry.get("query") or {}).items()))
     return NetworkRule(
@@ -157,10 +187,10 @@ def compose_profiles(
             composed.denies.append(rule)
             composed.origins.setdefault(rule.identity(), []).append("project")
 
-    deny_targets = {rule.target_identity() for rule in composed.denies}
+    deny_rules = list(composed.denies)
     kept_allows: list[NetworkRule] = []
     for rule in composed.allows:
-        if rule.target_identity() in deny_targets:
+        if any(destination_covers(deny.destination, rule.destination) for deny in deny_rules):
             composed.suppressed_allows.append(rule)
         else:
             kept_allows.append(rule)
@@ -286,6 +316,7 @@ class PolicyPlan:
     inherited: list[NativeRule] = field(default_factory=list)
     unmanaged: list[NativeRule] = field(default_factory=list)
     suppressed_allows: list[NetworkRule] = field(default_factory=list)
+    overrides: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
 
 
@@ -320,10 +351,20 @@ def plan_policy(
             )
         ]
         if opposite:
-            plan.conflicts.append(
-                f"{rule.display()} conflicts with native rule(s): "
-                + ", ".join(f"{item.id} ({item.origin})" for item in opposite)
-            )
+            inherited_opposite = [
+                item for item in opposite if item.origin in {"kit", "global", "organization"} or not item.editable
+            ]
+            local_opposite = [item for item in opposite if item not in inherited_opposite]
+            if inherited_opposite:
+                plan.overrides.append(
+                    f"{rule.display()} will supersede inherited rule(s): "
+                    + ", ".join(f"{item.id} ({item.origin})" for item in inherited_opposite)
+                )
+            if local_opposite:
+                plan.conflicts.append(
+                    f"{rule.display()} conflicts with editable local rule(s): "
+                    + ", ".join(f"{item.id} ({item.origin})" for item in local_opposite)
+                )
         plan.operations.append(
             PolicyOperation(
                 action="add",
@@ -357,10 +398,14 @@ def plan_policy(
                         ),
                     )
                 )
-        elif native.origin in {"kit", "global", "organization"} or native.scope == "global":
+        elif (
+            native.origin in {"kit", "global", "organization"}
+            or native.scope == "global"
+            or (native.origin == "scoped" and not native.editable)
+        ):
             plan.inherited.append(native)
         elif (
-            native.origin == "local"
+            native.origin in {"local", "scoped"}
             and native.editable
             and not any(native.matches(rule) for rule in desired.all_rules())
         ):
@@ -400,6 +445,10 @@ def format_policy_plan(plan: PolicyPlan) -> str:
         lines.append("  Conflicts requiring review:")
         for conflict in plan.conflicts:
             lines.append(f"    ! {redact_text(conflict)}")
+    if plan.overrides:
+        lines.append("  Explicit denies that supersede inherited/kit allows:")
+        for override in plan.overrides:
+            lines.append(f"    > {redact_text(override)}")
     return "\n".join(lines)
 
 
@@ -458,6 +507,26 @@ def apply_policy(
     return result
 
 
+def matching_owned_rule_ids(
+    native_rules: Sequence[NativeRule],
+    desired: ComposedRules,
+    sandbox: str,
+) -> list[str]:
+    """Return local editable rules that exactly satisfy desired intent.
+
+    This is used only for explicit adoption after an interrupted automation run;
+    it is never called to adopt kit, global, administrator or unknown rules.
+    """
+
+    ids: set[str] = set()
+    for native in native_rules:
+        if native.origin not in {"local", "scoped"} or not native.editable or native.sandbox_id != sandbox:
+            continue
+        if any(native.matches(rule) for rule in desired.all_rules()):
+            ids.add(native.id)
+    return sorted(ids)
+
+
 @dataclass(frozen=True)
 class PolicyCheck:
     target: str
@@ -479,7 +548,9 @@ def check_network(
     if protocol and protocol != "tcp":
         argv.extend(["--protocol", protocol])
     argv.append(target)
-    result = runner.run(argv)
+    result = runner.run(argv, check=False)
+    if not result.stdout.strip():
+        raise CapabilityError(f"policy check failed for {target}: {result.redacted_stderr()}")
     try:
         payload = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
@@ -503,6 +574,13 @@ class PolicyViolation:
     reason: str
 
 
+def _probe_target(destination: str) -> str:
+    host, port = _split_target(destination)
+    if "*" in host:
+        host = host.replace("**", "probe").replace("*", "probe")
+    return f"{host}:{port}" if port else host
+
+
 def verify_policy(
     runner: Runner,
     sandbox: str,
@@ -511,7 +589,7 @@ def verify_policy(
     violations: list[PolicyViolation] = []
     for rule in desired.all_rules():
         protocol = "tcp" if rule.protocol in {"tcp4", "tcp6"} else rule.protocol
-        check = check_network(runner, sandbox, rule.destination, protocol=protocol)
+        check = check_network(runner, sandbox, _probe_target(rule.destination), protocol=protocol)
         expected = rule.decision == "allow"
         if check.allowed != expected:
             violations.append(
