@@ -25,6 +25,8 @@ def _normalize_destination(destination: str) -> str:
 
 @dataclass(frozen=True)
 class NetworkRule:
+    """A desired network allow or deny rule with optional HTTP qualifiers."""
+
     destination: str
     decision: str
     protocol: str = "tcp"
@@ -34,6 +36,7 @@ class NetworkRule:
     reason: str = ""
 
     def identity(self) -> tuple[Any, ...]:
+        """Return the full rule identity used for deduplication."""
         return (
             self.decision,
             _normalize_destination(self.destination),
@@ -44,6 +47,7 @@ class NetworkRule:
         )
 
     def target_identity(self) -> tuple[Any, ...]:
+        """Return the target portion of a rule identity."""
         return (
             _normalize_destination(self.destination),
             self.protocol,
@@ -53,6 +57,7 @@ class NetworkRule:
         )
 
     def native_argv(self, sandbox: str) -> list[str]:
+        """Build the native policy add-command for this rule."""
         argv = ["sbx", "policy", self.decision, "network", "--sandbox", sandbox]
         if self.protocol not in {"tcp", ""}:
             protocol = "tcp" if self.protocol in {"tcp4", "tcp6"} else self.protocol
@@ -67,6 +72,7 @@ class NetworkRule:
         return argv
 
     def display(self) -> str:
+        """Render a compact human-readable rule description."""
         qualifiers = []
         if self.protocol not in {"tcp", ""}:
             qualifiers.append(f"protocol={self.protocol}")
@@ -96,6 +102,7 @@ def _split_target(value: str) -> tuple[str, str | None]:
 
 
 def destination_covers(deny_destination: str, allow_destination: str) -> bool:
+    """Return whether a deny destination covers an allow destination."""
     deny_host, deny_port = _split_target(deny_destination)
     allow_host, allow_port = _split_target(allow_destination)
     if deny_port is not None and allow_port is not None and deny_port != allow_port:
@@ -125,12 +132,15 @@ def _rule_from_config(entry: Mapping[str, Any], decision: str) -> NetworkRule:
 
 @dataclass
 class ComposedRules:
+    """Composed allow and deny rules plus suppression and origin metadata."""
+
     allows: list[NetworkRule] = field(default_factory=list)
     denies: list[NetworkRule] = field(default_factory=list)
     suppressed_allows: list[NetworkRule] = field(default_factory=list)
     origins: dict[tuple[Any, ...], list[str]] = field(default_factory=dict)
 
     def all_rules(self) -> list[NetworkRule]:
+        """Return denies followed by allows for deterministic planning."""
         return [*self.denies, *self.allows]
 
 
@@ -152,6 +162,7 @@ def compose_profiles(
     project_allow: Sequence[Mapping[str, Any]],
     project_deny: Sequence[Mapping[str, Any]],
 ) -> ComposedRules:
+    """Compose profiles and project rules with deny suppression."""
     root = Path(repo_root)
     composed = ComposedRules()
     seen_profiles: set[str] = set()
@@ -200,6 +211,8 @@ def compose_profiles(
 
 @dataclass(frozen=True)
 class NativeRule:
+    """A parsed native policy rule with its native identity and scope."""
+
     id: str
     name: str
     policy_id: str
@@ -228,6 +241,7 @@ class NativeRule:
         return value
 
     def matches(self, rule: NetworkRule) -> bool:
+        """Return whether this native rule satisfies a desired rule."""
         if self.decision != rule.decision:
             return False
         if self.resource_type != "network":
@@ -245,6 +259,7 @@ class NativeRule:
         return not (rule.query and self.query != rule.query)
 
     def applies_to_sandbox(self, sandbox: str) -> bool:
+        """Return whether this native rule applies to a sandbox."""
         if self.applies_to in {"all", "global"} or self.scope == "global":
             return True
         if self.sandbox_id == sandbox:
@@ -253,6 +268,7 @@ class NativeRule:
 
 
 def load_native_rules(runner: Runner) -> list[NativeRule]:
+    """Load native network rules from sbx policy ls JSON."""
     result = runner.run(["sbx", "policy", "ls", "--json"])
     try:
         payload = json.loads(result.stdout)
@@ -301,6 +317,8 @@ def load_native_rules(runner: Runner) -> list[NativeRule]:
 
 @dataclass(frozen=True)
 class PolicyOperation:
+    """One add or revoke operation in a policy plan."""
+
     action: str  # add or revoke
     rule: NetworkRule | None
     native_rule_id: str | None
@@ -310,6 +328,8 @@ class PolicyOperation:
 
 @dataclass
 class PolicyPlan:
+    """Reviewed policy operations plus drift and override observations."""
+
     sandbox: str
     operations: list[PolicyOperation] = field(default_factory=list)
     satisfied: list[NetworkRule] = field(default_factory=list)
@@ -327,6 +347,23 @@ def plan_policy(
     native_rules: Sequence[NativeRule],
     owned_rule_ids: Iterable[str] = (),
 ) -> PolicyPlan:
+    """Compare desired rules to native rules and build a policy plan.
+
+    Desired rules are satisfied only by an exact native decision. Inherited kit
+    or global rules that conflict with a desired deny are reported as overrides;
+    editable local conflicts are reported as blocking conflicts. Rules recorded
+    as owned but no longer desired become revoke operations. Unknown native
+    rules are reported as inherited or unmanaged and are never removed here.
+
+    Args:
+        sandbox: Verified project sandbox name.
+        desired: Composed desired allow/deny rules.
+        native_rules: Parsed native rules.
+        owned_rule_ids: Rule IDs recorded in the project receipt.
+
+    Returns:
+        A reviewed policy plan with operations, drift and override observations.
+    """
     owned = set(owned_rule_ids)
     plan = PolicyPlan(sandbox=sandbox, suppressed_allows=list(desired.suppressed_allows))
     effective = [rule for rule in native_rules if rule.applies_to_sandbox(sandbox)]
@@ -414,6 +451,7 @@ def plan_policy(
 
 
 def format_policy_plan(plan: PolicyPlan) -> str:
+    """Render a policy plan with operations, drift and overrides."""
     lines = [f"Network policy plan for sandbox {plan.sandbox}:"]
     if not plan.operations:
         lines.append("  No managed policy changes.")
@@ -454,6 +492,8 @@ def format_policy_plan(plan: PolicyPlan) -> str:
 
 @dataclass
 class PolicyApplyResult:
+    """Native rule IDs added and revoked by a policy apply."""
+
     added_rule_ids: list[str] = field(default_factory=list)
     revoked_rule_ids: list[str] = field(default_factory=list)
     native_rules: list[NativeRule] = field(default_factory=list)
@@ -465,6 +505,25 @@ def apply_policy(
     *,
     confirmed: bool,
 ) -> PolicyApplyResult:
+    """Apply reviewed policy operations and record resulting rule IDs.
+
+    Revocations run before additions so an opposite managed rule does not block
+    a legitimate change. Native rules are re-read after mutation; only IDs that
+    were actually observed after apply are returned as owned.
+
+    Args:
+        runner: Trusted native command runner.
+        plan: Reviewed policy plan.
+        confirmed: Caller approved the exact reviewed plan.
+
+    Returns:
+        Added and revoked native rule IDs plus post-apply rules.
+
+    Raises:
+        SecurityBlock: Confirmation is missing.
+        ConflictError: Policy conflicts exist or the post-apply state did not
+            converge.
+    """
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before changing network policy")
     if plan.conflicts:
@@ -517,7 +576,6 @@ def matching_owned_rule_ids(
     This is used only for explicit adoption after an interrupted automation run;
     it is never called to adopt kit, global, administrator or unknown rules.
     """
-
     ids: set[str] = set()
     for native in native_rules:
         if native.origin not in {"local", "scoped"} or not native.editable or native.sandbox_id != sandbox:
@@ -529,6 +587,8 @@ def matching_owned_rule_ids(
 
 @dataclass(frozen=True)
 class PolicyCheck:
+    """A read-only native policy decision for one target."""
+
     target: str
     decision: str
     allowed: bool
@@ -544,6 +604,7 @@ def check_network(
     *,
     protocol: str = "tcp",
 ) -> PolicyCheck:
+    """Evaluate a network target with native policy check."""
     argv = ["sbx", "policy", "check", "network", "--sandbox", sandbox, "--json"]
     if protocol and protocol != "tcp":
         argv.extend(["--protocol", protocol])
@@ -569,6 +630,8 @@ def check_network(
 
 @dataclass(frozen=True)
 class PolicyViolation:
+    """A desired rule whose effective native decision differs."""
+
     rule: NetworkRule
     actual: PolicyCheck
     reason: str
@@ -586,6 +649,7 @@ def verify_policy(
     sandbox: str,
     desired: ComposedRules,
 ) -> list[PolicyViolation]:
+    """Verify all desired rules against effective native decisions."""
     violations: list[PolicyViolation] = []
     for rule in desired.all_rules():
         protocol = "tcp" if rule.protocol in {"tcp4", "tcp6"} else rule.protocol

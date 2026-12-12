@@ -28,6 +28,7 @@ def _scan_for_secrets(text: str, where: str) -> None:
 
 
 def merge_json(base: Any, override: Any) -> Any:
+    """Recursively merge JSON objects while arrays and scalars replace."""
     if isinstance(base, dict) and isinstance(override, dict):
         merged = dict(base)
         for key, value in override.items():
@@ -41,7 +42,6 @@ def merge_json(base: Any, override: Any) -> Any:
 
 def managed_config_matches(desired: Any, actual: Any) -> list[str]:
     """Return mismatches for reviewed keys; extra native keys are preserved."""
-
     mismatches: list[str] = []
 
     def walk(expected: Any, observed: Any, path: str) -> None:
@@ -86,6 +86,7 @@ def compose_config(
     platform_endpoint: str,
     inference_mode: str,
 ) -> dict[str, Any]:
+    """Compose and validate native OpenCode JSON files."""
     root = Path(repo_root)
     composed: dict[str, Any] = {}
     for reference in files:
@@ -117,6 +118,7 @@ def compose_config(
 
 
 def write_composed_config(path: str | Path, composed: Mapping[str, Any]) -> Path:
+    """Write a private composed OpenCode JSON file."""
     target = Path(path)
     target.write_text(
         json.dumps(composed, indent=2, sort_keys=True) + "\n",
@@ -133,6 +135,7 @@ def deploy_config(
     *,
     confirmed: bool,
 ) -> GuestCommandResult:
+    """Merge, deploy and ownership-normalize guest OpenCode JSON."""
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before deploying OpenCode config")
     guest_path = "/home/agent/.config/opencode/opencode.json"
@@ -180,6 +183,7 @@ def _session_ids(payload: Any) -> list[str]:
 
 
 def list_sessions(runner: Runner, sandbox: str, directory: str) -> list[str]:
+    """List native OpenCode session IDs for a workspace."""
     result = runner.run(
         [
             "sbx",
@@ -209,6 +213,7 @@ def export_sessions(
     directory: str,
     destination: str | Path,
 ) -> list[str]:
+    """Export native OpenCode sessions into a private directory."""
     target = Path(destination)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     exported: list[str] = []

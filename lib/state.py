@@ -26,6 +26,7 @@ RECEIPT_SCHEMA = 1
 
 
 def default_state_root() -> Path:
+    """Return the default runtime state root outside the repository."""
     override = os.environ.get("AI_WORKSPACE_STATE")
     if override:
         return Path(override).expanduser()
@@ -34,6 +35,7 @@ def default_state_root() -> Path:
 
 @contextlib.contextmanager
 def secure_umask() -> Iterator[None]:
+    """Temporarily set a private process umask."""
     previous = os.umask(0o077)
     try:
         yield
@@ -42,10 +44,12 @@ def secure_umask() -> Iterator[None]:
 
 
 def utc_now() -> str:
+    """Return the current UTC timestamp in ISO-8601 form."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def validate_backup_id(value: str) -> str:
+    """Validate a backup ID suitable for a state directory."""
     if not BACKUP_ID_RE.fullmatch(value):
         raise ConfigError(f"invalid backup id: {value!r}")
     return value
@@ -59,6 +63,7 @@ def _ensure_private_dir(path: Path) -> None:
 
 
 def atomic_write_bytes(path: str | Path, data: bytes, *, mode: int = 0o600) -> None:
+    """Atomically write private bytes with fsync and replace."""
     target = Path(path)
     _ensure_private_dir(target.parent)
     fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
@@ -75,19 +80,23 @@ def atomic_write_bytes(path: str | Path, data: bytes, *, mode: int = 0o600) -> N
 
 
 def atomic_write_text(path: str | Path, text: str, *, mode: int = 0o600) -> None:
+    """Atomically write private UTF-8 text."""
     atomic_write_bytes(path, text.encode("utf-8"), mode=mode)
 
 
 def atomic_write_json(path: str | Path, value: Any, *, mode: int = 0o600) -> None:
+    """Atomically write sorted private JSON."""
     atomic_write_text(path, json.dumps(value, indent=2, sort_keys=True) + "\n", mode=mode)
 
 
 def read_json(path: str | Path) -> Any:
+    """Read a JSON file."""
     with Path(path).open("r", encoding="utf-8") as handle:
         return json.load(handle)
 
 
 def hash_files(paths: Mapping[str, str | Path]) -> dict[str, str]:
+    """Return SHA-256 hashes for a mapping of labels to paths."""
     result: dict[str, str] = {}
     for label, path in sorted(paths.items()):
         digest = hashlib.sha256()
@@ -99,7 +108,10 @@ def hash_files(paths: Mapping[str, str | Path]) -> dict[str, str]:
 
 
 class StateStore:
+    """Private runtime state directories, receipts, evidence and locks."""
+
     def __init__(self, root: str | Path | None = None, *, repo_root: str | Path | None = None) -> None:
+        """Create private state directories, refusing state inside the repository."""
         self.root = Path(root).expanduser().resolve() if root is not None else default_state_root().resolve()
         if repo_root is not None:
             repo = Path(repo_root).resolve()
@@ -111,6 +123,7 @@ class StateStore:
                 _ensure_private_dir(self.root / name)
 
     def path(self, *parts: str) -> Path:
+        """Build a validated path under the state root."""
         path = self.root
         for part in parts:
             if not part or "/" in part or part in {".", ".."}:
@@ -119,11 +132,13 @@ class StateStore:
         return path
 
     def receipt_path(self, project: str) -> Path:
+        """Return the receipt path for a project."""
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,46}[a-z0-9]?", project):
             raise ConfigError(f"invalid project name for receipt: {project!r}")
         return self.path("receipts", f"{project}.json")
 
     def write_receipt(self, project: str, receipt: dict[str, Any]) -> Path:
+        """Atomically write a project receipt."""
         payload = dict(receipt)
         payload.setdefault("schema_version", RECEIPT_SCHEMA)
         payload.setdefault("project", project)
@@ -133,6 +148,7 @@ class StateStore:
         return path
 
     def read_receipt(self, project: str) -> dict[str, Any] | None:
+        """Read a project receipt or return None."""
         path = self.receipt_path(project)
         if not path.exists():
             return None
@@ -142,16 +158,19 @@ class StateStore:
         return value
 
     def evidence_path(self, name: str) -> Path:
+        """Return a validated evidence path."""
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", name):
             raise ConfigError(f"invalid evidence name: {name!r}")
         return self.path("evidence", name)
 
     def write_evidence(self, name: str, value: Any) -> Path:
+        """Atomically write JSON evidence."""
         path = self.evidence_path(name)
         atomic_write_json(path, value)
         return path
 
     def journal(self, event: str, details: Mapping[str, Any]) -> None:
+        """Append one event to the operation journal."""
         line = {"at": utc_now(), "event": str(event), "details": dict(details)}
         path = self.path("journal", "operations.jsonl")
         with path.open("a", encoding="utf-8") as handle:
@@ -165,6 +184,7 @@ class StateStore:
 
     @contextlib.contextmanager
     def lock(self, name: str, *, blocking: bool = True) -> Iterator[None]:
+        """Hold an exclusive advisory lock for a named operation."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,100}", name):
             raise ConfigError(f"invalid lock name: {name!r}")
         path = self.path("locks", f"{name}.lock")
@@ -182,6 +202,8 @@ class StateStore:
 
 @dataclass(frozen=True)
 class BackupIndexEntry:
+    """One complete backup entry in the backup index."""
+
     backup_id: str
     project: str
     path: str
@@ -190,11 +212,15 @@ class BackupIndexEntry:
 
 
 class BackupIndex:
+    """Persistent index of created backups."""
+
     def __init__(self, state: StateStore) -> None:
+        """Bind the backup index to a state store."""
         self.state = state
         self.path = state.path("backups", "index.json")
 
     def load(self) -> list[dict[str, Any]]:
+        """Load backup index entries."""
         if not self.path.exists():
             return []
         value = read_json(self.path)
@@ -203,6 +229,7 @@ class BackupIndex:
         return value
 
     def add(self, entry: Mapping[str, Any]) -> None:
+        """Add or replace a backup index entry."""
         backup_id = validate_backup_id(str(entry.get("backup_id", "")))
         entries = self.load()
         entries = [item for item in entries if item.get("backup_id") != backup_id]
@@ -210,6 +237,7 @@ class BackupIndex:
         atomic_write_json(self.path, entries)
 
     def prune(self, *, retention_count: int) -> list[str]:
+        """Remove old backup directories while retaining the newest entries."""
         entries = self.load()
         complete = [entry for entry in entries if entry.get("complete")]
         if len(complete) <= retention_count:

@@ -12,6 +12,7 @@ from scripts import platform, provision
 
 
 def main() -> int:
+    """Print the reviewed host or project plan."""
     project = cli.project_from_environment()
     if project:
         return provision.main_plan(project)

@@ -18,6 +18,7 @@ from lib.state import utc_now
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run read-only project verification and write evidence."""
     parser = argparse.ArgumentParser(prog="verify.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     args = parser.parse_args(argv)

@@ -54,6 +54,7 @@ def _extract_restore(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Confirm and restore a backup into a new project."""
     parser = argparse.ArgumentParser(prog="restore.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--backup", default=cli.backup_from_environment())

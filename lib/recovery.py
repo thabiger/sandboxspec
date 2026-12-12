@@ -44,6 +44,8 @@ EXCLUDES = (
 
 @dataclass
 class BackupPlan:
+    """Reviewed information for one project backup."""
+
     backup_id: str
     project: str
     sandbox: SandboxInfo
@@ -56,6 +58,8 @@ class BackupPlan:
 
 @dataclass
 class BackupResult:
+    """Completed backup directory and manifest metadata."""
+
     backup_id: str
     directory: Path
     manifest: dict[str, Any]
@@ -64,6 +68,7 @@ class BackupResult:
 
 
 def new_backup_id(project: str) -> str:
+    """Generate a lowercase timestamped backup ID."""
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()).lower()
     value = f"{project}-{stamp}"
     validate_backup_id(value)
@@ -82,6 +87,7 @@ def plan_backup(
     project: Mapping[str, Any],
     backup_id: str | None = None,
 ) -> BackupPlan:
+    """Inspect a project and build a read-only backup plan."""
     info = inspect_sandbox(runner, project["name"])
     assert_mountless(info)
     sessions = 0
@@ -107,6 +113,7 @@ def plan_backup(
 
 
 def format_backup_plan(plan: BackupPlan) -> str:
+    """Render a human-readable backup plan without the volatile ID."""
     lines = [
         "Backup plan (backup ID is generated at apply time)",
         f"  Project: {plan.project}",
@@ -141,6 +148,22 @@ def _validate_tar_member_name(name: str) -> None:
 
 
 def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tarfile.TarInfo]:
+    """Validate a tar archive for traversal, links, special files and size.
+
+    The host-side check is independent of guest claims. It rejects absolute
+    paths, ``..`` components, escaping symlink/hardlink targets, special files,
+    duplicate paths and archives above the uncompressed size limit.
+
+    Args:
+        path: Archive to inspect.
+        max_uncompressed_gib: Maximum allowed uncompressed size in GiB.
+
+    Returns:
+        Validated tar members.
+
+    Raises:
+        BackupError: The archive is missing, malformed or unsafe.
+    """
     archive = Path(path)
     if not archive.is_file():
         raise BackupError(f"backup archive is missing: {archive}")
@@ -217,6 +240,29 @@ def create_backup(
     repo_root: str | Path,
     confirmed: bool,
 ) -> BackupResult:
+    """Create a manifest-backed backup of source, Git state and sessions.
+
+    The workspace is archived inside the guest with reviewed exclusions, copied
+    to private host staging, and validated for traversal, special files, link
+    escapes, duplicates and size before the manifest is finalized. Session
+    export failures are reported; a backup is not marked complete by assumption.
+
+    Args:
+        runner: Trusted native command runner.
+        state: Private runtime state store.
+        project: Validated project composition.
+        files: Loaded native environment layers.
+        platform: Platform backup limits.
+        repo_root: Repository root for absolute configuration hashing.
+        confirmed: Caller approved the backup plan.
+
+    Returns:
+        Completed backup ID, directory, manifest and archive hash.
+
+    Raises:
+        BackupError: Archive, copy or manifest validation failed.
+        SecurityBlock: Confirmation is missing.
+    """
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a backup")
     plan = plan_backup(runner, state=state, project=project)
@@ -314,6 +360,7 @@ def create_backup(
 
 
 def load_manifest(backup_dir: str | Path) -> dict[str, Any]:
+    """Load and schema-check a backup manifest."""
     path = Path(backup_dir) / "manifest.json"
     if not path.is_file():
         raise BackupError(f"backup manifest is missing: {path}")
@@ -327,6 +374,7 @@ def load_manifest(backup_dir: str | Path) -> dict[str, Any]:
 
 
 def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dict[str, Any]:
+    """Validate a backup manifest, archive hash and archive members."""
     directory = Path(backup_dir)
     manifest = load_manifest(directory)
     archive = directory / str(manifest.get("archive", {}).get("path", "backup.tar.gz"))
@@ -342,6 +390,7 @@ def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dic
 
 
 def latest_backup_for_project(state: StateStore, project: str) -> dict[str, Any] | None:
+    """Return the newest complete backup index entry."""
     entries = [
         entry for entry in BackupIndex(state).load() if entry.get("project") == project and entry.get("complete")
     ]

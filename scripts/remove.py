@@ -18,6 +18,7 @@ from lib.state import utc_now
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Confirm and execute backup-gated project removal."""
     parser = argparse.ArgumentParser(prog="remove.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--acknowledge-unverified", action="store_true")

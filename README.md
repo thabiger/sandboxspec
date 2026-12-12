@@ -72,7 +72,8 @@ local inference, Go/Delve, nested builds, hosted inference and a real restore te
 remain operator-run and must not be claimed as passed.
 
 For a guided code tour see `docs/codebase-walkthrough.md`; the engineering review
-and next refactors are in `docs/maintainability-review.md`.
+and next refactors are in `docs/maintainability-review.md`. Contribution and
+documentation rules for agents are in `AGENTS.md`.
 
 See `docs/implementation-status.md` for the evidence record and
 `docs/final-report.md` for the provisional final report.

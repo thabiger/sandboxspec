@@ -23,6 +23,8 @@ SECRET_LIKE_RE = re.compile(
 
 @dataclass(frozen=True)
 class NativeEnvFile:
+    """A validated native sbxenv.yaml file and its digest."""
+
     reference: str
     path: Path
     data: dict[str, Any]
@@ -120,6 +122,7 @@ def _validate_sandbox_options(options: Any) -> None:
 
 
 def validate_native_environment(data: Mapping[str, Any], reference: str) -> None:
+    """Reject unsafe fields in a native environment file."""
     if data.get("schemaVersion") != "1":
         raise SecurityBlock(f'{reference}: schemaVersion must be the string "1"')
     if data.get("agent") != "opencode":
@@ -157,6 +160,7 @@ def validate_native_environment(data: Mapping[str, Any], reference: str) -> None
 
 
 def load_native_env(repo_root: str | Path, reference: str) -> NativeEnvFile:
+    """Load and validate one native environment file."""
     path = config.resolve_repo_path(repo_root, reference, allowed_suffixes=(".yaml", ".yml"))
     data = config.load_yaml(path)
     validate_native_environment(data, reference)
@@ -172,6 +176,7 @@ def load_composition(
     repo_root: str | Path,
     project: Mapping[str, Any],
 ) -> list[NativeEnvFile]:
+    """Load ordered project environment layers and check identity and ports."""
     files = [load_native_env(repo_root, reference) for reference in project["environment"]["files"]]
     names = {env.data.get("name") for env in files if isinstance(env.data.get("name"), str)}
     if any(name != project["name"] for name in names):
@@ -189,6 +194,7 @@ def load_composition(
 
 
 def composition_hashes(files: Sequence[NativeEnvFile]) -> dict[str, str]:
+    """Return reference-to-SHA-256 hashes for native environment files."""
     return {env.reference: env.sha256 for env in files}
 
 
@@ -197,6 +203,7 @@ def plan_environment(
     files: Sequence[NativeEnvFile],
     name: str,
 ) -> tuple[list[str], str]:
+    """Run the read-only native environment plan for explicit files."""
     argv = ["sbx", "env", "plan", "--name", name, *[str(env.path) for env in files]]
     result = runner.run(argv)
     if result.returncode != 0:
@@ -207,6 +214,8 @@ def plan_environment(
 
 @dataclass(frozen=True)
 class SandboxInfo:
+    """Validated native inspection data for a sandbox."""
+
     name: str
     id: str
     agent: str
@@ -226,6 +235,7 @@ class SandboxInfo:
 
 
 def list_sandboxes(runner: Runner) -> list[dict[str, Any]]:
+    """List native sandboxes as parsed JSON records."""
     result = runner.run(["sbx", "ls", "--format", "json"])
     try:
         payload = json.loads(result.stdout)
@@ -237,6 +247,7 @@ def list_sandboxes(runner: Runner) -> list[dict[str, Any]]:
 
 
 def find_sandbox(runner: Runner, name: str) -> dict[str, Any] | None:
+    """Return a named native sandbox record, or None."""
     for item in list_sandboxes(runner):
         if item.get("name") == name:
             return item
@@ -244,6 +255,7 @@ def find_sandbox(runner: Runner, name: str) -> dict[str, Any] | None:
 
 
 def inspect_sandbox(runner: Runner, name: str) -> SandboxInfo:
+    """Inspect a native sandbox and parse its security-relevant fields."""
     result = runner.run(["sbx", "inspect", name, "--json"])
     try:
         raw = json.loads(result.stdout)
@@ -273,6 +285,7 @@ def inspect_sandbox(runner: Runner, name: str) -> SandboxInfo:
 
 
 def assert_mountless(info: SandboxInfo) -> None:
+    """Assert that a sandbox is mountless with loopback-only ports."""
     if info.agent != "opencode":
         raise SecurityBlock(f"sandbox {info.name} is not an opencode sandbox")
     if info.workspace not in (None, "", {}):
@@ -304,6 +317,7 @@ def assert_project_identity(
     *,
     expected_id: str | None = None,
 ) -> None:
+    """Assert sandbox name, agent, mounts and receipt identity."""
     if info.name != project["name"]:
         raise ConflictError(f"sandbox name mismatch: {info.name} != {project['name']}")
     if expected_id and info.id != expected_id:
@@ -318,6 +332,7 @@ def plan_create(
     files: Sequence[NativeEnvFile],
     name: str,
 ) -> tuple[list[str], str]:
+    """Return the native environment plan command and redacted output."""
     return plan_environment(runner, files, name)
 
 
@@ -329,6 +344,25 @@ def create_environment(
     confirmed: bool,
     native_plan_approved: bool = False,
 ) -> None:
+    """Create a reviewed native environment while preserving native approval.
+
+    Refuses an existing same-name sandbox so a mismatched identity is never
+    adopted implicitly. Uses explicit native environment files, skips host
+    commands, and inspects the new sandbox for mountless identity before
+    returning. It never deletes or recreates a failed environment.
+
+    Args:
+        runner: Trusted native command runner.
+        files: Reviewed native environment layers in order.
+        name: Stable project sandbox name.
+        confirmed: Automation-level confirmation is present.
+        native_plan_approved: Pass native ``--force`` only for a reviewed
+            native plan.
+
+    Raises:
+        SecurityBlock: Confirmation is missing or the created sandbox is unsafe.
+        ConflictError: The name already exists or native creation failed.
+    """
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a sandbox")
     if find_sandbox(runner, name) is not None:
@@ -360,6 +394,7 @@ def remove_environment(
     *,
     confirmed: bool,
 ) -> None:
+    """Stop and remove a native environment with explicit confirmation."""
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before removing a sandbox")
     runner.run(["sbx", "stop", name], check=False)

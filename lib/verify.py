@@ -13,6 +13,8 @@ from lib.runner import redact_text
 
 @dataclass
 class Check:
+    """One verification check result."""
+
     name: str
     status: str
     detail: str = ""
@@ -20,15 +22,19 @@ class Check:
 
 @dataclass
 class VerifyReport:
+    """Collected read-only verification results for a project."""
+
     project: str
     checks: list[Check] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def add(self, name: str, status: str, detail: str = "") -> None:
+        """Append a check result."""
         self.checks.append(Check(name, status, detail))
 
     @property
     def failed(self) -> bool:
+        """Return whether any check failed."""
         return any(check.status == "FAIL" for check in self.checks)
 
 
@@ -68,6 +74,19 @@ def _secret_warnings(runner, project: dict[str, Any]) -> list[str]:
 
 
 def verify_project(context: project_model.ProjectContext) -> VerifyReport:
+    """Run all read-only project verification checks.
+
+    The report covers native identity and mountless state, mandatory host
+    settings, policy conflicts/ownership, effective policy decisions, config
+    hashes, and the guest OpenCode managed subset. Extra native OpenCode keys
+    are reported as preserved, not as drift. This function never mutates state.
+
+    Args:
+        context: Fully loaded project context.
+
+    Returns:
+        Verification report with PASS/FAIL/SKIP checks and warnings.
+    """
     report = VerifyReport(project=context.project["name"])
     info = environment.find_sandbox(context.runner, context.project["name"])
     if info is None:
@@ -172,6 +191,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
 
 
 def format_report(report: VerifyReport) -> str:
+    """Render a verification report."""
     lines = [f"Verification report for {report.project}:"]
     for check in report.checks:
         lines.append(f"  [{check.status}] {check.name}: {check.detail}")

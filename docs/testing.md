@@ -7,6 +7,9 @@ make test
 make lint
 ```
 
+`make lint` includes Ruff's pydocstyle rules for `lib/` and `scripts/`; tests are
+exempt. The documentation policy is in `AGENTS.md`.
+
 The offline suite uses fake `sbx`/guest responses and isolated temporary state. It
 never touches host Docker, the real daemon, keychain, personal config or the
 network. It asserts exact argv arrays, plans, security blocks, stale-plan

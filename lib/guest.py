@@ -31,6 +31,8 @@ echo "GIT=$(command -v git || true)"
 
 @dataclass(frozen=True)
 class GuestInfo:
+    """Observed guest OS, user, workspace and tool information."""
+
     user: str
     uid: str
     home: str
@@ -43,15 +45,19 @@ class GuestInfo:
 
     @property
     def is_debian(self) -> bool:
+        """Return whether the guest reports Debian."""
         return self.os_id == "debian"
 
     @property
     def is_arm64(self) -> bool:
+        """Return whether the guest reports an ARM64 architecture."""
         return self.arch in {"aarch64", "arm64"}
 
 
 @dataclass
 class TemplateChain:
+    """Resolved package, check and recipe chain for a guest template."""
+
     name: str
     packages: list[str] = field(default_factory=list)
     checks: list[dict[str, Any]] = field(default_factory=list)
@@ -104,10 +110,12 @@ def _load_chain(repo_root: Path, name: str, stack: tuple[str, ...] = ()) -> Temp
 
 
 def resolve_template(repo_root: str | Path, name: str) -> TemplateChain:
+    """Resolve a template and its extends chain deterministically."""
     return _load_chain(Path(repo_root), name)
 
 
 def guest_argv(sandbox: str, argv: Sequence[str], *, user: str = "agent") -> list[str]:
+    """Build a native argv vector for executing a guest command."""
     command = ["sbx", "exec", "--no-progress"]
     if user == "root":
         command.extend(["-u", "root"])
@@ -118,6 +126,7 @@ def guest_argv(sandbox: str, argv: Sequence[str], *, user: str = "agent") -> lis
 
 
 def probe_guest(runner: Runner, sandbox: str) -> GuestInfo:
+    """Probe guest identity, OS, architecture and common tools."""
     result = runner.run(guest_argv(sandbox, ["/bin/sh", "-c", _PROBE_SCRIPT]))
     values: dict[str, str] = {}
     for line in result.stdout.splitlines():
@@ -146,6 +155,7 @@ def probe_guest(runner: Runner, sandbox: str) -> GuestInfo:
 
 
 def validate_guest_platform(info: GuestInfo) -> None:
+    """Reject unsupported guest OS, user or architecture."""
     if not info.is_debian:
         raise SecurityBlock(f"guest OS is {info.os_id!r}; this release supports the Debian-based sbx image only")
     if info.user != "agent":
@@ -156,6 +166,8 @@ def validate_guest_platform(info: GuestInfo) -> None:
 
 @dataclass
 class BootstrapPlan:
+    """Read-only plan for guest package, recipe and check execution."""
+
     sandbox: str
     guest: GuestInfo
     packages: list[str]
@@ -169,6 +181,7 @@ def plan_bootstrap(
     sandbox: str,
     template: TemplateChain,
 ) -> BootstrapPlan:
+    """Build the guest bootstrap plan without mutating the guest."""
     guest = probe_guest(runner, sandbox)
     validate_guest_platform(guest)
     plan = BootstrapPlan(
@@ -208,6 +221,7 @@ def plan_bootstrap(
 
 
 def format_bootstrap_plan(plan: BootstrapPlan) -> str:
+    """Render a human-readable guest bootstrap plan."""
     lines = [
         f"Guest bootstrap plan for {plan.sandbox}:",
         f"  OS: {plan.guest.os_pretty} ({plan.guest.os_id} {plan.guest.os_version}, {plan.guest.arch})",
@@ -232,6 +246,8 @@ def format_bootstrap_plan(plan: BootstrapPlan) -> str:
 
 @dataclass
 class BootstrapResult:
+    """Observed guest checks after a completed bootstrap."""
+
     guest: GuestInfo
     checks: list[dict[str, str]] = field(default_factory=list)
 
@@ -243,6 +259,7 @@ def bootstrap_guest(
     *,
     confirmed: bool,
 ) -> BootstrapResult:
+    """Install packages, run reviewed recipes and execute guest checks."""
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before guest bootstrap")
     plan = plan_bootstrap(runner, sandbox, template)
@@ -258,6 +275,7 @@ def bootstrap_guest(
 
 
 def diagnose_vim(runner: Runner, sandbox: str) -> dict[str, str]:
+    """Collect read-only Vim, PATH and alternatives diagnostics."""
     commands = {
         "command": "command -v vim || true",
         "dpkg": "dpkg -L vim 2>/dev/null | head -40 || true",
@@ -274,6 +292,8 @@ def diagnose_vim(runner: Runner, sandbox: str) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class GuestCommandResult:
+    """Result of a native guest command execution."""
+
     argv: tuple[str, ...]
     returncode: int
     stdout: str
@@ -287,6 +307,7 @@ def run_guest(
     *,
     user: str = "agent",
 ) -> GuestCommandResult:
+    """Run one argv command in the guest as the requested user."""
     command = guest_argv(sandbox, argv, user=user)
     result = runner.run(command, check=False)
     return GuestCommandResult(

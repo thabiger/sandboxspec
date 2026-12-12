@@ -64,6 +64,7 @@ def _parse_maybe_json(result: CommandResult) -> Any:
 
 
 def discover(runner: Runner) -> dict[str, Any]:
+    """Collect read-only native capability evidence."""
     records: list[dict[str, Any]] = []
     for argv in COMMANDS:
         try:
@@ -85,6 +86,7 @@ def discover(runner: Runner) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Write discovery evidence without mutating native state."""
     parser = argparse.ArgumentParser(prog="discover.py")
     parser.parse_args(argv)
     state = cli.build_state()

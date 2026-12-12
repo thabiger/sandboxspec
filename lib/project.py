@@ -22,6 +22,8 @@ from lib.state import StateStore, utc_now
 
 @dataclass
 class ProjectContext:
+    """Fully loaded trusted context for one project."""
+
     root: Path
     platform: dict[str, Any]
     project: dict[str, Any]
@@ -38,6 +40,8 @@ class ProjectContext:
 
 @dataclass
 class ProvisionResult:
+    """Result of a successful project provision and commission."""
+
     sandbox_id: str
     policy_result: policy.PolicyApplyResult | None
     bootstrap: guest.BootstrapResult
@@ -47,6 +51,8 @@ class ProvisionResult:
 
 @dataclass
 class ReconcileResult:
+    """Result of a successful mutable project reconciliation."""
+
     sandbox_id: str
     policy_result: policy.PolicyApplyResult | None
     bootstrap: guest.BootstrapResult
@@ -61,6 +67,7 @@ def load_context(
     state: StateStore,
     runner: Runner,
 ) -> ProjectContext:
+    """Load all trusted project inputs and the current receipt."""
     platform = config.load_platform(root)
     project = config.load_project(root, project_name)
     files = environment.load_composition(root, project)
@@ -97,14 +104,17 @@ def load_context(
 
 
 def project_path(context: ProjectContext) -> Path:
+    """Return the project composition file path."""
     return context.root / "projects" / f"{context.project['name']}.yaml"
 
 
 def opencode_json(context: ProjectContext) -> str:
+    """Return the canonical serialized composed OpenCode config."""
     return json.dumps(context.opencode_config, indent=2, sort_keys=True)
 
 
 def config_hashes(context: ProjectContext) -> dict[str, Any]:
+    """Return current project, environment and OpenCode hashes."""
     return {
         "project": config.file_sha256(project_path(context)),
         "environment": {env.reference: env.sha256 for env in context.files},
@@ -113,10 +123,12 @@ def config_hashes(context: ProjectContext) -> dict[str, Any]:
 
 
 def native_plan(context: ProjectContext) -> tuple[list[str], str]:
+    """Run the read-only native environment plan for a project."""
     return environment.plan_environment(context.runner, context.files, context.project["name"])
 
 
 def native_rules(context: ProjectContext) -> list[policy.NativeRule]:
+    """Load native network rules for policy planning."""
     return policy.load_native_rules(context.runner)
 
 
@@ -124,6 +136,7 @@ def policy_plan(
     context: ProjectContext,
     native: list[policy.NativeRule] | None = None,
 ) -> policy.PolicyPlan:
+    """Build a policy plan using optional preloaded native rules."""
     rules = native if native is not None else native_rules(context)
     owned = (context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])
     return policy.plan_policy(
@@ -146,6 +159,7 @@ def _template_fingerprint(context: ProjectContext) -> str:
 
 
 def provision_plan(context: ProjectContext) -> plan_model.Plan:
+    """Build the reviewed project provisioning plan."""
     _native_argv, native_output = native_plan(context)
     planned_policy = policy_plan(context)
     composed = opencode_json(context)
@@ -196,6 +210,7 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
 
 
 def recreation_reasons(context: ProjectContext) -> list[str]:
+    """Return reasons the project requires recreation or migration."""
     reasons: list[str] = []
     receipt = context.receipt or {}
     hashes = receipt.get("config_hashes", {})
@@ -215,6 +230,7 @@ def recreation_reasons(context: ProjectContext) -> list[str]:
 
 
 def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]:
+    """Build the reviewed mutable reconciliation plan and reasons."""
     info = environment.inspect_sandbox(context.runner, context.project["name"])
     environment.assert_project_identity(
         info,
@@ -267,6 +283,7 @@ def _disk_preflight(context: ProjectContext) -> None:
 
 
 def preflight(context: ProjectContext) -> None:
+    """Run security, host baseline and disk preflight checks."""
     if context.security_issues:
         security.raise_for_issues(context.security_issues)
     _preflight_baseline(context)
@@ -295,6 +312,7 @@ def _init_workspace(context: ProjectContext) -> None:
 
 
 def deploy_config(context: ProjectContext) -> None:
+    """Write and deploy the reviewed OpenCode config to the project guest."""
     path = context.state.path("evidence", f"opencode-{context.project['name']}.json")
     opencode.write_composed_config(path, context.opencode_config)
     opencode.deploy_config(context.runner, context.project["name"], path, confirmed=True)
@@ -309,6 +327,7 @@ def write_receipt(
     status: str,
     adopted_rule_ids: tuple[str, ...] = (),
 ) -> None:
+    """Persist project intent, identity, ownership and config hashes."""
     hashes = config_hashes(context)
     receipt = {
         "schema_version": 1,
@@ -366,6 +385,29 @@ def provision(
     native_plan_approved: bool = False,
     resume: bool = False,
 ) -> ProvisionResult:
+    """Create and commission a project after plan approval.
+
+    Runs security, baseline and disk preflight, takes the per-project lock, and
+    (unless resuming) delegates creation to native ``sbx env create``. It then
+    inspects the mountless identity, applies scoped policy, bootstraps the
+    guest, initializes Git, deploys OpenCode JSON and writes a receipt.
+
+    This function never deletes a failed VM. The caller is responsible for the
+    reviewed plan confirmation and for a separate explicit removal decision.
+
+    Args:
+        context: Fully loaded project context.
+        native_plan_approved: Use native ``--force`` only after the reviewed
+            native environment plan has been approved.
+        resume: Continue commissioning an existing interrupted create.
+
+    Returns:
+        Successful provision result including sandbox ID and policy ownership.
+
+    Raises:
+        SecurityBlock: Preflight or effective security verification failed.
+        ConflictError: The sandbox exists unexpectedly or policy conflicts.
+    """
     preflight(context)
     existing = environment.find_sandbox(context.runner, context.project["name"])
     if existing is not None and not resume:
@@ -430,6 +472,24 @@ def provision(
 
 
 def reconcile(context: ProjectContext) -> ReconcileResult:
+    """Apply supported mutable changes to an existing project.
+
+    Refuses recreation-required changes. Supported mutable work includes scoped
+    policy reconciliation, guest package/recipe bootstrap and OpenCode config
+    deployment. Effective policy is rechecked and the ownership receipt is
+    updated; this function never runs ``sbx env rm`` followed by create.
+
+    Args:
+        context: Fully loaded existing project context.
+
+    Returns:
+        Reconciliation result with sandbox ID and policy ownership.
+
+    Raises:
+        ConflictError: The project requires recreation, has no sandbox, or
+            effective policy verification failed.
+        SecurityBlock: Preflight or host baseline checks failed.
+    """
     preflight(context)
     if environment.find_sandbox(context.runner, context.project["name"]) is None:
         raise ConflictError(f"sandbox {context.project['name']!r} does not exist")

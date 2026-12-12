@@ -16,36 +16,44 @@ from lib.state import StateStore
 
 
 def repo_root() -> Path:
+    """Return the repository root directory."""
     return Path(__file__).resolve().parent.parent
 
 
 def project_from_environment() -> str | None:
+    """Return the PROJECT environment variable when set."""
     value = os.environ.get("PROJECT", "").strip()
     return value or None
 
 
 def backup_from_environment() -> str | None:
+    """Return the BACKUP environment variable when set."""
     value = os.environ.get("BACKUP", "").strip()
     return value or None
 
 
 def build_state(root: Path | None = None) -> StateStore:
+    """Create the runtime state store, refusing state inside the repository."""
     return StateStore(root, repo_root=repo_root())
 
 
 def build_runner() -> Runner:
+    """Create a trusted native command runner."""
     return Runner()
 
 
 def load_platform() -> dict[str, Any]:
+    """Load the trusted platform configuration."""
     return config.load_platform(repo_root())
 
 
 def plan_hash(*parts: str) -> str:
+    """Return a deterministic digest for reviewed plan inputs."""
     return plan_model.digest_for(*parts)
 
 
 def print_plan(title: str, body: str, *, digest: str | None = None) -> None:
+    """Print a redacted plan body and optional confirmation digest."""
     print(f"== {title} ==")
     print(redact_text(body.rstrip()))
     if digest:
@@ -61,7 +69,6 @@ def require_confirmation(
     typed_value: str | None = None,
 ) -> None:
     """Bind a noninteractive apply to the exact reviewed plan, or ask interactively."""
-
     if provided_hash:
         if provided_hash != digest:
             raise Cancelled("confirmation hash does not match the current reviewed plan")
@@ -82,6 +89,7 @@ def require_confirmation(
 
 
 def run_cli(main: Callable[[Sequence[str] | None], int], argv: Sequence[str] | None = None) -> int:
+    """Run a CLI entry point and map AppError to a stable exit code."""
     try:
         return int(main(list(argv) if argv is not None else None))
     except AppError as exc:

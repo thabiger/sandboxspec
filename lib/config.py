@@ -129,6 +129,7 @@ def _reject_control(value: str, where: str) -> None:
 
 
 def load_yaml(path: str | Path, *, max_bytes: int = MAX_CONFIG_BYTES) -> Any:
+    """Load one safe YAML document, rejecting duplicate keys and merge keys."""
     file_path = Path(path)
     text = _read_text(file_path, max_bytes=max_bytes)
     try:
@@ -147,6 +148,7 @@ def load_yaml(path: str | Path, *, max_bytes: int = MAX_CONFIG_BYTES) -> Any:
 
 
 def load_json(path: str | Path, *, max_bytes: int = MAX_CONFIG_BYTES) -> Any:
+    """Load a JSON document, rejecting duplicate keys and non-finite values."""
     file_path = Path(path)
     text = _read_text(file_path, max_bytes=max_bytes)
     try:
@@ -170,6 +172,7 @@ def resolve_repo_path(
     must_exist: bool = True,
     allowed_suffixes: tuple[str, ...] | None = None,
 ) -> Path:
+    """Resolve a trusted repository-relative path without escapes."""
     if not isinstance(reference, str) or not reference:
         raise ConfigError("configuration path must be a non-empty string")
     _reject_control(reference, "path")
@@ -190,6 +193,7 @@ def resolve_repo_path(
 
 
 def file_sha256(path: str | Path) -> str:
+    """Return the SHA-256 digest of a file."""
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -198,6 +202,7 @@ def file_sha256(path: str | Path) -> str:
 
 
 def file_sha256_str(text: str) -> str:
+    """Return the SHA-256 digest of a text value."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -248,6 +253,7 @@ def _enum(value: Any, where: str, choices: set[str]) -> str:
 
 
 def validate_setting_key(key: str, where: str = "setting") -> str:
+    """Validate a native setting name used in trusted configuration."""
     _str(key, where)
     if not SETTING_KEY_RE.fullmatch(key):
         raise ConfigError(f"{where} is not a valid native setting name: {key!r}")
@@ -255,6 +261,7 @@ def validate_setting_key(key: str, where: str = "setting") -> str:
 
 
 def validate_native_value(value: Any, where: str, *, depth: int = 0) -> None:
+    """Validate a JSON-compatible native setting value."""
     if depth > 10:
         raise ConfigError(f"native setting value is nested too deeply at {where}")
     if value is None:
@@ -285,6 +292,7 @@ def validate_native_value(value: Any, where: str, *, depth: int = 0) -> None:
 
 
 def validate_project_name(name: Any, where: str = "project.name") -> str:
+    """Validate a project name against the reserved-name policy."""
     text = _str(name, where)
     if not PROJECT_NAME_RE.fullmatch(text):
         raise ConfigError(f"{where} does not match ^[a-z][a-z0-9-]{{0,46}}[a-z0-9]$: {text!r}")
@@ -294,6 +302,7 @@ def validate_project_name(name: Any, where: str = "project.name") -> str:
 
 
 def validate_guest_path(value: Any, where: str) -> str:
+    """Validate a safe absolute path inside the guest."""
     text = _str(value, where)
     if not text.startswith("/") or text == "/" or ".." in Path(text).parts:
         raise ConfigError(f"{where} must be a safe absolute guest path: {text!r}")
@@ -301,6 +310,7 @@ def validate_guest_path(value: Any, where: str) -> str:
 
 
 def validate_host_port(value: Any, where: str) -> int:
+    """Validate a TCP or UDP host port."""
     return _int(value, where, minimum=1, maximum=65535)
 
 
@@ -339,6 +349,7 @@ def _validate_destination(value: Any, where: str, *, allow_wildcards: bool) -> t
 
 
 def validate_rule(entry: Any, where: str, *, decision: str) -> dict[str, Any]:
+    """Validate and normalize one network rule entry."""
     allowed = {"destination", "reason", "protocol", "method", "path", "query"}
     rule = _mapping(entry, where, allowed=allowed)
     if "destination" not in rule:
@@ -374,6 +385,7 @@ def validate_rule(entry: Any, where: str, *, decision: str) -> dict[str, Any]:
 
 
 def load_platform(repo_root: str | Path) -> dict[str, Any]:
+    """Load and validate the platform baseline envelope."""
     root = Path(repo_root)
     raw = load_yaml(root / "config/platform.yaml")
     allowed = {
@@ -486,6 +498,7 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
 
 
 def load_profile(repo_root: str | Path, reference: str) -> dict[str, Any]:
+    """Load and validate a network profile."""
     root = Path(repo_root)
     path = resolve_repo_path(root, reference, allowed_suffixes=(".yaml", ".yml"))
     raw = load_yaml(path)
@@ -510,6 +523,7 @@ def load_profile(repo_root: str | Path, reference: str) -> dict[str, Any]:
 
 
 def load_template(repo_root: str | Path, reference: str) -> dict[str, Any]:
+    """Load and validate a guest template manifest."""
     root = Path(repo_root)
     path = resolve_repo_path(root, reference, allowed_suffixes=(".yaml", ".yml"))
     raw = load_yaml(path)
@@ -581,6 +595,7 @@ def load_template(repo_root: str | Path, reference: str) -> dict[str, Any]:
 
 
 def load_project(repo_root: str | Path, name: str) -> dict[str, Any]:
+    """Load and validate a project composition."""
     root = Path(repo_root)
     project_name = validate_project_name(name)
     path = resolve_repo_path(root, f"projects/{project_name}.yaml", allowed_suffixes=(".yaml",))
@@ -739,6 +754,7 @@ def load_project(repo_root: str | Path, name: str) -> dict[str, Any]:
 
 
 def load_secrets_catalog(repo_root: str | Path) -> dict[str, Any]:
+    """Load and validate secret catalog metadata without values."""
     root = Path(repo_root)
     path = root / "config/secrets.example.yaml"
     if not path.exists():

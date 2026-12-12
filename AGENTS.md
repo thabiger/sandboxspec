@@ -1,0 +1,196 @@
+# AGENTS.md — working rules for this repository
+
+This file is guidance for coding agents and humans changing the `ai-workspace`
+repository. It is not a release note. Keep it current when the architecture or
+documentation rules change.
+
+## What this repository is
+
+A thin, native-first configuration and automation layer for local Docker
+Sandboxes on macOS. Docker Sandboxes, SSH, VS Code, OpenCode, Git and Docker
+remain the primary tools. The repository owns composition, approval binding,
+ownership records and independent verification.
+
+Read in this order:
+
+1. `README.md`
+2. `docs/architecture.md`
+3. `docs/codebase-walkthrough.md`
+4. `config/platform.yaml`, `projects/demo-api.yaml`
+5. `lib/plan.py`, `lib/project.py`, `lib/settings.py`, `lib/runner.py`
+6. `docs/maintainability-review.md`
+
+## Non-negotiable engineering rules
+
+1. **Native first.** Use `sbx env/settings/policy/secret/port`, SSH, VS Code,
+   OpenCode, Git and Docker directly. Do not duplicate vendor schemas.
+2. **No shell execution from automation.** Build argv vectors. Use shell syntax
+   only for redacted human display.
+3. **No cloud fallback.** Reject `--cloud` and cloud environment selection.
+4. **No host mounts or host credential import.** Mountless guest workspaces only.
+5. **No silent permission widening.** If a route, credential, mount or vendor
+   option is not verified, block and report it.
+6. **Native state is authoritative.** Receipts record intent and ownership only.
+7. **Reviewed plans use `lib/plan.py`.** Do not invent a new ad-hoc plan hash.
+8. **Scripts are thin.** Behavior belongs in `lib/`; scripts parse arguments,
+   print reviewed plans, confirm and map errors to exit codes.
+9. **Tests are required for failure modes.** Add a regression test for every new
+   native behavior or live compatibility bug.
+10. **Never place credentials, pairing links, service passwords or raw logs in
+    config, receipts, evidence, tests, docs or Git.**
+
+## Documentation rules
+
+These rules exist because the repository previously had module docs but only a
+small, inconsistent subset of public API docstrings. Future changes must not
+repeat that.
+
+### Module docstrings
+
+Every Python module gets a one-line purpose statement. Add a short trust/safety
+note only when the module has security-relevant behavior. Example:
+
+```python
+"""Safe loading and validation for the trusted management configuration."""
+```
+
+`__init__.py` files may be empty and are exempt.
+
+### Public API docstrings
+
+Every **public** class, method and function in `lib/` gets a docstring. This
+includes dataclasses and public methods on `Runner`, `StateStore`, `PolicyPlan`,
+etc. A public symbol is one whose name does not start with `_`.
+
+For small utilities a one-line docstring is enough:
+
+```python
+def file_sha256(path: str | Path) -> str:
+    """Return the SHA-256 digest of a file."""
+```
+
+For stateful or security-relevant functions, document the contract, not the
+types:
+
+```python
+def apply_settings(...) -> ApplyResult:
+    """Apply reviewed native setting changes and verify convergence.
+
+    Re-reads metadata immediately before mutation to reject stale plans,
+    executes only ``sbx settings set/unset``, then re-reads effective state.
+
+    Args:
+        runner: Trusted native command runner.
+        changes: Reviewed setting changes.
+        confirmed: Caller approved the exact reviewed plan.
+        extra_keys: Declared hidden settings to query per key.
+
+    Returns:
+        Applied/skipped changes and post-apply metadata.
+
+    Raises:
+        SecurityBlock: Confirmation is missing or an env override blocks apply.
+        ConflictError: The plan is stale or the effective value does not converge.
+    """
+```
+
+### Dataclasses and result objects
+
+Public dataclasses get a class docstring explaining what the object represents.
+Add comments to fields whose meaning is not obvious from the name/type, especially
+security or native-identity fields.
+
+### Scripts
+
+Scripts keep their module docstring. Public entry functions such as `main`,
+`main_plan`, `main_apply` and `discover` get a one-line docstring. Private CLI
+helpers (`_...`) need a docstring only when the behavior is non-obvious.
+
+### Private helpers and comments
+
+Private helpers do not require docstrings. Add one when the behavior is
+surprising, security-relevant or easy to misuse. Use comments to explain **why**
+(native quirk, safety decision, version-specific behavior), not to restate code.
+
+### What not to write
+
+Do not add docstrings that merely restate a name or type:
+
+```python
+def project_name(value):  # bad
+    """Return project name."""
+```
+
+Do not claim a function is pure when it mutates native state or guest files.
+Document side effects: native commands, file writes, locks, network access.
+
+## Docstring style
+
+Use Google-style sections for nontrivial functions:
+
+- `Args:`
+- `Returns:`
+- `Raises:`
+- `Side effects:` when relevant
+
+First line: short summary ending with a period. Leave a blank line before a
+multi-line description. Keep line length within the project’s 120-character limit.
+
+## Enforcement
+
+The project enables Ruff’s pydocstyle rules for `lib/` and `scripts/` (tests are
+exempt). Run:
+
+```bash
+make lint
+make test
+```
+
+If a new public symbol is intentionally undocumented, do not add a blanket ignore.
+Either document it or explain the exception in this file.
+
+## Testing rules
+
+- Use `tests/fake_runner.py` for deterministic native-tool tests.
+- Add integration coverage when a change affects real script behavior.
+- Never make `make test` touch the real daemon, network, keychain, personal
+  config or a real sandbox.
+- Live tests are opt-in under `tests/live/` and must use disposable resources.
+- A skipped mandatory live test blocks a fully verified release claim.
+
+## Change checklist
+
+Before committing:
+
+- [ ] Public API docstrings added or updated.
+- [ ] Module docstrings updated if responsibilities changed.
+- [ ] `make lint` clean.
+- [ ] `make test` clean.
+- [ ] Security implications reviewed (S01–S12).
+- [ ] No secrets or raw logs in the diff.
+- [ ] `docs/implementation-status.md` updated for live behavior changes.
+- [ ] `docs/codebase-walkthrough.md` or architecture docs updated if a flow or
+      module boundary changed.
+
+## Current module boundaries
+
+Use these boundaries when placing new code:
+
+- `lib/config.py` — safe loading and owned-schema validation.
+- `lib/plan.py` — reviewed plans and digests.
+- `lib/project.py` — project context, plans, provisioning, reconciliation, receipts.
+- `lib/verify.py` — read-only verification report.
+- `lib/settings.py` — native setting metadata/plan/apply.
+- `lib/policy.py` — network composition, native rules, ownership, drift.
+- `lib/environment.py` — native environment files and sandbox lifecycle.
+- `lib/security.py` — independent invariants.
+- `lib/guest.py` — guest templates/probe/bootstrap.
+- `lib/opencode.py` — native OpenCode JSON and sessions.
+- `lib/recovery.py` — backup/archive/manifest helpers.
+- `lib/state.py` — state, locks, receipts, evidence, journal, backup index.
+- `lib/runner.py` — trusted argv execution and redaction.
+- `lib/cli.py` — shared CLI plumbing.
+- `scripts/` — thin entry points and confirmation.
+
+Do not reintroduce private cross-script imports such as `provision._helper`; move
+shared behavior into `lib/`.

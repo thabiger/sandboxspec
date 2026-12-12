@@ -21,6 +21,8 @@ FALSE_TEXT = "false"
 
 @dataclass(frozen=True)
 class SettingMeta:
+    """Native metadata and effective value for one setting."""
+
     key: str
     type: str
     value: Any
@@ -34,6 +36,8 @@ class SettingMeta:
 
 @dataclass(frozen=True)
 class SettingChange:
+    """One reviewed native setting set or unset operation."""
+
     action: str
     key: str
     current: Any
@@ -48,6 +52,8 @@ class SettingChange:
 
 @dataclass
 class ApplyResult:
+    """Result of applying reviewed settings changes."""
+
     applied: list[SettingChange] = field(default_factory=list)
     skipped: list[SettingChange] = field(default_factory=list)
     restart_required: bool = False
@@ -82,6 +88,7 @@ def _parse_metadata(raw: Any) -> dict[str, SettingMeta]:
 
 
 def load_metadata(runner: Runner, extra_keys: Sequence[str] = ()) -> dict[str, SettingMeta]:
+    """Load native setting metadata, querying declared hidden keys."""
     result = runner.run(["sbx", "settings", "ls", "--format", "json"])
     try:
         raw = json.loads(result.stdout)
@@ -101,6 +108,7 @@ def load_metadata(runner: Runner, extra_keys: Sequence[str] = ()) -> dict[str, S
 
 
 def get_metadata(runner: Runner, key: str) -> SettingMeta:
+    """Load metadata for one native setting."""
     result = runner.run(["sbx", "settings", "get", key, "--json"])
     try:
         raw = json.loads(result.stdout)
@@ -116,7 +124,6 @@ def platform_keys(platform: Mapping[str, Any]) -> list[str]:
     in v0.56.0), so the reconciler must also query per-key metadata for every
     key the operator declared.
     """
-
     keys = set(platform["sbx"]["settings"]["set"])
     keys.update(platform["sbx"]["settings"]["unset"])
     keys.update(platform["security"]["assertions"]["sbx"]["settings"])
@@ -155,6 +162,7 @@ def _check_desired_type(meta: SettingMeta, value: Any) -> None:
 
 
 def serialize_value(meta: SettingMeta, value: Any) -> str:
+    """Serialize a value as one native argv string by native type."""
     _check_desired_type(meta, value)
     if meta.type == "bool":
         return TRUE_TEXT if value else FALSE_TEXT
@@ -184,6 +192,7 @@ def plan_settings(
     desired_set: Mapping[str, Any],
     desired_unset: Sequence[str],
 ) -> list[SettingChange]:
+    """Build typed set and unset changes and detect env overrides."""
     changes: list[SettingChange] = []
     for key, desired in desired_set.items():
         meta = metadata.get(key)
@@ -273,6 +282,7 @@ def plan_settings(
 
 
 def format_setting_plan(changes: Sequence[SettingChange]) -> str:
+    """Render a redacted host settings plan."""
     lines: list[str] = []
     if not changes:
         return "No host settings changes."
@@ -299,6 +309,27 @@ def apply_settings(
     confirmed: bool,
     extra_keys: Sequence[str] = (),
 ) -> ApplyResult:
+    """Apply reviewed native setting changes and verify convergence.
+
+    Re-reads native metadata immediately before mutation to reject stale
+    approvals, executes only the reviewed ``sbx settings set/unset`` argv
+    vectors, then re-reads effective state and verifies that the requested
+    values actually won. Environment-variable overrides block apply rather than
+    being reported as success.
+
+    Args:
+        runner: Trusted native command runner.
+        changes: Reviewed setting changes produced by :func:`plan_settings`.
+        confirmed: Caller approved the exact reviewed plan.
+        extra_keys: Declared hidden setting keys to query per key.
+
+    Returns:
+        Applied and skipped changes plus post-apply metadata.
+
+    Raises:
+        SecurityBlock: Confirmation is missing or an env override blocks apply.
+        ConflictError: The plan is stale or an effective value does not converge.
+    """
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before applying host settings")
     actionable = [change for change in changes if not change.effective_unchanged]
@@ -342,6 +373,8 @@ def apply_settings(
 
 @dataclass(frozen=True)
 class AssertionViolation:
+    """One failed generic setting assertion."""
+
     key: str
     expected: Any
     actual: Any
@@ -353,6 +386,7 @@ def check_assertions(
     metadata: Mapping[str, SettingMeta],
     assertions: Mapping[str, Any],
 ) -> list[AssertionViolation]:
+    """Evaluate generic equality assertions against native metadata."""
     violations: list[AssertionViolation] = []
     for key, expected in assertions.items():
         meta = metadata.get(key)

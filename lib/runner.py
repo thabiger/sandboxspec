@@ -32,7 +32,6 @@ _REDACTED = "<redacted>"
 
 def redact_text(value: str) -> str:
     """Redact common credential shapes from text intended for output."""
-
     text = value
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(lambda m: m.group(1) + _REDACTED, text) if pattern.groups else pattern.sub(_REDACTED, text)
@@ -41,12 +40,13 @@ def redact_text(value: str) -> str:
 
 def display_argv(argv: Sequence[str]) -> str:
     """Return a redacted, shell-quoted rendering for human review only."""
-
     return redact_text(shlex.join(list(argv)))
 
 
 @dataclass(frozen=True)
 class CommandResult:
+    """Captured result of a trusted native command."""
+
     argv: tuple[str, ...]
     returncode: int
     stdout: str
@@ -54,6 +54,7 @@ class CommandResult:
     duration_seconds: float
 
     def check(self) -> CommandResult:
+        """Raise RuntimeFailure if the command failed."""
         if self.returncode != 0:
             raise RuntimeFailure(
                 f"command failed ({self.returncode}): {display_argv(self.argv)}\n{redact_text(self.stderr.strip())}"
@@ -61,9 +62,11 @@ class CommandResult:
         return self
 
     def redacted_stdout(self) -> str:
+        """Return redacted standard output."""
         return redact_text(self.stdout)
 
     def redacted_stderr(self) -> str:
+        """Return redacted standard error."""
         return redact_text(self.stderr)
 
 
@@ -83,6 +86,7 @@ class Runner:
         env: Mapping[str, str] | None = None,
         timeout: float = 120.0,
     ) -> None:
+        """Create a runner with a PATH, environment and default timeout."""
         self.path_env = path_env if path_env is not None else os.environ.get("PATH", "")
         self.base_env = dict(env if env is not None else os.environ)
         self.timeout = timeout
@@ -96,6 +100,7 @@ class Runner:
                 raise SecurityBlock(f"cloud selection is forbidden (environment {name}=...)")
 
     def resolve(self, executable: str) -> str:
+        """Resolve and validate a trusted executable path."""
         if not executable or "\x00" in executable:
             raise CapabilityError("empty or invalid executable")
         if os.sep in executable:
@@ -111,6 +116,7 @@ class Runner:
         return found
 
     def validate_argv(self, argv: Sequence[str]) -> list[str]:
+        """Validate an argv vector and reject cloud execution."""
         if not argv:
             raise CapabilityError("empty argument vector")
         if not all(isinstance(item, str) for item in argv):
@@ -133,6 +139,28 @@ class Runner:
         env: Mapping[str, str] | None = None,
         input_text: str | None = None,
     ) -> CommandResult:
+        """Execute a trusted argv vector and capture its result.
+
+        Resolves the executable from the trusted PATH, rejects cloud execution,
+        runs without a shell, and captures text output. Interactive native approval
+        is intentionally a separate method.
+
+        Args:
+            argv: Command and literal arguments.
+            timeout: Optional per-command timeout override.
+            check: Raise on non-zero status when true.
+            cwd: Optional host working directory.
+            env: Optional environment additions.
+            input_text: Optional standard input text.
+
+        Returns:
+            Captured command result.
+
+        Raises:
+            CapabilityError: The executable is missing or not runnable.
+            SecurityBlock: Cloud execution was requested.
+            RuntimeFailure: The command failed or timed out.
+        """
         command = self.validate_argv(argv)
         command[0] = self.resolve(command[0])
         merged_env = dict(self.base_env)
@@ -184,7 +212,6 @@ class Runner:
         `sbx env create` and `sbx env rm`. The caller is responsible for the
         automation-level confirmation before invoking this method.
         """
-
         command = self.validate_argv(argv)
         command[0] = self.resolve(command[0])
         merged_env = dict(self.base_env)

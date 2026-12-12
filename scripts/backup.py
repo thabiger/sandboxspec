@@ -17,6 +17,7 @@ from lib.errors import Cancelled
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Create a reviewed project backup."""
     parser = argparse.ArgumentParser(prog="backup.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--confirm-hash")

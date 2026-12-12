@@ -77,6 +77,7 @@ def _plan_text(
 
 
 def main_plan(argv: Sequence[str] | None = None) -> int:
+    """Print the reviewed host baseline plan."""
     parser = argparse.ArgumentParser(prog="platform.py plan")
     parser.parse_args(argv)
     platform, _state, runner, metadata = _collect()
@@ -88,6 +89,7 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
 
 
 def main_check(argv: Sequence[str] | None = None) -> int:
+    """Check the host baseline without mutation."""
     parser = argparse.ArgumentParser(prog="platform.py check")
     parser.parse_args(argv)
     platform, _state, runner, metadata = _collect()
@@ -101,6 +103,7 @@ def main_check(argv: Sequence[str] | None = None) -> int:
 
 
 def main_apply(argv: Sequence[str] | None = None) -> int:
+    """Apply the reviewed host baseline after confirmation."""
     parser = argparse.ArgumentParser(prog="platform.py apply")
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
@@ -151,6 +154,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Dispatch host platform plan, check or apply."""
     parser = argparse.ArgumentParser(prog="platform.py")
     parser.add_argument("command", choices=["plan", "apply", "check"])
     parser.add_argument("--confirm-hash")

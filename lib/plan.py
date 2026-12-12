@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 
 def digest_for(*parts: object) -> str:
+    """Return a deterministic digest over ordered plan inputs."""
     digest = hashlib.sha256()
     for part in parts:
         digest.update(str(part).encode("utf-8"))
@@ -25,6 +26,7 @@ class Plan:
 
     @classmethod
     def build(cls, title: str, lines: Sequence[str], *fingerprint_inputs: object) -> Plan:
+        """Build a plan body and deterministic confirmation digest."""
         body = "\n".join(lines)
         return cls(
             title=title,

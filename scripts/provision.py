@@ -25,6 +25,7 @@ def _context(project_name: str) -> project_model.ProjectContext:
 
 
 def main_plan(project_name: str) -> int:
+    """Print the reviewed project provisioning plan."""
     plan = project_model.provision_plan(_context(project_name))
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
     return 0
@@ -37,6 +38,7 @@ def main_apply(
     native_plan_approved: bool = False,
     resume: bool = False,
 ) -> int:
+    """Confirm and execute project provisioning."""
     plan = project_model.provision_plan(_context(project_name))
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
     native_text = (
@@ -61,6 +63,7 @@ def main_apply(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Parse project provisioning arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="provision.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--confirm-hash")

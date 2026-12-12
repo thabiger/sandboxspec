@@ -60,6 +60,8 @@ _SECRET_SHAPES = (
 
 @dataclass(frozen=True)
 class SecurityIssue:
+    """One independent security assertion failure."""
+
     code: str
     message: str
 
@@ -70,6 +72,7 @@ def _feature_ssh_enabled(meta: SettingMeta) -> bool:
 
 
 def check_mandatory_settings(metadata: Mapping[str, SettingMeta]) -> list[SecurityIssue]:
+    """Check the mandatory effective host settings baseline."""
     issues: list[SecurityIssue] = []
     feature_ssh = metadata.get("feature.ssh")
     if feature_ssh is None:
@@ -105,6 +108,7 @@ def check_platform_assertions(
     platform: Mapping[str, Any],
     metadata: Mapping[str, SettingMeta],
 ) -> list[SecurityIssue]:
+    """Check platform assertions and mandatory S01-S12 controls."""
     issues = check_mandatory_settings(metadata)
     assertions = platform["security"]["assertions"]["sbx"]["settings"]
     for violation in check_assertions(metadata, assertions):
@@ -129,6 +133,7 @@ def check_platform_assertions(
 
 
 def raise_for_issues(issues: Sequence[SecurityIssue]) -> None:
+    """Raise SecurityBlock when assertion failures exist."""
     if not issues:
         return
     lines = [f"[{issue.code}] {issue.message}" for issue in issues]
@@ -175,6 +180,7 @@ def check_local_only(
     *,
     secrets_catalog: Mapping[str, Any] | None = None,
 ) -> list[SecurityIssue]:
+    """Check local-only inference consent, denies and secret scope."""
     issues: list[SecurityIssue] = []
     inference = project["inference"]
     if inference["mode"] == "local-only" and inference["allow_hosted_data_transfer"]:
@@ -212,6 +218,7 @@ def check_composition_security(
     *,
     secrets_catalog: Mapping[str, Any] | None = None,
 ) -> list[SecurityIssue]:
+    """Check project composition security assertions."""
     return check_local_only(project, composed, secrets_catalog=secrets_catalog)
 
 
@@ -220,6 +227,7 @@ def check_policy_effective(
     sandbox: str,
     composed: ComposedRules,
 ) -> list[SecurityIssue]:
+    """Check effective native policy decisions for desired rules."""
     issues: list[SecurityIssue] = []
     for violation in policy.verify_policy(runner, sandbox, composed):
         issues.append(
@@ -232,17 +240,20 @@ def check_policy_effective(
 
 
 def assert_no_secret_text(text: str, *, where: str) -> None:
+    """Reject credential-shaped text in output artifacts."""
     for pattern in _SECRET_SHAPES:
         if pattern.search(text):
             raise SecurityBlock(f"credential-shaped value detected in {where}")
 
 
 def assert_native_rules_have_no_raw_secrets(rules: Sequence[NativeRule]) -> None:
+    """Reject credential-shaped native rule resources."""
     for rule in rules:
         assert_no_secret_text(" ".join(rule.resources), where=f"native rule {rule.id}")
 
 
 def required_settings_document() -> dict[str, Any]:
+    """Return the mandatory secure settings document."""
     return {
         "feature.ssh": {"enabled": True},
         **_MANDATORY_SETTING_ASSERTIONS,

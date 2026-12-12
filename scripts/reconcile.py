@@ -25,6 +25,7 @@ def _context(project_name: str) -> project_model.ProjectContext:
 
 
 def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
+    """Confirm and apply supported mutable project changes."""
     context = _context(project_name)
     plan, reasons = project_model.reconcile_plan(context)
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
@@ -45,6 +46,7 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Parse reconciliation arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="reconcile.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--confirm-hash")

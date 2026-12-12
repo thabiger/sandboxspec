@@ -14,6 +14,7 @@ from scripts import platform, reconcile
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Apply the reviewed host or project plan."""
     parser = argparse.ArgumentParser(prog="apply.py")
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
