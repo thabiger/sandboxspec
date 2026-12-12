@@ -61,3 +61,7 @@ rules, ports, mounts or services.
 
 There is no background monitor, daemon, workflow engine or custom configuration
 DSL in this release.
+
+For a file-by-file guide, runtime flows and a reading order, see
+`docs/codebase-walkthrough.md`. For the current engineering review and next
+refactors, see `docs/maintainability-review.md`.

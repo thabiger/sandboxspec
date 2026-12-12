@@ -64,12 +64,15 @@ docs/         architecture, installation, configuration, workflows, security, te
 
 ## Status
 
-This is an **offline-tested, live-pending** implementation. The host baseline
-plan has been rendered read-only against the installed `sbx v0.56.0`, and the
-native `sbx env plan` succeeds for the Python project without creating a sandbox.
-No global setting, policy, secret or sandbox was changed during implementation.
-Live acceptance A01–A21, the real Desktop/VS Code workflow, hosted inference and a
-real restore test remain operator-run and must not be claimed as passed.
+This is an **implemented and partially live-verified** system. The host baseline
+has been applied and checked, and the disposable `demo-api` environment has been
+provisioned, policy-scoped and verified. The protected `example-sandbox` sandbox is
+running and was not recreated. Live A01–A21, the real Desktop/VS Code workflow,
+local inference, Go/Delve, nested builds, hosted inference and a real restore test
+remain operator-run and must not be claimed as passed.
+
+For a guided code tour see `docs/codebase-walkthrough.md`; the engineering review
+and next refactors are in `docs/maintainability-review.md`.
 
 See `docs/implementation-status.md` for the evidence record and
 `docs/final-report.md` for the provisional final report.
