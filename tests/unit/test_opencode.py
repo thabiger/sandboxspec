@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from lib import opencode
+from lib.errors import SecurityBlock
+from tests.fake_runner import FakeRunner, result
+
+
+def test_compose_actual_local_config(repo_root: Path) -> None:
+    from lib import config
+
+    platform = config.load_platform(repo_root)
+    composed = opencode.compose_config(
+        repo_root,
+        ["config/opencode/base.json", "config/opencode/local.json"],
+        platform_endpoint=platform["inference"]["local"]["endpoint"],
+        inference_mode="local-only",
+    )
+    assert composed["model"] == "local/llama"
+    assert composed["providers"]["local"]["settings"]["baseURL"] == platform["inference"]["local"]["endpoint"]
+
+
+def test_endpoint_mismatch_rejected(repo_root: Path) -> None:
+    with pytest.raises(SecurityBlock, match="disagrees"):
+        opencode.compose_config(
+            repo_root,
+            ["config/opencode/base.json", "config/opencode/local.json"],
+            platform_endpoint="http://other:1234/v1",
+            inference_mode="local-only",
+        )
+
+
+def test_secret_in_json_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    target = root / "config" / "opencode"
+    target.mkdir(parents=True)
+    (target / "bad.json").write_text(
+        json.dumps({"$schema": "https://opencode.ai/config.json", "apiKey": "sk-abcdefghijklmnopqrstuvwxyz"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(SecurityBlock, match="credential"):
+        opencode.compose_config(
+            root,
+            ["config/opencode/bad.json"],
+            platform_endpoint="http://x:1/v1",
+            inference_mode="local-only",
+        )
+
+
+def test_merge_arrays_replace_and_objects_merge() -> None:
+    base = {"a": {"b": 1, "c": [1, 2]}, "d": [1]}
+    override = {"a": {"c": [3]}, "d": [2]}
+    assert opencode.merge_json(base, override) == {"a": {"b": 1, "c": [3]}, "d": [2]}
+
+
+def test_session_list_and_export(tmp_path: Path) -> None:
+    def handler(argv: list[str], _kwargs: dict):
+        if "session" in argv and "list" in argv:
+            return result(argv, stdout=json.dumps([{"id": "s1"}, {"id": "s2"}]))
+        if "session" in argv and "export" in argv:
+            return result(argv, stdout=json.dumps({"session": argv[-1]}))
+        return None
+
+    runner = FakeRunner(handler)
+    sessions = opencode.list_sessions(runner, "demo-api", "/home/agent/workspace/demo-api")
+    assert sessions == ["s1", "s2"]
+    exported = opencode.export_sessions(runner, "demo-api", "/home/agent/workspace/demo-api", tmp_path)
+    assert exported == ["s1", "s2"]
+    assert (tmp_path / "session-s1.json").exists()
+    assert oct((tmp_path / "session-s1.json").stat().st_mode & 0o777) == "0o600"

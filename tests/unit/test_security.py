@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from lib import policy, security, settings
+from lib.errors import SecurityBlock
+from lib.policy import NetworkRule
+from tests.fake_runner import FakeRunner, settings_payload
+
+
+def _metadata():
+    return settings.load_metadata(
+        FakeRunner(
+            lambda argv, _kwargs: __import__("tests.fake_runner", fromlist=["result"]).result(
+                argv, stdout=json.dumps(settings_payload())
+            )
+        )
+    )
+
+
+def test_mandatory_settings_pass() -> None:
+    metadata = _metadata()
+    assert security.check_mandatory_settings(metadata) == []
+
+
+def test_mandatory_settings_fail_fuse_and_feature_ssh_shape() -> None:
+    metadata = _metadata()
+    metadata["sandbox.fuse"] = settings.SettingMeta(
+        key="sandbox.fuse", type="bool", value=True, default=True, source="default"
+    )
+    metadata["feature.ssh"] = settings.SettingMeta(
+        key="feature.ssh", type="bool", value=True, default=False, source="override"
+    )
+    issues = security.check_mandatory_settings(metadata)
+    assert any("sandbox.fuse" in issue.message for issue in issues)
+    assert any("feature.ssh" in issue.message for issue in issues)
+
+
+def test_platform_contradiction_rejected(repo_root: Path) -> None:
+    from lib import config
+
+    platform = config.load_platform(repo_root)
+    broken = copy.deepcopy(platform)
+    broken["security"]["assertions"]["sandbox"]["local_only"] = False
+    issues = security.check_platform_assertions(broken, _metadata())
+    assert any(issue.code == "S01" for issue in issues)
+
+
+def test_local_only_denies_required(repo_root: Path) -> None:
+    from lib import config
+
+    project = config.load_project(repo_root, "demo-api")
+    composed = policy.compose_profiles(
+        repo_root,
+        ["base", "os-packages", "python", "containers", "vscode", "opencode", "local-llm", "local-only"],
+        [],
+        [],
+    )
+    assert security.check_local_only(project, composed) == []
+    without_denies = policy.compose_profiles(repo_root, ["base", "opencode", "local-llm"], [], [])
+    issues = security.check_local_only(project, without_denies)
+    assert any("opencode.ai:443" in issue.message for issue in issues)
+
+
+def test_deny_wildcard_coverage() -> None:
+    denies = [NetworkRule("*.example.com:443", "deny")]
+    assert security._deny_covers(denies, "api.example.com:443")  # noqa: SLF001
+    assert not security._deny_covers(denies, "example.com:443")  # noqa: SLF001
+    assert security._deny_covers([NetworkRule("**.example.com:443", "deny")], "a.b.example.com:443")  # noqa: SLF001
+
+
+def test_secret_shape_detection() -> None:
+    security.assert_no_secret_text("no secret here", where="test")
+    with pytest.raises(SecurityBlock):
+        security.assert_no_secret_text("token sk-abcdefghijklmnopqrstuvwxyz", where="test")
