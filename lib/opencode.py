@@ -39,6 +39,33 @@ def merge_json(base: Any, override: Any) -> Any:
     return override
 
 
+def managed_config_matches(desired: Any, actual: Any) -> list[str]:
+    """Return mismatches for reviewed keys; extra native keys are preserved."""
+
+    mismatches: list[str] = []
+
+    def walk(expected: Any, observed: Any, path: str) -> None:
+        if isinstance(expected, dict):
+            if not isinstance(observed, dict):
+                mismatches.append(f"{path}: expected object")
+                return
+            for key, value in expected.items():
+                if key not in observed:
+                    mismatches.append(f"{path}.{key}: missing")
+                else:
+                    walk(value, observed[key], f"{path}.{key}")
+            return
+        if isinstance(expected, list):
+            if expected != observed:
+                mismatches.append(f"{path}: list differs")
+            return
+        if type(expected) is not type(observed) or expected != observed:
+            mismatches.append(f"{path}: expected {expected!r}, observed {observed!r}")
+
+    walk(desired, actual, "$")
+    return mismatches
+
+
 def _find_local_provider_base_urls(node: Any, path: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...], str]]:
     result: list[tuple[tuple[str, ...], str]] = []
     if isinstance(node, dict):
@@ -112,7 +139,22 @@ def deploy_config(
     backup_path = guest_path + ".ai-workspace.bak"
     run_guest(runner, sandbox, ["mkdir", "-p", "/home/agent/.config/opencode"])
     run_guest(runner, sandbox, ["cp", "-p", guest_path, backup_path])
-    copy_result = runner.run(["sbx", "cp", str(composed_path), f"{sandbox}:{guest_path}"])
+    desired = json.loads(Path(composed_path).read_text(encoding="utf-8"))
+    existing = run_guest(runner, sandbox, ["cat", guest_path])
+    source_path = Path(composed_path)
+    if existing.returncode == 0 and existing.stdout.strip():
+        _scan_for_secrets(existing.stdout, f"{sandbox}:{guest_path}")
+        try:
+            current = json.loads(existing.stdout)
+        except json.JSONDecodeError as exc:
+            raise SecurityBlock("existing guest OpenCode config is not valid JSON; refusing to overwrite it") from exc
+        if not isinstance(current, dict):
+            raise SecurityBlock("existing guest OpenCode config is not a JSON object")
+        merged = merge_json(current, desired)
+        source_path = Path(composed_path).with_name("opencode-merged.json")
+        source_path.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        source_path.chmod(0o600)
+    copy_result = runner.run(["sbx", "cp", str(source_path), f"{sandbox}:{guest_path}"])
     if copy_result.returncode != 0:
         raise ConflictError(f"native file copy failed: {redact_text(copy_result.stderr)}")
     # `sbx cp` can preserve a host-side owner that is not the guest agent user.

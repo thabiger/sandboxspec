@@ -8,13 +8,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
-import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from lib import cli, config, environment, guest, policy, security, settings
+from lib import cli, config, environment, guest, opencode, policy, security, settings
 from lib.errors import Cancelled
 from lib.runner import redact_text
 from lib.state import utc_now
@@ -42,11 +41,17 @@ class VerifyReport:
         return any(check.status == "FAIL" for check in self.checks)
 
 
-def _guest_config_hash(runner, sandbox: str) -> str | None:
+def _read_guest_config(runner, sandbox: str) -> tuple[dict[str, Any] | None, str | None]:
     result = guest.run_guest(runner, sandbox, ["cat", "/home/agent/.config/opencode/opencode.json"])
     if result.returncode != 0:
-        return None
-    return hashlib.sha256(result.stdout.encode("utf-8")).hexdigest()
+        return None, "guest config unreadable or sandbox stopped"
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None, "guest config is not valid JSON"
+    if not isinstance(payload, dict):
+        return None, "guest config is not a JSON object"
+    return payload, None
 
 
 def _secret_warnings(runner, project: dict[str, Any]) -> list[str]:
@@ -151,20 +156,23 @@ def verify(project_name: str) -> VerifyReport:
             report.add("OpenCode intent", "FAIL", "desired OpenCode config hash changed since commission")
         else:
             report.add("OpenCode intent", "PASS", "desired OpenCode config hash matches the receipt")
-    guest_hash = _guest_config_hash(context.runner, project_name)
-    desired_hash = hashlib.sha256(
-        (json.dumps(context.opencode_config, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    ).hexdigest()
-    if guest_hash is None:
-        report.add("guest OpenCode config", "SKIP", "guest config unreadable or sandbox stopped")
-    elif guest_hash != desired_hash:
-        report.add(
-            "guest OpenCode config",
-            "FAIL",
-            "guest config differs from the reviewed composition (agent-editable drift)",
-        )
+    guest_config, guest_config_error = _read_guest_config(context.runner, project_name)
+    if guest_config is None:
+        report.add("guest OpenCode config", "SKIP", guest_config_error or "unreadable")
     else:
-        report.add("guest OpenCode config", "PASS", "guest config matches the reviewed composition")
+        mismatches = opencode.managed_config_matches(context.opencode_config, guest_config)
+        if mismatches:
+            report.add(
+                "guest OpenCode config",
+                "FAIL",
+                "managed configuration drift: " + "; ".join(mismatches[:3]),
+            )
+        else:
+            preserved = sorted(set(guest_config) - set(context.opencode_config))
+            detail = "managed keys match"
+            if preserved:
+                detail += "; preserved native keys: " + ", ".join(preserved)
+            report.add("guest OpenCode config", "PASS", detail)
     report.warnings.extend(_secret_warnings(context.runner, context.project))
     for issue in context.security_issues:
         report.add("composition security", "FAIL", f"[{issue.code}] {issue.message}")

@@ -44,6 +44,9 @@
 12. `sbx secret set-custom` cannot copy an existing custom secret to a new scope
     without the value. Rescoping is an interactive operator step; see
     `docs/network-and-secrets.md`.
+13. The sbx OpenCode kit may merge a remote `mcp-gateway` entry into the guest
+    config. Composite deployment preserves unknown native keys; verification
+    checks the reviewed managed subset and reports preserved keys.
 
 
 ## Not yet verified live

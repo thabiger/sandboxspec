@@ -57,6 +57,16 @@ def test_merge_arrays_replace_and_objects_merge() -> None:
     assert opencode.merge_json(base, override) == {"a": {"b": 1, "c": [3]}, "d": [2]}
 
 
+def test_managed_subset_allows_preserved_native_keys() -> None:
+    desired = {"model": "local/llama", "providers": {"local": {"settings": {"baseURL": "http://x"}}}}
+    actual = {
+        **desired,
+        "mcp": {"mcp-gateway": {"type": "remote"}},
+    }
+    assert opencode.managed_config_matches(desired, actual) == []
+    assert opencode.managed_config_matches(desired, {"model": "other"})
+
+
 def test_deploy_config_normalizes_guest_ownership(tmp_path: Path) -> None:
     composed = tmp_path / "opencode.json"
     composed.write_text('{"$schema": "https://opencode.ai/config.json"}', encoding="utf-8")

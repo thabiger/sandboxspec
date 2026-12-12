@@ -13,6 +13,13 @@
 The guest binary is authoritative inside the VM. Do not copy host OpenCode data,
 auth state, service passwords or logs into a project.
 
+The sbx OpenCode kit may inject a remote `mcp-gateway` entry into the global
+guest config. Deployment preserves unknown native keys and verifies the reviewed
+managed subset rather than byte-equality. This gateway is a Docker-provided
+remote integration, not a host MCP command; review or disable it explicitly in
+native JSON if it is not desired. The automation does not add it.
+
+
 ## Native Desktop SSH (preferred)
 
 Use the native Desktop remote SSH UI and select the canonical guest workspace:
