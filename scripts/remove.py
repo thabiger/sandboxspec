@@ -11,9 +11,10 @@ import argparse
 from collections.abc import Sequence
 
 from lib import cli, environment, recovery
+from lib import plan as plan_model
+from lib import project as project_model
 from lib.errors import Cancelled, ConflictError, SecurityBlock
 from lib.state import utc_now
-from scripts import provision
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -24,7 +25,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.project:
         raise Cancelled("PROJECT is required")
-    context = provision.load_context(args.project)
+    context = project_model.load_context(
+        args.project,
+        root=cli.repo_root(),
+        state=cli.build_state(),
+        runner=cli.build_runner(),
+    )
     if environment.find_sandbox(context.runner, args.project) is None:
         raise ConflictError(f"sandbox {args.project!r} does not exist")
     info = environment.inspect_sandbox(context.runner, args.project)
@@ -47,24 +53,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SecurityBlock(
             "removal is blocked by backup safety:\n" + "\n".join(f"- {warning}" for warning in warnings)
         )
-    body = "\n".join(
-        [
-            f"Removal plan for {args.project}",
-            f"  Native identity: {info.name} ({info.id}), state {info.state}",
-            f"  Latest backup: {latest['backup_id'] if latest else 'NONE'}",
-            *(
-                [f"  Override: {warning}" for warning in warnings]
-                if warnings
-                else ["  Backup: complete manifest present; restore-test status must still be reviewed"]
-            ),
-            "  Native commands: sbx stop NAME; sbx env rm --name NAME <explicit files>",
-            "  Global credential bindings are not pruned automatically.",
-        ]
+    lines = [
+        f"Removal plan for {args.project}",
+        f"  Native identity: {info.name} ({info.id}), state {info.state}",
+        f"  Latest backup: {latest['backup_id'] if latest else 'NONE'}",
+        *(
+            [f"  Override: {warning}" for warning in warnings]
+            if warnings
+            else ["  Backup: complete manifest present; restore-test status must still be reviewed"]
+        ),
+        "  Native commands: sbx stop NAME; sbx env rm --name NAME <explicit files>",
+        "  Global credential bindings are not pruned automatically.",
+    ]
+    reviewed = plan_model.Plan.build(
+        "Removal plan",
+        lines,
+        args.project,
+        info.id,
+        str(latest),
     )
-    digest = cli.plan_hash(args.project, info.id, str(latest), body)
-    cli.print_plan("Removal plan", body, digest=digest)
+    cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     cli.require_confirmation(
-        digest=digest,
+        digest=reviewed.digest,
         provided_hash=args.confirm_hash,
         prompt="Destroy this sandbox? This cannot be undone without the backup.",
         typed_value=f"{args.project}:{info.id}",

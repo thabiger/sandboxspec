@@ -9,12 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
 from collections.abc import Sequence
-from pathlib import Path
 
-from lib import cli, config, environment, guest, policy, recovery, security
+from lib import cli, config, environment, guest, policy, recovery
+from lib import plan as plan_model
+from lib import project as project_model
 from lib.errors import Cancelled, ConflictError, SecurityBlock
 from lib.state import utc_now
-from scripts import provision
 
 
 def _backup_entry(state, backup_id: str) -> dict:
@@ -71,7 +71,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if target_project_name == manifest.get("project"):
         raise SecurityBlock("restore must target a different project name in v1")
     try:
-        target_context = provision.load_context(target_project_name)
+        target_context = project_model.load_context(
+            target_project_name,
+            root=cli.repo_root(),
+            state=state,
+            runner=cli.build_runner(),
+        )
     except Exception as exc:  # noqa: BLE001 - explain the explicit target requirement
         raise ConflictError(
             f"target project composition does not exist or is invalid: {target_project_name}; "
@@ -79,57 +84,46 @@ def main(argv: Sequence[str] | None = None) -> int:
         ) from exc
     if environment.find_sandbox(target_context.runner, target_project_name) is not None:
         raise ConflictError(f"target sandbox already exists: {target_project_name}")
-    native_argv, native_output = environment.plan_environment(
-        target_context.runner, target_context.files, target_project_name
-    )
-    body = "\n".join(
-        [
-            f"Restore backup {args.backup}",
-            f"Source project: {manifest.get('project')}",
-            f"Target project: {target_project_name}",
-            f"Target workspace: {target_context.project['workspace']['directory']}",
-            f"Archive: {entry['path']}/backup.tar.gz",
-            "Native target environment plan:",
-            native_output or "(no output)",
-            "",
-            "Restore re-applies current trusted policy and configuration, not old policy.",
-            "Archived files are validated on the host and extracted only inside the guest workspace.",
-        ]
-    )
-    digest = cli.plan_hash(
+    _native_argv, native_output = project_model.native_plan(target_context)
+    body = [
+        f"Restore backup {args.backup}",
+        f"Source project: {manifest.get('project')}",
+        f"Target project: {target_project_name}",
+        f"Target workspace: {target_context.project['workspace']['directory']}",
+        f"Archive: {entry['path']}/backup.tar.gz",
+        "Native target environment plan:",
+        native_output or "(no output)",
+        "",
+        "Restore re-applies current trusted policy and configuration, not old policy.",
+        "Archived files are validated on the host and extracted only inside the guest workspace.",
+    ]
+    reviewed = plan_model.Plan.build(
+        "Restore plan",
+        body,
         args.backup,
         target_project_name,
         native_output,
         manifest.get("archive", {}).get("sha256", ""),
     )
-    cli.print_plan("Restore plan", body, digest=digest)
+    cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     cli.require_confirmation(
-        digest=digest,
+        digest=reviewed.digest,
         provided_hash=args.confirm_hash,
         prompt="Create the target sandbox and restore this backup?",
         typed_value=target_project_name,
     )
-    if target_context.security_issues:
-        security.raise_for_issues(target_context.security_issues)
-    from lib import settings as settings_module
-
-    security.raise_for_issues(
-        security.check_platform_assertions(
-            target_context.platform,
-            settings_module.load_metadata(
-                target_context.runner, settings_module.platform_keys(target_context.platform)
-            ),
-        )
-    )
+    project_model.preflight(target_context)
     with target_context.state.lock(f"project-{target_project_name}"):
         environment.create_environment(target_context.runner, target_context.files, target_project_name, confirmed=True)
         info = environment.inspect_sandbox(target_context.runner, target_project_name)
         environment.assert_project_identity(info, target_context.project)
-        native_rules = policy.load_native_rules(target_context.runner)
-        policy_plan = provision._policy_plan(target_context, native_rules)  # noqa: SLF001
-        policy.apply_policy(target_context.runner, policy_plan, confirmed=True)
+        native = project_model.native_rules(target_context)
+        planned_policy = project_model.policy_plan(target_context, native)
+        if planned_policy.conflicts:
+            raise ConflictError("; ".join(planned_policy.conflicts))
+        policy.apply_policy(target_context.runner, planned_policy, confirmed=True)
         guest.bootstrap_guest(target_context.runner, target_project_name, target_context.template, confirmed=True)
-        provision._deploy_config(target_context)  # noqa: SLF001
+        project_model.deploy_config(target_context)
         _extract_restore(
             target_context.runner,
             target_project_name,

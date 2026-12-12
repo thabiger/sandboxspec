@@ -214,6 +214,7 @@ def create_backup(
     project: Mapping[str, Any],
     files: Sequence[NativeEnvFile],
     platform: Mapping[str, Any],
+    repo_root: str | Path,
     confirmed: bool,
 ) -> BackupResult:
     if not confirmed:
@@ -247,6 +248,7 @@ def create_backup(
                 session_dir,
             )
         git_state = _git_state(runner, project["name"], project["workspace"]["directory"])
+        root = Path(repo_root)
         manifest = {
             "schema_version": BACKUP_SCHEMA,
             "backup_id": backup_id,
@@ -258,9 +260,9 @@ def create_backup(
             "tool_versions": {},
             "configuration_hashes": {
                 **{env.reference: env.sha256 for env in files},
-                "project": config.file_sha256(Path("projects") / f"{project['name']}.yaml"),
+                "project": config.file_sha256(root / "projects" / f"{project['name']}.yaml"),
                 "opencode": {
-                    reference: config.file_sha256(Path(reference)) for reference in project["opencode"]["files"]
+                    reference: config.file_sha256(root / reference) for reference in project["opencode"]["files"]
                 },
             },
             "git": git_state,

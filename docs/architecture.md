@@ -38,6 +38,9 @@ are untrusted. No guest-side claim establishes host policy integrity.
 
 - `lib/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema.
   Native vendor files are passed through; only security-relevant fields are inspected.
+- `lib/plan.py` — shared reviewed-plan model and deterministic confirmation digest.
+- `lib/project.py` — project context, provisioning/reconciliation plans, commissioning, receipts.
+- `lib/verify.py` — read-only project verification report.
 - `lib/runner.py` — trusted argv execution, cloud guard, redaction, no shell.
 - `lib/settings.py` — generic native metadata, typed serialization, plan/apply.
 - `lib/environment.py` — explicit native environment layers, mountless/identity checks.
@@ -45,7 +48,7 @@ are untrusted. No guest-side claim establishes host policy integrity.
 - `lib/security.py` — independent S01–S12 assertions.
 - `lib/guest.py` — generic templates, Debian/ARM64 discovery, bootstrap.
 - `lib/opencode.py` — native JSON composition and guest deployment.
-- `lib/state.py` — locks, atomic receipts, bounded journal.
+- `lib/state.py` — locks, atomic receipts and journal.
 - `lib/recovery.py` — safe archives, manifests and restore validation.
 
 ## Authority and drift

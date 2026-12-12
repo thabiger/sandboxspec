@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -10,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from lib import config
+from lib import plan as plan_model
 from lib.errors import AppError, Cancelled, ExitCode
 from lib.runner import Runner, redact_text
 from lib.state import StateStore
@@ -42,11 +42,7 @@ def load_platform() -> dict[str, Any]:
 
 
 def plan_hash(*parts: str) -> str:
-    digest = hashlib.sha256()
-    for part in parts:
-        digest.update(part.encode("utf-8"))
-        digest.update(b"\x00")
-    return digest.hexdigest()
+    return plan_model.digest_for(*parts)
 
 
 def print_plan(title: str, body: str, *, digest: str | None = None) -> None:

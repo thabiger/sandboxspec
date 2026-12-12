@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from lib import cli, config, policy, security, settings
+from lib import plan as plan_model
 from lib.errors import SecurityBlock
 from lib.runner import Runner
 from lib.state import StateStore, utc_now
@@ -49,32 +50,30 @@ def _collect() -> tuple[dict[str, Any], StateStore, Runner, dict[str, settings.S
 
 def _plan_text(
     platform: dict[str, Any],
-    metadata: dict[str, settings.SettingMeta],
     changes: Sequence[settings.SettingChange],
     issues: Sequence[security.SecurityIssue],
-) -> tuple[str, str]:
+) -> plan_model.Plan:
     platform_path = cli.repo_root() / "config/platform.yaml"
-    body = "\n".join(
-        [
-            f"Configuration: {platform_path} sha256={config.file_sha256(platform_path)}",
-            "Scope: host-global Docker Sandboxes settings",
-            "",
-            settings.format_setting_plan(changes),
-            "",
-            "Independent security assertions:",
-            *(f"  ! [{issue.code}] {issue.message}" for issue in issues),
-            *([] if issues else ["  = mandatory baseline currently satisfied"]),
-            "",
-            "Daemon restarts are never performed automatically. Any setting marked",
-            "`requires daemon restart` needs a separate operator decision.",
-        ]
-    )
-    digest = cli.plan_hash(
+    lines = [
+        f"Configuration: {platform_path} sha256={config.file_sha256(platform_path)}",
+        "Scope: host-global Docker Sandboxes settings",
+        "",
+        settings.format_setting_plan(changes),
+        "",
+        "Independent security assertions:",
+        *(f"  ! [{issue.code}] {issue.message}" for issue in issues),
+        *([] if issues else ["  = mandatory baseline currently satisfied"]),
+        "",
+        "Daemon restarts are never performed automatically. Any setting marked",
+        "`requires daemon restart` needs a separate operator decision.",
+    ]
+    return plan_model.Plan.build(
+        "Host baseline plan",
+        lines,
         config.file_sha256(platform_path),
         settings.format_setting_plan(changes),
         "\n".join(f"{issue.code}:{issue.message}" for issue in issues),
     )
-    return body, digest
 
 
 def main_plan(argv: Sequence[str] | None = None) -> int:
@@ -83,8 +82,8 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
     platform, _state, runner, metadata = _collect()
     changes = settings.plan_settings(metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"])
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
-    body, digest = _plan_text(platform, metadata, changes, issues)
-    cli.print_plan("Host baseline plan", body, digest=digest)
+    reviewed = _plan_text(platform, changes, issues)
+    cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     return 0
 
 
@@ -108,10 +107,10 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     platform, state, runner, metadata = _collect()
     changes = settings.plan_settings(metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"])
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
-    body, digest = _plan_text(platform, metadata, changes, issues)
-    cli.print_plan("Host baseline plan", body, digest=digest)
+    reviewed = _plan_text(platform, changes, issues)
+    cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     cli.require_confirmation(
-        digest=digest,
+        digest=reviewed.digest,
         provided_hash=args.confirm_hash,
         prompt="Apply these host-global Docker Sandboxes setting changes?",
         typed_value="apply-host-baseline",
@@ -123,7 +122,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
         "schema_version": 1,
         "at": utc_now(),
         "platform_file_sha256": config.file_sha256(cli.repo_root() / "config/platform.yaml"),
-        "plan_digest": digest,
+        "plan_digest": reviewed.digest,
         "applied": [
             {
                 "key": change.key,

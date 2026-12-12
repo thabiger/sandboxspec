@@ -11,8 +11,9 @@ import argparse
 from collections.abc import Sequence
 
 from lib import cli, recovery
+from lib import plan as plan_model
+from lib import project as project_model
 from lib.errors import Cancelled
-from scripts import provision
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -22,28 +23,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.project:
         raise Cancelled("PROJECT is required")
-    context = provision.load_context(args.project)
-    plan = recovery.plan_backup(context.runner, state=context.state, project=context.project)
-    body = "\n".join(
-        [
-            recovery.format_backup_plan(plan),
-            "",
-            "Native staging command:",
-            "  guest tar (read-only workspace) -> sbx cp -> host staging",
-            "  native OpenCode session exports (if available)",
-            "  host-generated manifest, SHA-256 hashes and archive safety validation",
-        ]
+    context = project_model.load_context(
+        args.project,
+        root=cli.repo_root(),
+        state=cli.build_state(),
+        runner=cli.build_runner(),
     )
-    digest = cli.plan_hash(
+    plan = recovery.plan_backup(context.runner, state=context.state, project=context.project)
+    plan_lines = [
+        recovery.format_backup_plan(plan),
+        "",
+        "Native staging command:",
+        "  guest tar (read-only workspace) -> sbx cp -> host staging",
+        "  native OpenCode session exports (if available)",
+        "  host-generated manifest, SHA-256 hashes and archive safety validation",
+    ]
+    reviewed = plan_model.Plan.build(
+        "Backup plan",
+        plan_lines,
         args.project,
         plan.sandbox.id,
         plan.workspace,
         str(plan.session_count),
-        body,
     )
-    cli.print_plan("Backup plan", body, digest=digest)
+    cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     cli.require_confirmation(
-        digest=digest,
+        digest=reviewed.digest,
         provided_hash=args.confirm_hash,
         prompt="Create this backup now?",
         typed_value=args.project,
@@ -54,6 +59,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         project=context.project,
         files=context.files,
         platform=context.platform,
+        repo_root=context.root,
         confirmed=True,
     )
     receipt = dict(context.receipt or {})

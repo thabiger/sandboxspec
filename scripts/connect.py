@@ -11,8 +11,8 @@ import argparse
 from collections.abc import Sequence
 
 from lib import cli, environment, guest, security, settings
+from lib import project as project_model
 from lib.errors import Cancelled, ConflictError
-from scripts import provision
 
 
 def _check_ssh(name: str, runner) -> list[str]:
@@ -40,7 +40,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.project:
         raise Cancelled("PROJECT is required")
-    context = provision.load_context(args.project)
+    context = project_model.load_context(
+        args.project,
+        root=cli.repo_root(),
+        state=cli.build_state(),
+        runner=cli.build_runner(),
+    )
     if environment.find_sandbox(context.runner, args.project) is None:
         raise ConflictError(f"sandbox {args.project!r} does not exist; provision it first")
     info = environment.inspect_sandbox(context.runner, args.project)
