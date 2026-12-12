@@ -72,4 +72,5 @@ Live acceptance A01–A21, the real Desktop/VS Code workflow, hosted inference a
 real restore test remain operator-run and must not be claimed as passed.
 
 See `docs/implementation-status.md` for the evidence record and
-`phase-9-implementation-plan-v2.2.md` for the authoritative specification.
+`docs/final-report.md` for the provisional final report.
+`phase-9-implementation-plan-v2.2.md` is the authoritative specification.
