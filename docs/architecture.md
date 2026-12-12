@@ -1,0 +1,60 @@
+# Architecture
+
+## Trust boundaries
+
+```text
+Trusted macOS host
+  trusted config repository -> Make + focused Python -> native sbx CLI/daemon
+                              -> protected state/audit/backups
+  OpenCode Desktop / VS Code / browser
+                 |
+                 | native SSH or explicit loopback tunnel
+                 v
+Project microVM (untrusted execution)
+  OpenCode server/sessions, VS Code Server, workspace,
+  private Docker daemon, databases, application processes
+```
+
+Docker Sandboxes owns lifecycle, isolation, credential mediation and native policy.
+The automation owns declared intent, composite operation receipts and verification
+evidence. Guest files, scripts, archives, logs, project settings and model output
+are untrusted. No guest-side claim establishes host policy integrity.
+
+## Capability ownership
+
+| Concern | Authority | Automation role |
+|---|---|---|
+| Environment creation, resources, ports | `sbx env` / `sbxenv.yaml` | validate trust boundary, compose explicit layers, coordinate commissioning |
+| Host settings | `sbx settings` | generic metadata-driven compare/apply/verify |
+| Network enforcement | `sbx policy` | compose reviewed profiles, track owned rule IDs, detect drift |
+| List/inspect/logs/stop/copy | `sbx` | none (native usage documented) |
+| SSH / VS Code | `ssh`, VS Code Remote SSH | verify identity and print native path |
+| OpenCode config/models | native OpenCode JSON/CLI | deploy reviewed files, coordinate service if selected |
+| Secrets | `sbx secret` | catalog selection, scope checks, verification |
+| Guest software | native package managers | generic templates, idempotent bootstrap |
+| Backup/restore/removal | native tools | composite consistency, manifests, safety gates |
+
+## Module boundaries
+
+- `lib/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema.
+  Native vendor files are passed through; only security-relevant fields are inspected.
+- `lib/runner.py` — trusted argv execution, cloud guard, redaction, no shell.
+- `lib/settings.py` — generic native metadata, typed serialization, plan/apply.
+- `lib/environment.py` — explicit native environment layers, mountless/identity checks.
+- `lib/policy.py` — profile composition, native rule IDs, ownership and drift.
+- `lib/security.py` — independent S01–S12 assertions.
+- `lib/guest.py` — generic templates, Debian/ARM64 discovery, bootstrap.
+- `lib/opencode.py` — native JSON composition and guest deployment.
+- `lib/state.py` — locks, atomic receipts, bounded journal.
+- `lib/recovery.py` — safe archives, manifests and restore validation.
+
+## Authority and drift
+
+Native state is authoritative. Receipts never become the runtime truth. Every
+composite operation reconciles against live `sbx` state before mutating and
+re-reads it before declaring success. Direct native operations may create drift;
+the next plan/verify reports it and does not auto-adopt or auto-delete unknown
+rules, ports, mounts or services.
+
+There is no background monitor, daemon, workflow engine or custom configuration
+DSL in this release.

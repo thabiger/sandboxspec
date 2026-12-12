@@ -1,0 +1,88 @@
+# Workflows
+
+`make` is an optional convenience over directly callable scripts. It is not a new
+command hierarchy. Every mutating workflow prints native argv (redacted), the
+scope, the plan hash and requires confirmation. A noninteractive run must present
+the exact reviewed plan hash; there is no blanket `--yes`.
+
+## Composite targets
+
+| Target | What it coordinates |
+|---|---|
+| `make install` | user-local Python dependencies only |
+| `make discover` | read-only native versions, settings, policies and capability evidence |
+| `make plan` | host settings baseline (no `PROJECT`) |
+| `make apply` | host baseline (no `PROJECT`) or mutable reconciliation (`PROJECT`) |
+| `make plan PROJECT=demo-api` | native `sbx env plan` + policy/template/OpenCode/security plan |
+| `make provision PROJECT=demo-api` | create with native `sbx env create`, then policy, bootstrap, workspace, OpenCode |
+| `make verify PROJECT=demo-api` | read-only identity, mountless, policy, settings, config and drift checks |
+| `make connect PROJECT=demo-api` | native Desktop/VS Code/SSH instructions, or managed service plan |
+| `make backup PROJECT=demo-api` | consistent source/session/config backup with manifest |
+| `make restore BACKUP=... PROJECT=...` | restore into a new, explicitly declared environment |
+| `make remove PROJECT=demo-api` | backup/identity gate, then native removal with confirmation |
+
+## Everyday native commands
+
+```bash
+sbx ls
+sbx inspect demo-api
+ssh -o ForwardAgent=no demo-api.sbx
+code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
+```
+
+Inside the guest, use native `git`, `docker compose`, package managers and
+OpenCode. There are intentionally no wrappers for list, logs, shell, port,
+secrets, stop, sessions, copy or open.
+
+## Typical project lifecycle
+
+```bash
+make plan PROJECT=demo-api
+make provision PROJECT=demo-api
+make verify PROJECT=demo-api
+
+# work natively
+ssh -o ForwardAgent=no demo-api.sbx
+code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
+
+# change only policy or guest-mutable configuration, then:
+make plan PROJECT=demo-api
+make apply PROJECT=demo-api
+make verify PROJECT=demo-api
+
+make backup PROJECT=demo-api
+make remove PROJECT=demo-api
+```
+
+## Planning and confirmation
+
+The plan hash covers the project file, native environment file hashes, native
+`sbx env plan` output, policy plan, composed OpenCode JSON and security issues.
+If any of those change, the old hash is rejected. Native `sbx env create` and
+`sbx env rm` still show and request their own native approval; the automation
+does not use `--force` by default.
+
+## Drift and direct native operations
+
+A manual `sbx policy allow`, port publication or setting change is drift until
+the operator records it in trusted configuration or revokes it. `make verify`
+reports unmanaged sandbox-scoped rules, settings mismatches, guest config changes
+and config-hash changes. It never auto-adopts or deletes unknown resources.
+
+Creation-only differences (workspace, kits, ports, secrets, bindings, sandbox
+options) require migration: verified backup, restore to a fresh name, validation,
+then removal of the old environment. `make apply` refuses to automate
+`sbx env rm` followed by create.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 2 | invalid configuration |
+| 3 | missing native capability |
+| 4 | policy/security block |
+| 5 | conflict or drift |
+| 6 | runtime failure |
+| 7 | backup failure |
+| 8 | cancellation |

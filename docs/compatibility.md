@@ -1,0 +1,46 @@
+# Compatibility
+
+## Observed on the implementation host (2026-12-12)
+
+| Component | Version | Notes |
+|---|---|---|
+| macOS | 27.2.1, build 26B131, arm64 | Apple Silicon |
+| `sbx` | v0.56.0 (build 48145090917.1) | standalone Homebrew runtime |
+| `sbx env` | experimental | explicit paths, `--name`, plan/create/rm support verified |
+| OpenCode host CLI | v2.5.1 | V2 `service`/`pair`/`session`/`serve`/`auth` |
+| OpenCode Desktop | 2.5.1 | same V2 line |
+| OpenCode guest reference | v2.5.0 | one patch behind; guest authoritative |
+| VS Code | 1.143.1 | Remote SSH + language/debug extensions present |
+| Docker host | 28.5.1 / Compose 2.40.0 | host Docker Desktop not exposed |
+| Guest reference OS | Docker Hardened Images Debian 13 (trixie), aarch64 | Python 3.13.5, Docker 29.10.1, Compose v5.8.1 |
+| Python | 3.13.5 in project venv | 3.12+ supported; 3.15 not used for the venv |
+
+## Version-sensitive decisions
+
+1. `feature.ssh` is a **JSON** setting in v0.56.0 and is omitted from
+   `sbx settings ls --format json`; per-key `sbx settings get --json` is required.
+2. `sandboxOptions` has no disk field. `sandbox.disk.dockerVolume` is global
+   (default `10g`) and applies at creation. Host free space must be preflighted.
+3. `sbx env` explicit paths skip `~/.sbxenv.yaml`; omitting `workspace` is
+   mountless. Ports support `sandbox`, `host`, `hostIP`, `protocol`.
+4. `sbx env rm` preserves global credential bindings unless `--prune-bindings`;
+   the automation does not prune them.
+5. Native policy rules carry IDs. Deny rules in a more specific scope take
+   precedence per vendor documentation; live verification is required.
+6. `opencode auth export` prints credentials including secrets and is forbidden.
+   Host CLI 2.5.1 has no `providers` subcommand; the V2 command is `auth`.
+7. `opencode machine` exists but is experimental and disabled by default; it is
+   not a dependency.
+8. The reference guest has a managed service on guest port 49374; the protected
+   reference is not upgraded or mutated by this repository.
+
+## Not yet verified live
+
+- Native Desktop SSH GUI behavior and remote CLI installation.
+- Session export/import compatibility across real sessions and versions.
+- Managed-service lifecycle when Desktop closes, SSH disconnects and VM stops.
+- Local inference `/v1/models` and exact model capability.
+- Hosted Go provider ID, endpoints, auth mediation and scoped credential behavior.
+- Backup restore into a fresh VM and application-level recovery.
+- VS Code debugging breakpoint and extension download paths.
+- Every A01–A21 live acceptance item.
