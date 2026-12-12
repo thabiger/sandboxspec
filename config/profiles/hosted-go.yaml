@@ -1,0 +1,14 @@
+schema_version: 1
+description: Optional OpenCode Go endpoints; provider ID and exact routes still require live verification.
+sbx:
+  policy:
+    allow:
+      network:
+        # These are candidate routes only. Hosted activation is blocked until the
+        # installed provider ID, auth workflow and endpoints are verified live.
+        - destination: opencode.ai:443
+          reason: Candidate hosted OpenCode endpoint
+        - destination: api.opencode.ai:443
+          reason: Candidate hosted OpenCode API endpoint
+    deny:
+      network: []

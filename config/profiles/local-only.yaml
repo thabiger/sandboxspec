@@ -1,0 +1,28 @@
+schema_version: 1
+description: Local-only projects deny hosted inference endpoints even when a kit grants them.
+sbx:
+  policy:
+    allow:
+      network: []
+    deny:
+      network:
+        - destination: opencode.ai:443
+          reason: Hosted OpenCode access must not be usable in a local-only project
+        - destination: "*.opencode.ai:443"
+          reason: Hosted OpenCode subdomains must not be usable in a local-only project
+        - destination: api.openai.com:443
+          reason: Hosted OpenAI inference is not approved for local-only projects
+        - destination: api.anthropic.com:443
+          reason: Hosted Anthropic inference is not approved for local-only projects
+        - destination: openrouter.ai:443
+          reason: Hosted OpenRouter inference is not approved for local-only projects
+        - destination: api.groq.com:443
+          reason: Hosted Groq inference is not approved for local-only projects
+        - destination: api.x.ai:443
+          reason: Hosted xAI inference is not approved for local-only projects
+        - destination: generativelanguage.googleapis.com:443
+          reason: Hosted Google inference is not approved for local-only projects
+        - destination: aiplatform.googleapis.com:443
+          reason: Hosted Google inference is not approved for local-only projects
+        - destination: vertexai.googleapis.com:443
+          reason: Hosted Google inference is not approved for local-only projects

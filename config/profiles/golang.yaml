@@ -1,0 +1,12 @@
+schema_version: 1
+description: Go module proxy and checksum database.
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: proxy.golang.org:443
+          reason: Go module proxy
+        - destination: sum.golang.org:443
+          reason: Go checksum database
+    deny:
+      network: []

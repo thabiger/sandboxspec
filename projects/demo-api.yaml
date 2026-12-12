@@ -1,0 +1,40 @@
+schema_version: 1
+name: demo-api
+
+environment:
+  files:
+    - config/environments/base.sbxenv.yaml
+    - config/environments/python.sbxenv.yaml
+    - projects/demo-api.sbxenv.yaml
+
+template: python
+
+network:
+  profiles: [base, os-packages, python, containers, vscode, opencode, local-llm, local-only]
+  additional_profiles: []
+  allow: []
+  deny: []
+
+workspace:
+  directory: /home/agent/workspace/demo-api
+  git:
+    mode: init
+    branch: main
+
+opencode:
+  files:
+    - config/opencode/base.json
+    - config/opencode/local.json
+  connection: desktop-ssh
+  host_port: 49375
+
+inference:
+  mode: local-only
+  allow_hosted_data_transfer: false
+
+secrets:
+  references: []
+
+backup:
+  sessions: true
+  databases: []

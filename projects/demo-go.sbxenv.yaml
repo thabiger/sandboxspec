@@ -1,0 +1,10 @@
+schemaVersion: "1"
+name: demo-go
+agent: opencode
+env:
+  APP_ENV: development
+ports:
+  - sandbox: 8081
+    host: 8081
+    hostIP: 127.0.0.1
+    protocol: tcp4

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local/llama",
+  "providers": {
+    "local": {
+      "name": "Local inference",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://192.0.2.10:1234/v1"
+      },
+      "models": {
+        "llama": {
+          "name": "Local coding model"
+        }
+      }
+    }
+  }
+}

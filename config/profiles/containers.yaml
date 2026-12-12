@@ -1,0 +1,16 @@
+schema_version: 1
+description: Docker Hub and its token service for private guest pulls.
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: registry-1.docker.io:443
+          reason: Docker registry API
+        - destination: auth.docker.io:443
+          reason: Docker registry token service
+        - destination: docker.io:443
+          reason: Docker Hub front door
+        - destination: production.cloudflare.docker.com:443
+          reason: Docker Hub blob CDN; verify current endpoint during live tests
+    deny:
+      network: []

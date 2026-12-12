@@ -1,0 +1,9 @@
+schema_version: 1
+extends: [base]
+description: Python, venv/pip and project-local test tooling.
+packages:
+  apt: [python3, python3-pip, python3-venv]
+checks:
+  - argv: ["python3", "--version"]
+  - argv: ["python3", "-m", "venv", "--help"]
+recommended_profiles: [python]

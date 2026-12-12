@@ -1,0 +1,60 @@
+schema_version: 1
+
+sbx:
+  settings:
+    set:
+      # feature.ssh is a JSON-typed native setting in sbx v0.56.0, not a bool.
+      feature.ssh:
+        enabled: true
+        variant: ""
+        variantPayload: ""
+      ssh.agentForwardingEnabled: false
+      ssh.autoCreate: false
+      browser.enabled: false
+      clipboard.imagePaste: false
+      skills.defaultMode: "off"
+      sandbox.fuse: false
+      mounts.allowSensitiveState: false
+      model.server.enabled: false
+      env.rememberHostCommands: false
+    unset: []
+
+  policy:
+    preset: deny-all
+
+security:
+  assertions:
+    sbx:
+      settings:
+        feature.ssh:
+          enabled: true
+          variant: ""
+          variantPayload: ""
+        ssh.agentForwardingEnabled: false
+        ssh.autoCreate: false
+        browser.enabled: false
+        clipboard.imagePaste: false
+        skills.defaultMode: "off"
+        sandbox.fuse: false
+        mounts.allowSensitiveState: false
+        env.rememberHostCommands: false
+    sandbox:
+      local_only: true
+      mountless: true
+      loopback_ports_only: true
+      host_mcp: false
+      shared_skills: false
+
+inference:
+  local:
+    endpoint: http://192.0.2.10:1234/v1
+    model_id: null
+
+connection:
+  strategy: managed-server
+  guest_port: 49374
+  host_port_range: [49375, 49474]
+
+backup:
+  retention_count: 3
+  max_archive_gib: 5

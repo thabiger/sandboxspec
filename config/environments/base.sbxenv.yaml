@@ -1,0 +1,10 @@
+schemaVersion: "1"
+agent: opencode
+sandboxOptions:
+  cpus: 2
+  memory: 4g
+  skills: "off"
+  fuse: false
+  gpu: false
+  display: false
+  writableEnvFiles: false

@@ -1,0 +1,5 @@
+schemaVersion: "1"
+name: hosted-go
+agent: opencode
+env:
+  APP_ENV: development

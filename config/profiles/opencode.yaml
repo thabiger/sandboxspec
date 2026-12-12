@@ -1,0 +1,16 @@
+schema_version: 1
+description: OpenCode distribution and model catalog endpoints; verify by installed version.
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: opencode.ai:443
+          reason: OpenCode service and model catalog
+        - destination: api.opencode.ai:443
+          reason: OpenCode API subdomain
+        - destination: registry.npmjs.org:443
+          reason: OpenCode and plugin package distribution
+        - destination: models.dev:443
+          reason: Model catalog metadata; verify whether the installed version uses it
+    deny:
+      network: []

@@ -1,0 +1,5 @@
+schemaVersion: "1"
+agent: opencode
+sandboxOptions:
+  cpus: 4
+  memory: 8g

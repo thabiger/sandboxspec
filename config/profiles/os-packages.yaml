@@ -1,0 +1,12 @@
+schema_version: 1
+description: Debian 13 and Docker Hardened Image package repositories.
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: deb.debian.org:80
+          reason: Debian package and security repository
+        - destination: dhi.io:80
+          reason: Docker Hardened Images Debian repository
+    deny:
+      network: []

@@ -1,0 +1,41 @@
+schema_version: 1
+name: hosted-go
+
+# EXAMPLE ONLY. Hosted activation remains blocked until the installed OpenCode
+# Go provider ID, auth workflow and exact endpoints are verified with consent.
+environment:
+  files:
+    - config/environments/base.sbxenv.yaml
+    - config/environments/golang.sbxenv.yaml
+    - projects/hosted-go.sbxenv.yaml
+
+template: golang
+
+network:
+  profiles: [base, os-packages, golang, containers, vscode, opencode, hosted-go]
+  additional_profiles: []
+  allow: []
+  deny: []
+
+workspace:
+  directory: /home/agent/workspace/hosted-go
+  git:
+    mode: init
+    branch: main
+
+opencode:
+  files:
+    - config/opencode/base.json
+    - config/opencode/hosted-go.json
+  connection: desktop-ssh
+
+inference:
+  mode: hosted-go
+  allow_hosted_data_transfer: true
+
+secrets:
+  references: [provider-example]
+
+backup:
+  sessions: true
+  databases: []

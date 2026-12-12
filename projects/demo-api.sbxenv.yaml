@@ -1,0 +1,10 @@
+schemaVersion: "1"
+name: demo-api
+agent: opencode
+env:
+  APP_ENV: development
+ports:
+  - sandbox: 8080
+    host: 8080
+    hostIP: 127.0.0.1
+    protocol: tcp4

@@ -1,0 +1,13 @@
+schema_version: 1
+extends: [base]
+description: Go toolchain plus a pinned Delve debugger.
+packages:
+  apt: [golang-go]
+checks:
+  - argv: ["go", "version"]
+  - argv: ["/home/agent/go/bin/dlv", "version"]
+recipes:
+  - argv: ["go", "install", "github.com/go-delve/delve/cmd/dlv@v1.27.2"]
+    user: agent
+    reason: Pinned Delve release v1.27.2 for VS Code debugging
+recommended_profiles: [golang]

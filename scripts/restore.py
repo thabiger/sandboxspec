@@ -1,0 +1,165 @@
+"""Restore a backup into a new, already-declared project environment."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import argparse
+from collections.abc import Sequence
+from pathlib import Path
+
+from lib import cli, config, environment, guest, policy, recovery, security
+from lib.errors import Cancelled, ConflictError, SecurityBlock
+from lib.state import utc_now
+from scripts import provision
+
+
+def _backup_entry(state, backup_id: str) -> dict:
+    entries = recovery.BackupIndex(state).load()
+    for entry in entries:
+        if entry.get("backup_id") == backup_id:
+            return entry
+    raise ConflictError(f"backup is not in the local index: {backup_id}")
+
+
+def _extract_restore(
+    runner,
+    project_name: str,
+    workspace: str,
+    archive: Path,
+    session_dir: Path | None,
+) -> None:
+    guest.run_guest(runner, project_name, ["mkdir", "-p", workspace])
+    guest_archive = f"/tmp/ai-workspace-restore-{utc_now().replace(':', '')}.tar.gz"
+    copy = runner.run(["sbx", "cp", str(archive), f"{project_name}:{guest_archive}"], check=False)
+    if copy.returncode != 0:
+        raise ConflictError("native archive transfer failed")
+    guest.run_guest(runner, project_name, ["tar", "-xzf", guest_archive, "-C", workspace])
+    guest.run_guest(runner, project_name, ["rm", "-f", guest_archive])
+    if session_dir and session_dir.is_dir():
+        for session_file in sorted(session_dir.glob("session-*.json")):
+            remote = f"/tmp/{session_file.name}"
+            copy = runner.run(["sbx", "cp", str(session_file), f"{project_name}:{remote}"], check=False)
+            if copy.returncode != 0:
+                raise ConflictError(f"native session transfer failed: {session_file.name}")
+            guest.run_guest(
+                runner,
+                project_name,
+                ["opencode", "session", "import", remote],
+            )
+            guest.run_guest(runner, project_name, ["rm", "-f", remote])
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="restore.py")
+    parser.add_argument("--project", default=cli.project_from_environment())
+    parser.add_argument("--backup", default=cli.backup_from_environment())
+    parser.add_argument("--confirm-hash")
+    args = parser.parse_args(argv)
+    if not args.project:
+        raise Cancelled("PROJECT is required (a new, explicitly reviewed project name)")
+    if not args.backup:
+        raise Cancelled("BACKUP is required")
+    platform = config.load_platform(cli.repo_root())
+    state = cli.build_state()
+    entry = _backup_entry(state, args.backup)
+    manifest = recovery.validate_backup(entry["path"], max_uncompressed_gib=int(platform["backup"]["max_archive_gib"]))
+    target_project_name = args.project
+    if target_project_name == manifest.get("project"):
+        raise SecurityBlock("restore must target a different project name in v1")
+    try:
+        target_context = provision.load_context(target_project_name)
+    except Exception as exc:  # noqa: BLE001 - explain the explicit target requirement
+        raise ConflictError(
+            f"target project composition does not exist or is invalid: {target_project_name}; "
+            "create projects/<name>.yaml and native layers explicitly first"
+        ) from exc
+    if environment.find_sandbox(target_context.runner, target_project_name) is not None:
+        raise ConflictError(f"target sandbox already exists: {target_project_name}")
+    native_argv, native_output = environment.plan_environment(
+        target_context.runner, target_context.files, target_project_name
+    )
+    body = "\n".join(
+        [
+            f"Restore backup {args.backup}",
+            f"Source project: {manifest.get('project')}",
+            f"Target project: {target_project_name}",
+            f"Target workspace: {target_context.project['workspace']['directory']}",
+            f"Archive: {entry['path']}/backup.tar.gz",
+            "Native target environment plan:",
+            native_output or "(no output)",
+            "",
+            "Restore re-applies current trusted policy and configuration, not old policy.",
+            "Archived files are validated on the host and extracted only inside the guest workspace.",
+        ]
+    )
+    digest = cli.plan_hash(
+        args.backup,
+        target_project_name,
+        native_output,
+        manifest.get("archive", {}).get("sha256", ""),
+    )
+    cli.print_plan("Restore plan", body, digest=digest)
+    cli.require_confirmation(
+        digest=digest,
+        provided_hash=args.confirm_hash,
+        prompt="Create the target sandbox and restore this backup?",
+        typed_value=target_project_name,
+    )
+    if target_context.security_issues:
+        security.raise_for_issues(target_context.security_issues)
+    from lib import settings as settings_module
+
+    security.raise_for_issues(
+        security.check_platform_assertions(
+            target_context.platform,
+            settings_module.load_metadata(
+                target_context.runner, settings_module.platform_keys(target_context.platform)
+            ),
+        )
+    )
+    with target_context.state.lock(f"project-{target_project_name}"):
+        environment.create_environment(target_context.runner, target_context.files, target_project_name, confirmed=True)
+        info = environment.inspect_sandbox(target_context.runner, target_project_name)
+        environment.assert_project_identity(info, target_context.project)
+        native_rules = policy.load_native_rules(target_context.runner)
+        policy_plan = provision._policy_plan(target_context, native_rules)  # noqa: SLF001
+        policy.apply_policy(target_context.runner, policy_plan, confirmed=True)
+        guest.bootstrap_guest(target_context.runner, target_project_name, target_context.template, confirmed=True)
+        provision._deploy_config(target_context)  # noqa: SLF001
+        _extract_restore(
+            target_context.runner,
+            target_project_name,
+            target_context.project["workspace"]["directory"],
+            Path(entry["path"]) / "backup.tar.gz",
+            Path(entry["path"]) / "sessions" if manifest.get("sessions", {}).get("count") else None,
+        )
+        receipt = {
+            "schema_version": 1,
+            "project": target_project_name,
+            "status": "restored-unverified",
+            "updated_at": utc_now(),
+            "sandbox": {"name": target_project_name, "id": info.id},
+            "restore": {
+                "backup_id": args.backup,
+                "source_project": manifest.get("project"),
+                "archive_sha256": manifest.get("archive", {}).get("sha256"),
+                "session_count": manifest.get("sessions", {}).get("count"),
+            },
+            "notes": ["Application tests and GUI checks remain required before declaring recovery verified."],
+        }
+        target_context.state.write_receipt(target_project_name, receipt)
+        target_context.state.journal(
+            "restore.complete",
+            {"project": target_project_name, "backup_id": args.backup, "sandbox_id": info.id},
+        )
+    print(f"\nRestored {args.backup} into {target_project_name} ({info.id}).")
+    print("Restore is not verified until tests, hashes and application checks pass.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli.run_cli(main))

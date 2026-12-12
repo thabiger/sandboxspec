@@ -1,0 +1,12 @@
+schema_version: 1
+description: Python package index and artifact hosts.
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: pypi.org:443
+          reason: Python package index
+        - destination: files.pythonhosted.org:443
+          reason: Python package artifacts
+    deny:
+      network: []

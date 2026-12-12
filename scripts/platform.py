@@ -1,0 +1,167 @@
+"""Plan/apply/check the generic host baseline."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import argparse
+from collections.abc import Sequence
+from typing import Any
+
+from lib import cli, config, policy, security, settings
+from lib.errors import SecurityBlock
+from lib.runner import Runner
+from lib.state import StateStore, utc_now
+
+
+def _host_policy_issues(runner: Runner) -> list[security.SecurityIssue]:
+    try:
+        rules = policy.load_native_rules(runner)
+    except Exception as exc:  # noqa: BLE001 - report capability failure as a security issue
+        return [security.SecurityIssue("S04", f"could not inspect native policy: {exc}")]
+    for rule in rules:
+        if (
+            rule.decision == "deny"
+            and rule.scope == "global"
+            and rule.applies_to in {"all", "global"}
+            and rule.resource_type == "network"
+        ):
+            return []
+    return [
+        security.SecurityIssue(
+            "S04",
+            "no active global network deny fallback was observed; inspect `sbx policy ls --wide`",
+        )
+    ]
+
+
+def _collect() -> tuple[dict[str, Any], StateStore, Runner, dict[str, settings.SettingMeta]]:
+    root = cli.repo_root()
+    platform = config.load_platform(root)
+    state = cli.build_state()
+    runner = cli.build_runner()
+    metadata = settings.load_metadata(runner, settings.platform_keys(platform))
+    return platform, state, runner, metadata
+
+
+def _plan_text(
+    platform: dict[str, Any],
+    metadata: dict[str, settings.SettingMeta],
+    changes: Sequence[settings.SettingChange],
+    issues: Sequence[security.SecurityIssue],
+) -> tuple[str, str]:
+    platform_path = cli.repo_root() / "config/platform.yaml"
+    body = "\n".join(
+        [
+            f"Configuration: {platform_path} sha256={config.file_sha256(platform_path)}",
+            "Scope: host-global Docker Sandboxes settings",
+            "",
+            settings.format_setting_plan(changes),
+            "",
+            "Independent security assertions:",
+            *(f"  ! [{issue.code}] {issue.message}" for issue in issues),
+            *([] if issues else ["  = mandatory baseline currently satisfied"]),
+            "",
+            "Daemon restarts are never performed automatically. Any setting marked",
+            "`requires daemon restart` needs a separate operator decision.",
+        ]
+    )
+    digest = cli.plan_hash(
+        config.file_sha256(platform_path),
+        settings.format_setting_plan(changes),
+        "\n".join(f"{issue.code}:{issue.message}" for issue in issues),
+    )
+    return body, digest
+
+
+def main_plan(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="platform.py plan")
+    parser.parse_args(argv)
+    platform, _state, runner, metadata = _collect()
+    changes = settings.plan_settings(metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"])
+    issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
+    body, digest = _plan_text(platform, metadata, changes, issues)
+    cli.print_plan("Host baseline plan", body, digest=digest)
+    return 0
+
+
+def main_check(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="platform.py check")
+    parser.parse_args(argv)
+    platform, _state, runner, metadata = _collect()
+    issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
+    if issues:
+        for issue in issues:
+            print(f"[{issue.code}] {issue.message}")
+        return int(SecurityBlock.exit_code)
+    print("Host baseline checks passed.")
+    return 0
+
+
+def main_apply(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="platform.py apply")
+    parser.add_argument("--confirm-hash")
+    args = parser.parse_args(argv)
+    platform, state, runner, metadata = _collect()
+    changes = settings.plan_settings(metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"])
+    issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
+    body, digest = _plan_text(platform, metadata, changes, issues)
+    cli.print_plan("Host baseline plan", body, digest=digest)
+    cli.require_confirmation(
+        digest=digest,
+        provided_hash=args.confirm_hash,
+        prompt="Apply these host-global Docker Sandboxes setting changes?",
+        typed_value="apply-host-baseline",
+    )
+    with state.lock("host-settings"):
+        result = settings.apply_settings(runner, changes, confirmed=True, extra_keys=settings.platform_keys(platform))
+    post_issues = security.check_platform_assertions(platform, result.post_metadata) + _host_policy_issues(runner)
+    evidence = {
+        "schema_version": 1,
+        "at": utc_now(),
+        "platform_file_sha256": config.file_sha256(cli.repo_root() / "config/platform.yaml"),
+        "plan_digest": digest,
+        "applied": [
+            {
+                "key": change.key,
+                "action": change.action,
+                "native_argv": list(change.argv),
+                "requires_restart": change.requires_restart,
+            }
+            for change in result.applied
+        ],
+        "skipped": [change.key for change in result.skipped],
+        "restart_required": result.restart_required,
+        "post_assertions": [{"code": issue.code, "message": issue.message} for issue in post_issues],
+    }
+    path = state.write_evidence(f"platform-apply-{utc_now().replace(':', '')}.json", evidence)
+    state.journal("platform.apply", {"evidence": str(path), "applied": len(result.applied)})
+    print(f"\nApplied {len(result.applied)} setting change(s); skipped {len(result.skipped)}.")
+    print(f"Evidence: {path}")
+    if result.restart_required:
+        print("A daemon restart is required: review the affected projects, then run `sbx daemon restart`.")
+    if post_issues:
+        for issue in post_issues:
+            print(f"[{issue.code}] {issue.message}")
+        return int(SecurityBlock.exit_code)
+    print("Host baseline assertions passed.")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="platform.py")
+    parser.add_argument("command", choices=["plan", "apply", "check"])
+    parser.add_argument("--confirm-hash")
+    args = parser.parse_args(argv)
+    if args.command == "plan":
+        return main_plan([])
+    if args.command == "check":
+        return main_check([])
+    return main_apply(["--confirm-hash", args.confirm_hash] if args.confirm_hash else [])
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli.run_cli(main))

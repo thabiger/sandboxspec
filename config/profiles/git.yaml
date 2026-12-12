@@ -1,0 +1,16 @@
+schema_version: 1
+description: Approved Git HTTPS endpoints.
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: github.com:443
+          reason: Git over HTTPS
+        - destination: api.github.com:443
+          reason: GitHub API
+        - destination: codeload.github.com:443
+          reason: Git archive downloads
+        - destination: raw.githubusercontent.com:443
+          reason: Raw Git content
+    deny:
+      network: []

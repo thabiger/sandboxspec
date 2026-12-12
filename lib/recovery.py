@@ -1,0 +1,346 @@
+"""Backup manifests, safe archive validation and restore helpers."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import tarfile
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from lib import config, opencode
+from lib.environment import NativeEnvFile, SandboxInfo, assert_mountless, inspect_sandbox
+from lib.errors import BackupError, ConflictError, SecurityBlock
+from lib.guest import run_guest
+from lib.runner import Runner, redact_text
+from lib.state import BackupIndex, StateStore, atomic_write_json, utc_now, validate_backup_id
+
+BACKUP_SCHEMA = 1
+EXCLUDES = (
+    ".env",
+    ".env.*",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    ".git/hooks",
+    "*.pem",
+    "*.key",
+    ".ssh",
+    ".aws",
+    ".config/gh",
+    ".npmrc",
+    ".pypirc",
+)
+
+
+@dataclass
+class BackupPlan:
+    backup_id: str
+    project: str
+    sandbox: SandboxInfo
+    workspace: str
+    categories: list[str]
+    session_count: int
+    archive_estimate: str
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class BackupResult:
+    backup_id: str
+    directory: Path
+    manifest: dict[str, Any]
+    archive_sha256: str
+    session_ids: list[str]
+
+
+def new_backup_id(project: str) -> str:
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    value = f"{project}-{stamp}"
+    validate_backup_id(value)
+    return value
+
+
+def _disk_free_gib(path: Path) -> float:
+    usage = shutil.disk_usage(path)
+    return usage.free / (1024**3)
+
+
+def plan_backup(
+    runner: Runner,
+    *,
+    state: StateStore,
+    project: Mapping[str, Any],
+    backup_id: str | None = None,
+) -> BackupPlan:
+    info = inspect_sandbox(runner, project["name"])
+    assert_mountless(info)
+    sessions = 0
+    warnings: list[str] = []
+    if project["backup"]["sessions"]:
+        try:
+            sessions = len(opencode.list_sessions(runner, project["name"], project["workspace"]["directory"]))
+        except Exception as exc:  # noqa: BLE001 - report an unresolved session capability
+            warnings.append(f"session listing failed: {exc}")
+    free = _disk_free_gib(state.root)
+    if free < 2:
+        raise BackupError(f"insufficient free space for staging: {free:.1f} GiB")
+    return BackupPlan(
+        backup_id=backup_id or new_backup_id(project["name"]),
+        project=project["name"],
+        sandbox=info,
+        workspace=project["workspace"]["directory"],
+        categories=["source", "git", "sessions", "configuration"],
+        session_count=sessions,
+        archive_estimate="bounded by workspace size and backup.max_archive_gib",
+        warnings=warnings,
+    )
+
+
+def format_backup_plan(plan: BackupPlan) -> str:
+    lines = [
+        f"Backup plan {plan.backup_id}",
+        f"  Project: {plan.project}",
+        f"  Sandbox: {plan.sandbox.name} ({plan.sandbox.id}), state {plan.sandbox.state}",
+        f"  Workspace: {plan.workspace}",
+        f"  Categories: {', '.join(plan.categories)}",
+        f"  Sessions: {plan.session_count}",
+    ]
+    for warning in plan.warnings:
+        lines.append(f"  WARNING: {redact_text(warning)}")
+    return "\n".join(lines)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _validate_tar_member_name(name: str) -> None:
+    path = Path(name)
+    if name.startswith("/") or name.startswith("..") or "/../" in name or name in {".", ".."}:
+        raise BackupError(f"archive entry escapes the workspace: {name!r}")
+    if any(part == ".." for part in path.parts):
+        raise BackupError(f"archive entry contains ..: {name!r}")
+    if any(part == "" for part in path.parts):
+        raise BackupError(f"archive entry has an empty component: {name!r}")
+
+
+def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tarfile.TarInfo]:
+    archive = Path(path)
+    if not archive.is_file():
+        raise BackupError(f"backup archive is missing: {archive}")
+    max_bytes = max_uncompressed_gib * 1024**3
+    total = 0
+    seen: set[str] = set()
+    members: list[tarfile.TarInfo] = []
+    try:
+        with tarfile.open(archive, "r:gz") as handle:
+            for member in handle:
+                _validate_tar_member_name(member.name)
+                normalized = str(Path(member.name))
+                if normalized in seen:
+                    raise BackupError(f"archive contains a duplicate path: {member.name!r}")
+                seen.add(normalized)
+                if member.isdev() or member.isfifo():
+                    raise BackupError(f"archive contains a special file: {member.name!r}")
+                if member.issym() or member.islnk():
+                    target = member.linkname
+                    if target.startswith("/") or ".." in Path(target).parts:
+                        raise BackupError(f"archive link escapes the workspace: {member.name!r} -> {target!r}")
+                total += max(0, member.size)
+                if total > max_bytes:
+                    raise BackupError("archive exceeds the uncompressed size limit")
+                members.append(member)
+    except tarfile.TarError as exc:
+        raise BackupError(f"invalid tar archive: {exc}") from exc
+    return members
+
+
+def _guest_tar(runner: Runner, sandbox: str, workspace: str, archive_path: str) -> None:
+    argv = ["tar", "-czf", archive_path, "-C", workspace]
+    for exclude in EXCLUDES:
+        argv.append(f"--exclude={exclude}")
+    argv.append(".")
+    completed = runner.run(
+        ["sbx", "exec", "--no-progress", sandbox, "--", *argv],
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise BackupError(f"guest tar failed: {redact_text(completed.stderr)}")
+
+
+def _git_state(runner: Runner, sandbox: str, workspace: str) -> dict[str, Any]:
+    result: dict[str, Any] = {"branch": None, "head": None, "dirty": None}
+    branch = runner.run(
+        ["sbx", "exec", "--no-progress", "-w", workspace, sandbox, "--", "git", "rev-parse", "--abbrev-ref", "HEAD"],
+        check=False,
+    )
+    if branch.returncode == 0:
+        result["branch"] = branch.stdout.strip()
+    head = runner.run(
+        ["sbx", "exec", "--no-progress", "-w", workspace, sandbox, "--", "git", "rev-parse", "HEAD"],
+        check=False,
+    )
+    if head.returncode == 0:
+        result["head"] = head.stdout.strip()
+    status = runner.run(
+        ["sbx", "exec", "--no-progress", "-w", workspace, sandbox, "--", "git", "status", "--porcelain"],
+        check=False,
+    )
+    if status.returncode == 0:
+        result["dirty"] = bool(status.stdout.strip())
+    return result
+
+
+def create_backup(
+    runner: Runner,
+    *,
+    state: StateStore,
+    project: Mapping[str, Any],
+    files: Sequence[NativeEnvFile],
+    platform: Mapping[str, Any],
+    confirmed: bool,
+) -> BackupResult:
+    if not confirmed:
+        raise SecurityBlock("explicit confirmation is required before creating a backup")
+    plan = plan_backup(runner, state=state, project=project)
+    backup_id = plan.backup_id
+    final_dir = state.path("backups", backup_id)
+    staging = state.path("backups", f".{backup_id}.tmp")
+    if final_dir.exists() or staging.exists():
+        raise ConflictError(f"backup staging/final directory already exists: {backup_id}")
+    staging.mkdir(parents=True, mode=0o700)
+    try:
+        guest_archive = f"/tmp/ai-workspace-{backup_id}.tar.gz"
+        _guest_tar(runner, project["name"], project["workspace"]["directory"], guest_archive)
+        archive = staging / "backup.tar.gz"
+        copy = runner.run(
+            ["sbx", "cp", f"{project['name']}:{guest_archive}", str(archive)],
+            check=False,
+        )
+        if copy.returncode != 0:
+            raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
+        run_guest(runner, project["name"], ["rm", "-f", guest_archive])
+        members = validate_archive(archive, max_uncompressed_gib=int(platform["backup"]["max_archive_gib"]))
+        session_ids: list[str] = []
+        session_dir = staging / "sessions"
+        if project["backup"]["sessions"]:
+            session_ids = opencode.export_sessions(
+                runner,
+                project["name"],
+                project["workspace"]["directory"],
+                session_dir,
+            )
+        git_state = _git_state(runner, project["name"], project["workspace"]["directory"])
+        manifest = {
+            "schema_version": BACKUP_SCHEMA,
+            "backup_id": backup_id,
+            "project": project["name"],
+            "sandbox_name": plan.sandbox.name,
+            "sandbox_id": plan.sandbox.id,
+            "workspace": project["workspace"]["directory"],
+            "created_at": utc_now(),
+            "tool_versions": {},
+            "configuration_hashes": {
+                **{env.reference: env.sha256 for env in files},
+                "project": config.file_sha256(Path("projects") / f"{project['name']}.yaml"),
+                "opencode": {
+                    reference: config.file_sha256(Path(reference)) for reference in project["opencode"]["files"]
+                },
+            },
+            "git": git_state,
+            "categories_included": plan.categories,
+            "categories_excluded": list(EXCLUDES),
+            "archive": {
+                "path": "backup.tar.gz",
+                "sha256": _sha256(archive),
+                "compressed_bytes": archive.stat().st_size,
+                "members": len(members),
+            },
+            "sessions": {
+                "count": len(session_ids),
+                "ids": session_ids,
+                "path": "sessions" if session_ids else None,
+            },
+            "complete": True,
+            "restore_test_status": "not-run",
+            "verified_at": None,
+            "notes": [
+                "Hashes prove integrity of captured bytes, not trustworthiness of guest content.",
+                "Credentials, caches and common secret files are excluded; this is not a lossless archive.",
+            ],
+        }
+        atomic_write_json(staging / "manifest.json", manifest)
+        os.replace(staging, final_dir)
+        index = BackupIndex(state)
+        index.add(
+            {
+                "backup_id": backup_id,
+                "project": project["name"],
+                "path": str(final_dir),
+                "created_at": manifest["created_at"],
+                "complete": True,
+                "restore_test_status": "not-run",
+            }
+        )
+        state.journal("backup.created", {"project": project["name"], "backup_id": backup_id})
+        return BackupResult(
+            backup_id=backup_id,
+            directory=final_dir,
+            manifest=manifest,
+            archive_sha256=manifest["archive"]["sha256"],
+            session_ids=session_ids,
+        )
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def load_manifest(backup_dir: str | Path) -> dict[str, Any]:
+    path = Path(backup_dir) / "manifest.json"
+    if not path.is_file():
+        raise BackupError(f"backup manifest is missing: {path}")
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise BackupError(f"backup manifest is invalid JSON: {exc}") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != BACKUP_SCHEMA:
+        raise BackupError("unsupported or malformed backup manifest")
+    return manifest
+
+
+def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dict[str, Any]:
+    directory = Path(backup_dir)
+    manifest = load_manifest(directory)
+    archive = directory / str(manifest.get("archive", {}).get("path", "backup.tar.gz"))
+    if not archive.is_file():
+        raise BackupError("backup archive is missing")
+    expected = manifest.get("archive", {}).get("sha256")
+    if not isinstance(expected, str) or _sha256(archive) != expected:
+        raise BackupError("backup archive checksum does not match the manifest")
+    validate_archive(archive, max_uncompressed_gib=max_uncompressed_gib)
+    if manifest.get("complete") is not True:
+        raise BackupError("backup is not marked complete")
+    return manifest
+
+
+def latest_backup_for_project(state: StateStore, project: str) -> dict[str, Any] | None:
+    entries = [
+        entry for entry in BackupIndex(state).load() if entry.get("project") == project and entry.get("complete")
+    ]
+    if not entries:
+        return None
+    return sorted(entries, key=lambda entry: entry.get("created_at", ""))[-1]

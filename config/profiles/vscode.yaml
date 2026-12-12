@@ -1,0 +1,14 @@
+schema_version: 1
+description: VS Code Server download and extension marketplace endpoints.
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: update.code.visualstudio.com:443
+          reason: VS Code Server downloads
+        - destination: marketplace.visualstudio.com:443
+          reason: VS Code extension marketplace
+        - destination: vscode.blob.core.windows.net:443
+          reason: VS Code Server binary storage; verify during live tests
+    deny:
+      network: []

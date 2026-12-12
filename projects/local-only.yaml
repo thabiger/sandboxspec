@@ -1,0 +1,38 @@
+schema_version: 1
+name: local-only
+
+environment:
+  files:
+    - config/environments/base.sbxenv.yaml
+    - projects/local-only.sbxenv.yaml
+
+template: base
+
+network:
+  profiles: [base, os-packages, opencode, local-llm, local-only]
+  additional_profiles: []
+  allow: []
+  deny: []
+
+workspace:
+  directory: /home/agent/workspace/local-only
+  git:
+    mode: init
+    branch: main
+
+opencode:
+  files:
+    - config/opencode/base.json
+    - config/opencode/local.json
+  connection: desktop-ssh
+
+inference:
+  mode: local-only
+  allow_hosted_data_transfer: false
+
+secrets:
+  references: []
+
+backup:
+  sessions: true
+  databases: []

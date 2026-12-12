@@ -1,0 +1,40 @@
+schema_version: 1
+name: demo-go
+
+environment:
+  files:
+    - config/environments/base.sbxenv.yaml
+    - config/environments/golang.sbxenv.yaml
+    - projects/demo-go.sbxenv.yaml
+
+template: golang
+
+network:
+  profiles: [base, os-packages, golang, containers, vscode, opencode, local-llm, local-only]
+  additional_profiles: []
+  allow: []
+  deny: []
+
+workspace:
+  directory: /home/agent/workspace/demo-go
+  git:
+    mode: init
+    branch: main
+
+opencode:
+  files:
+    - config/opencode/base.json
+    - config/opencode/local.json
+  connection: desktop-ssh
+  host_port: 49376
+
+inference:
+  mode: local-only
+  allow_hosted_data_transfer: false
+
+secrets:
+  references: []
+
+backup:
+  sessions: true
+  databases: []
