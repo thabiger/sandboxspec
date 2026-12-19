@@ -820,13 +820,28 @@ def load_project(
     workspace = _mapping(
         project.get("workspace"),
         "project.workspace",
-        allowed={"directory", "git"},
+        allowed={"directory", "mount", "git"},
     )
-    directory = validate_guest_path(workspace.get("directory"), "project.workspace.directory")
-    if not directory.startswith("/home/agent/"):
-        raise ConfigError("project.workspace.directory must be beneath /home/agent")
+    workspace_mount = _enum(workspace.get("mount", "none"), "project.workspace.mount", {"none", "host"})
     git = _mapping(workspace.get("git", {}), "project.workspace.git", allowed={"mode", "branch", "remote"})
-    git_mode = _enum(git.get("mode", "empty"), "project.workspace.git.mode", {"init", "clone", "empty"})
+    if workspace_mount == "host":
+        if project_root is None:
+            raise ConfigError("project.workspace.mount: host requires project-owned .sandbox configuration")
+        if "directory" in workspace:
+            raise ConfigError(
+                "project.workspace.directory must be omitted when project.workspace.mount is host; "
+                "the workspace path is the resolved project root"
+            )
+        resolved_root = Path(project_root).resolve()
+        if resolved_root == Path("/") or resolved_root == Path.home().resolve():
+            raise ConfigError("project.workspace.mount: host may not mount the filesystem root or home directory")
+        directory = str(resolved_root)
+        git_mode = _enum(git.get("mode", "existing"), "project.workspace.git.mode", {"existing"})
+    else:
+        directory = validate_guest_path(workspace.get("directory"), "project.workspace.directory")
+        if not directory.startswith("/home/agent/"):
+            raise ConfigError("project.workspace.directory must be beneath /home/agent")
+        git_mode = _enum(git.get("mode", "empty"), "project.workspace.git.mode", {"init", "clone", "empty"})
     branch = _str(git.get("branch", "main"), "project.workspace.git.branch")
     if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or ".." in branch:
         raise ConfigError("project.workspace.git.branch is not a safe branch name")
@@ -907,6 +922,7 @@ def load_project(
             "deny": deny,
         },
         "workspace": {
+            "mount": workspace_mount,
             "directory": directory,
             "git": {"mode": git_mode, "branch": branch, "remote": remote},
         },

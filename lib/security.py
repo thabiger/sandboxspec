@@ -119,6 +119,9 @@ def check_platform_assertions(
                 f"observed {violation.actual!r} ({violation.reason}, source: {violation.source})",
             )
         )
+    # The platform baseline stays mountless in both guardrail modes. A
+    # host-mounted workspace is a project-scoped contract validated independently
+    # against the resolved project root and native inspection.
     sandbox_assertions = platform["security"]["assertions"]["sandbox"]
     for key, mandatory in _MANDATORY_SANDBOX_ASSERTIONS.items():
         observed = sandbox_assertions.get(key, mandatory)

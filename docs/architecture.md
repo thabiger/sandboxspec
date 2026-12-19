@@ -28,6 +28,10 @@ Project-owned configuration is reviewed intent, not an authority expansion: it i
 confined to `.sandbox/`, resolved without path escapes, bound into plan hashes and
 receipts with provenance, and cannot modify the host baseline, hard security
 invariants or secret catalog. Catalog profile/template names cannot be shadowed.
+The single explicit project-scoped host exception is `workspace.mount: host`,
+which mounts only the resolved project root and is verified against native
+inspection; host-mounted source is host-owned, skipped by backups and never a
+restore target.
 
 ## Capability ownership
 
@@ -55,7 +59,7 @@ invariants or secret catalog. Catalog profile/template names cannot be shadowed.
 - `lib/verify.py` — read-only project verification report.
 - `lib/runner.py` — trusted argv execution, cloud guard, redaction, no shell.
 - `lib/settings.py` — generic native metadata, typed serialization, plan/apply.
-- `lib/environment.py` — explicit native environment layers, mountless/identity checks.
+- `lib/environment.py` — explicit native environment layers, workspace-contract and identity checks.
 - `lib/policy.py` — profile composition, native rule IDs, ownership and drift.
 - `lib/security.py` — independent S01–S12 assertions.
 - `lib/guest.py` — generic templates, Debian/ARM64 discovery, bootstrap.

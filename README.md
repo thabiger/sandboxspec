@@ -59,10 +59,13 @@ code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
 - **Independent security checks.** Mandatory assertions inspect effective native
   state; they are not derived from the configuration being checked.
 - **No silent fallback or widening.** Default `enforced` mode blocks host mounts,
-  host commands, passthroughs and other host-exposing native features. An explicit
-  project-level `security.mode: warn` allows those vendor features with warnings
-  shown in the reviewed plan; cloud execution and repository integrity safeguards
-  remain rejected. Nothing is widened silently.
+  host commands, passthroughs and other host-exposing native features. A
+  project-owned manifest may explicitly declare `workspace.mount: host` to mount
+  only its resolved project root as a first-class contract; native inspection
+  must match it exactly, source is host-owned (skipped by backups), and restore is
+  mountless-only. An explicit project-level `security.mode: warn` allows other
+  vendor features with warnings shown in the reviewed plan; cloud execution and
+  repository integrity safeguards remain rejected. Nothing is widened silently.
 
 ## Repository map
 

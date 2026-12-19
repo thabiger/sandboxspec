@@ -76,10 +76,11 @@ def _secret_warnings(runner, project: dict[str, Any]) -> list[str]:
 def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     """Run all read-only project verification checks.
 
-    The report covers native identity and mountless state, mandatory host
-    settings, policy conflicts/ownership, effective policy decisions, config
-    hashes, and the guest OpenCode managed subset. Extra native OpenCode keys
-    are reported as preserved, not as drift. This function never mutates state.
+    The report covers native identity and the mountless or host workspace
+    contract, mandatory host settings, policy conflicts/ownership, effective
+    policy decisions, config hashes, and the guest OpenCode managed subset.
+    Extra native OpenCode keys are reported as preserved, not as drift. This
+    function never mutates state.
 
     Args:
         context: Fully loaded project context.
@@ -105,12 +106,21 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         )
         for finding in inspection_warnings:
             report.warnings.append(finding.display())
-        detail = "no host/runtime mounts; loopback ports only"
+        mount = context.project["workspace"].get("mount", "none")
+        workspace_directory = context.project["workspace"]["directory"]
+        if mount == "host":
+            report.warnings.append(
+                "host-mounted workspace: the guest agent can modify host project files under "
+                f"{workspace_directory}"
+            )
+            detail = f"host-mounted project root {workspace_directory} matches; loopback ports only"
+        else:
+            detail = "no host/runtime mounts; loopback ports only"
         if inspection_warnings:
             detail = f"warn mode accepts {len(inspection_warnings)} inspection finding(s); see warnings"
-        report.add("mountless and loopback", "PASS", detail)
+        report.add("workspace contract and loopback", "PASS", detail)
     except Exception as exc:  # noqa: BLE001 - report a security failure as verification output
-        report.add("mountless and loopback", "FAIL", redact_text(str(exc)))
+        report.add("workspace contract and loopback", "FAIL", redact_text(str(exc)))
     try:
         metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
         issues = security.check_platform_assertions(context.platform, metadata)
@@ -199,6 +209,32 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("security mode", "PASS", f"receipt matches guardrail mode {context.mode}")
+        current_workspace = {
+            "mount": context.project["workspace"].get("mount", "none"),
+            "directory": context.project["workspace"]["directory"],
+        }
+        receipt_workspace = context.receipt.get("workspace")
+        if receipt_workspace is None:
+            if current_workspace["mount"] == "host":
+                report.add(
+                    "workspace contract",
+                    "FAIL",
+                    "receipt has no host workspace contract; review and reconcile",
+                )
+            else:
+                report.add("workspace contract", "SKIP", "receipt predates workspace contract tracking")
+        elif receipt_workspace != current_workspace:
+            report.add(
+                "workspace contract",
+                "FAIL",
+                f"receipt workspace {receipt_workspace!r} differs from current {current_workspace!r}",
+            )
+        else:
+            report.add(
+                "workspace contract",
+                "PASS",
+                f"{current_workspace['mount']} workspace at {current_workspace['directory']}",
+            )
         declared = environment.declared_kits(context.files)
         receipt_kits = context.receipt.get("kits")
         if receipt_kits is None:

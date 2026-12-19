@@ -79,8 +79,12 @@ backup:
   type is an error, with no fallback.
 - `security.assertions` are **independent**: never derived from
   `sbx.settings.set`; checked after apply and by `verify`. The `sandbox`
-  booleans are the expected inspection result and (with the host settings
-  block) remain hard in both guardrail modes.
+  booleans are the expected default inspection result and (with the host
+  settings block) remain hard in both guardrail modes. `mountless: true` remains
+  the platform default and cannot be weakened by project config; a project-owned
+  `.sandbox/workspace.yaml` may declare the separate, independently verified
+  `workspace.mount: host` contract for exactly its resolved project root (see
+  section 6).
 - Cross-object role: for local-only projects every OpenCode local
   `settings.baseURL` must equal `inference.local.endpoint`; `connection`
   drives the managed-server connect path and default host port.
@@ -272,3 +276,17 @@ catalog:
   environment layers, OpenCode intent, resolved template chain and composed
   network rules; legacy receipts without the newer fields report `SKIP`/drift
   checks only where fields exist.
+- Workspace mount contract: `workspace.mount` is `none` (default, mountless) or
+  `host`. Mountless keeps an explicit safe guest `workspace.directory` beneath
+  `/home/agent` and `git.mode` in `init|clone|empty`. Host mount is allowed only
+  in project-owned `.sandbox/` manifests, omits `workspace.directory` (the
+  resolved project root is derived), requires `git.mode: existing` (default),
+  and rejects filesystem-root/home project roots. The native layer must declare
+  `workspace` resolving exactly to the project root without variable
+  expressions or clone mode; no extra workspaces/mounts are allowed in host
+  mode. Native inspection must report that root as workspace and effective
+  working directory (hard in both modes); receipts record the mount contract and
+  changing it is a recreation-required difference. Host-mounted backups skip
+  source (`workspace_backup: host-skipped`, `archive: null`, only sessions and
+  configuration categories); restore refuses host-skipped manifests and
+  host-mounted targets.

@@ -50,6 +50,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
     print(f"Sandbox {info.name} ({info.id}) is {info.state}.")
     print(f"Canonical workspace: {context.project['workspace']['directory']}")
+    if context.project["workspace"].get("mount") == "host":
+        print("Workspace mount: host (guest edits affect the host project directory).")
     if args.managed_service or context.project["opencode"]["connection"] == "managed-server":
         if not args.apply:
             print("Managed service plan (no changes made):")

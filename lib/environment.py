@@ -1,4 +1,4 @@
-"""Native sbxenv.yaml handling, identity checks and mountless verification."""
+"""Native sbxenv.yaml handling, identity checks and workspace-contract verification."""
 
 from __future__ import annotations
 
@@ -231,29 +231,75 @@ def _collect_registry_findings(registries_value: Any, reference: str, findings: 
                 )
 
 
+def _validate_host_workspace_declaration(
+    value: Any,
+    reference: str,
+    *,
+    host_root: str | Path,
+    env_path: str | Path | None,
+) -> None:
+    if isinstance(value, dict):
+        allowed = {"path", "clone"}
+        unknown = sorted(set(value) - allowed)
+        if unknown:
+            raise SecurityBlock(f"{reference}: unsupported workspace fields under host contract: {', '.join(unknown)}")
+        clone = value.get("clone", False)
+        if not isinstance(clone, bool):
+            raise SecurityBlock(f"{reference}: workspace.clone must be a boolean")
+        if clone:
+            raise SecurityBlock(f"{reference}: workspace clone mode is not a host mount; omit clone under mount: host")
+        value = value.get("path")
+    if not isinstance(value, str) or not value:
+        raise SecurityBlock(f"{reference}: workspace must declare a path string or object")
+    if "${{" in value:
+        raise SecurityBlock(
+            f"{reference}: workspace path may not use native variable expressions under the host mount contract"
+        )
+    path = Path(value)
+    if not path.is_absolute():
+        if env_path is None:
+            raise SecurityBlock(f"{reference}: cannot resolve a relative workspace path without the layer file path")
+        path = Path(env_path).parent / path
+    resolved = path.resolve(strict=False)
+    expected = Path(host_root).resolve(strict=False)
+    if resolved != expected:
+        raise SecurityBlock(
+            f"{reference}: host-mounted workspace must resolve to the project root {expected}; resolved to {resolved}"
+        )
+
+
 def validate_native_environment(
     data: Mapping[str, Any],
     reference: str,
     *,
     mode: str = "enforced",
+    host_root: str | Path | None = None,
+    env_path: str | Path | None = None,
 ) -> list[GuardrailFinding]:
     """Validate a native environment file and apply mode-sensitive guardrails.
 
     Structural native requirements are always checked. Host-exposing vendor
     features produce findings that raise in ``enforced`` mode and are returned
     as warnings in ``warn`` mode. ``kits`` is passed through to the native
-    validator without repository-specific source restrictions.
+    validator without repository-specific source restrictions. When
+    ``host_root`` is provided, the project declares a first-class host-mounted
+    workspace contract: a native ``workspace`` declaration is accepted only if
+    it resolves exactly to ``host_root`` and is not reported as a finding;
+    other host-exposing fields keep their mode-sensitive behavior.
 
     Args:
         data: Parsed native environment mapping.
         reference: Repository-relative layer reference for finding sources.
         mode: Guardrail mode (enforced or warn).
+        host_root: Resolved project root for a reviewed host workspace contract.
+        env_path: Layer file path used to resolve relative workspace declarations.
 
     Returns:
         Accepted warning findings (empty in enforced mode).
 
     Raises:
-        SecurityBlock: Structural validation failed or enforced mode found
+        SecurityBlock: Structural validation failed, a host workspace declaration
+            did not resolve to the project root, or enforced mode found
             host-exposing features.
         ConfigError: The guardrail mode is invalid.
     """
@@ -268,14 +314,22 @@ def validate_native_environment(
 
     findings: list[GuardrailFinding] = []
     if "workspace" in data:
-        findings.append(
-            GuardrailFinding(
-                "S02",
-                "workspace",
-                "a host workspace mount is exposed (mountless is enforced by default)",
+        if host_root is not None:
+            _validate_host_workspace_declaration(
+                data["workspace"],
                 reference,
+                host_root=host_root,
+                env_path=env_path,
             )
-        )
+        else:
+            findings.append(
+                GuardrailFinding(
+                    "S02",
+                    "workspace",
+                    "a host workspace mount is exposed (mountless is enforced by default)",
+                    reference,
+                )
+            )
     if "additionalWorkspaces" in data:
         findings.append(
             GuardrailFinding(
@@ -336,6 +390,7 @@ def load_native_env(
     *,
     mode: str = "enforced",
     project_root: str | Path | None = None,
+    host_root: str | Path | None = None,
 ) -> NativeEnvFile:
     """Load and validate one native environment file for a guardrail mode."""
     mode = validate_mode(mode)
@@ -346,7 +401,13 @@ def load_native_env(
         allowed_suffixes=(".yaml", ".yml"),
     )
     data = config.load_yaml(path)
-    warnings = validate_native_environment(data, reference, mode=mode)
+    warnings = validate_native_environment(
+        data,
+        reference,
+        mode=mode,
+        host_root=host_root,
+        env_path=path,
+    )
     return NativeEnvFile(
         reference=reference,
         path=path,
@@ -362,16 +423,37 @@ def load_composition(
     *,
     project_root: str | Path | None = None,
 ) -> list[NativeEnvFile]:
-    """Load ordered project environment layers using the project guardrail mode."""
+    """Load ordered project environment layers using the project workspace contract."""
     mode = validate_mode(project.get("security", {}).get("mode"), "project.security.mode")
+    mount = project.get("workspace", {}).get("mount", "none")
+    host_root: Path | None = None
+    if mount == "host":
+        if project_root is None:
+            raise SecurityBlock("host-mounted workspace requires project-owned .sandbox configuration")
+        expected_root = Path(project_root).resolve()
+        host_root = Path(project["workspace"]["directory"]).resolve()
+        if host_root != expected_root:
+            raise SecurityBlock(
+                f"host-mounted workspace directory {host_root} does not match the project root {expected_root}"
+            )
     files = [
-        load_native_env(repo_root, reference, mode=mode, project_root=project_root)
+        load_native_env(
+            repo_root,
+            reference,
+            mode=mode,
+            project_root=project_root,
+            host_root=host_root,
+        )
         for reference in project["environment"]["files"]
     ]
     names = {env.data.get("name") for env in files if isinstance(env.data.get("name"), str)}
     if any(name != project["name"] for name in names):
         raise SecurityBlock(
             f"native environment name must match the project name; found {sorted(names)} for project {project['name']}"
+        )
+    if host_root is not None and not any("workspace" in env.data for env in files):
+        raise SecurityBlock(
+            "host-mounted workspace contract requires a native `workspace` declaration resolving to the project root"
         )
     return files
 
@@ -481,6 +563,36 @@ def inspect_sandbox(runner: Runner, name: str) -> SandboxInfo:
     )
 
 
+def _collect_port_and_mcp_findings(info: SandboxInfo, findings: list[GuardrailFinding]) -> None:
+    for port in info.ports:
+        if isinstance(port, dict):
+            host_ip = port.get("host_ip") or port.get("hostIP")
+        elif isinstance(port, str):
+            left = port.split("->", 1)[0]
+            if left.startswith("["):
+                host_ip = left[1 : left.find("]")] if "]" in left else left
+            else:
+                host_ip = left.rsplit(":", 1)[0] if ":" in left else left
+        else:
+            raise SecurityBlock(f"sandbox {info.name} has an unrecognized port record: {port!r}")
+        if host_ip is not None and str(host_ip) not in LOOPBACK_HOSTS:
+            findings.append(
+                GuardrailFinding(
+                    "S05",
+                    "ports",
+                    f"sandbox {info.name} publishes a port on a non-loopback address: {host_ip}",
+                )
+            )
+    if info.mcp_servers:
+        findings.append(
+            GuardrailFinding(
+                "S03",
+                "mcp_servers",
+                f"sandbox {info.name} has MCP registrations; review before managed activation",
+            )
+        )
+
+
 def assert_mountless(info: SandboxInfo, *, mode: str = "enforced") -> list[GuardrailFinding]:
     """Inspect sandbox isolation state and apply the project guardrail mode.
 
@@ -515,34 +627,103 @@ def assert_mountless(info: SandboxInfo, *, mode: str = "enforced") -> list[Guard
                 f"sandbox {info.name} has runtime mounts: {info.runtime_mounts!r}",
             )
         )
-    for port in info.ports:
-        if isinstance(port, dict):
-            host_ip = port.get("host_ip") or port.get("hostIP")
-        elif isinstance(port, str):
-            left = port.split("->", 1)[0]
-            if left.startswith("["):
-                host_ip = left[1 : left.find("]")] if "]" in left else left
-            else:
-                host_ip = left.rsplit(":", 1)[0] if ":" in left else left
-        else:
-            raise SecurityBlock(f"sandbox {info.name} has an unrecognized port record: {port!r}")
-        if host_ip is not None and str(host_ip) not in LOOPBACK_HOSTS:
-            findings.append(
-                GuardrailFinding(
-                    "S05",
-                    "ports",
-                    f"sandbox {info.name} publishes a port on a non-loopback address: {host_ip}",
-                )
-            )
-    if info.mcp_servers:
-        findings.append(
-            GuardrailFinding(
-                "S03",
-                "mcp_servers",
-                f"sandbox {info.name} has MCP registrations; review before managed activation",
-            )
-        )
+    _collect_port_and_mcp_findings(info, findings)
     return apply_findings(findings, mode)
+
+
+def _normalize_workspace_value(value: Any, *, what: str) -> str | None:
+    if value in (None, "", {}):
+        return None
+    if isinstance(value, dict):
+        candidate = value.get("host_path", value.get("path", value.get("source")))
+        if not isinstance(candidate, str) or not candidate:
+            raise SecurityBlock(f"unrecognized sandbox {what} record: {value!r}")
+        value = candidate
+    if not isinstance(value, str):
+        raise SecurityBlock(f"unrecognized sandbox {what} record: {value!r}")
+    return str(Path(value).resolve(strict=False))
+
+
+def _mount_entry_matches(entry: Any, expected: str) -> bool:
+    if isinstance(entry, str):
+        return str(Path(entry).resolve(strict=False)) == expected
+    if isinstance(entry, dict):
+        for key in ("source", "host_path", "path", "target"):
+            value = entry.get(key)
+            if isinstance(value, str) and str(Path(value).resolve(strict=False)) == expected:
+                return True
+    return False
+
+
+def _assert_host_workspace(info: SandboxInfo, expected_root: str, mode: str) -> list[GuardrailFinding]:
+    if info.agent != "opencode":
+        raise SecurityBlock(f"sandbox {info.name} is not an opencode sandbox")
+    expected = str(Path(expected_root).resolve(strict=False))
+    observed = _normalize_workspace_value(info.workspace, what="workspace")
+    if observed is None:
+        raise SecurityBlock(
+            f"sandbox {info.name} is mountless; the reviewed workspace contract requires a host mount of {expected}"
+        )
+    if observed != expected:
+        raise SecurityBlock(
+            f"sandbox {info.name} workspace mount {info.workspace!r} does not match "
+            f"the reviewed project root {expected}"
+        )
+    working = _normalize_workspace_value(info.effective_working_dir, what="effective working directory")
+    if working != expected:
+        raise SecurityBlock(
+            f"sandbox {info.name} effective working directory {info.effective_working_dir!r} "
+            f"does not match the reviewed project root {expected}"
+        )
+    if info.runtime_mounts:
+        raise SecurityBlock(f"sandbox {info.name} has unexpected runtime mounts: {info.runtime_mounts!r}")
+    for mount in info.host_mounts:
+        if not _mount_entry_matches(mount, expected):
+            raise SecurityBlock(
+                f"sandbox {info.name} has unexpected host mounts beyond the project root: {info.host_mounts!r}"
+            )
+    findings: list[GuardrailFinding] = []
+    _collect_port_and_mcp_findings(info, findings)
+    return apply_findings(findings, mode)
+
+
+def assert_workspace_contract(
+    info: SandboxInfo,
+    workspace: Mapping[str, Any],
+    *,
+    mode: str = "enforced",
+) -> list[GuardrailFinding]:
+    """Assert the inspection matches the reviewed mountless or host workspace contract.
+
+    A host-mounted contract is verified against the resolved project root in
+    both guardrail modes: a missing or different workspace mount, a mountless
+    sandbox, a different effective working directory, or unexpected mounts are
+    hard failures. Mode-sensitive port and MCP findings continue to follow the
+    project guardrail mode.
+
+    Args:
+        info: Validated native inspection data.
+        workspace: Normalized project workspace contract.
+        mode: Project guardrail mode (enforced or warn).
+
+    Returns:
+        Accepted warning findings from the guardrail mode.
+
+    Raises:
+        SecurityBlock: The observed workspace does not match the contract or
+            enforced mode found mode-sensitive issues.
+        ConfigError: The guardrail mode is invalid.
+    """
+    validated_mode = validate_mode(mode)
+    mount = workspace.get("mount", "none")
+    if mount == "host":
+        expected = workspace.get("directory")
+        if not isinstance(expected, str) or not expected:
+            raise SecurityBlock("host workspace contract is missing its project root directory")
+        return _assert_host_workspace(info, expected, validated_mode)
+    if mount != "none":
+        raise SecurityBlock(f"unsupported workspace mount contract: {mount!r}")
+    return assert_mountless(info, mode=validated_mode)
 
 
 def assert_project_identity(
@@ -560,7 +741,7 @@ def assert_project_identity(
         raise ConflictError(f"sandbox identity changed for {info.name}: {info.id} != receipt {expected_id}")
     if info.agent != "opencode":
         raise SecurityBlock(f"sandbox {info.name} agent is {info.agent!r}, not opencode")
-    return assert_mountless(info, mode=project_mode)
+    return assert_workspace_contract(info, project.get("workspace", {}), mode=project_mode)
 
 
 def plan_create(
@@ -580,14 +761,15 @@ def create_environment(
     confirmed: bool,
     native_plan_approved: bool = False,
     mode: str = "enforced",
+    workspace: Mapping[str, Any] | None = None,
 ) -> list[GuardrailFinding]:
     """Create a reviewed native environment while preserving native approval.
 
     Refuses an existing same-name sandbox so a mismatched identity is never
     adopted implicitly. Uses explicit native environment files, lets native
     approval handle declared host commands, and inspects the new sandbox for
-    configured guardrail findings before returning. It never deletes or
-    recreates a failed environment.
+    the reviewed workspace contract and configured guardrail findings before
+    returning. It never deletes or recreates a failed environment.
 
     Args:
         runner: Trusted native command runner.
@@ -597,13 +779,15 @@ def create_environment(
         native_plan_approved: Pass native ``--force`` only for a reviewed
             native plan.
         mode: Project guardrail mode (enforced or warn).
+        workspace: Normalized workspace contract; defaults to mountless when
+            omitted for legacy callers.
 
     Returns:
         Inspection warnings accepted in ``warn`` mode.
 
     Raises:
-        SecurityBlock: Confirmation is missing or the created sandbox violates
-            enforced-mode findings.
+        SecurityBlock: Confirmation is missing, the workspace observation does
+            not match the contract, or enforced-mode findings exist.
         ConflictError: The name already exists or native creation failed.
     """
     mode = validate_mode(mode)
@@ -627,7 +811,9 @@ def create_environment(
     if code != 0:
         raise ConflictError(f"native environment creation failed with exit status {code}")
     info = inspect_sandbox(runner, name)
-    return assert_mountless(info, mode=mode)
+    if workspace is None:
+        return assert_mountless(info, mode=mode)
+    return assert_workspace_contract(info, workspace, mode=mode)
 
 
 def remove_environment(

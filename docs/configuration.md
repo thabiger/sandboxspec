@@ -102,9 +102,59 @@ with invariant codes, fields and consequences before confirmation. Warnings are
 covered by the project/plan hash; mode, warnings and declared kits are recorded in
 the receipt and checked by `make verify`.
 
+`security.mode` is orthogonal to the workspace mount contract described below:
+`workspace.mount: host` is accepted under `enforced`, while every other
+host-exposing field still follows the guardrail mode.
+
+### Host-mounted project workspace
+
+Mountless (`workspace.mount: none`, the default) creates the canonical guest
+workspace under `/home/agent`. A project-owned `.sandbox/workspace.yaml` may
+instead declare a first-class host-mounted workspace contract for its resolved
+project root:
+
+```yaml
+# .sandbox/workspace.yaml
+workspace:
+  mount: host
+  git:
+    mode: existing        # the only supported mode; no guest-side init/clone
+```
+
+```yaml
+# .sandbox/<name>.sbxenv.yaml
+workspace: ..
+```
+
+- `workspace.directory` must be omitted for host mounts; the effective workspace
+  path is the resolved `project_root` (native `sbx` mounts the host directory at
+  the same absolute path inside the guest). `ai-workspace init --host-workspace`
+  scaffolds this layout.
+- The native `workspace` declaration is resolved relative to the layer file that
+  declares it (or absolute) and must resolve exactly to the project root.
+  Variable expressions, `clone: true`, object fields other than `path`/`clone`,
+  relative escapes and mounts of `/` or the home directory are rejected. At least
+  one layer must declare the workspace.
+- Additional workspaces, kit mounts, runtime mounts and all other host-exposing
+  fields keep their existing enforced/warn behavior; a host-mounted project
+  cannot smuggle extra mounts in `enforced` mode.
+- Mounted by native `sbx`, the same absolute path is the guest workspace, so
+  `make connect`, OpenCode sessions and backup commands use the resolved project
+  root directly. Guest package bootstrap and OpenCode JSON deployment still run
+  normally; the guest-side workspace `git init`/`clone` step is skipped because
+  the host project root is already authoritative.
+- Host-mounted projects skip source archiving in `make backup` (`workspace_backup:
+  host-skipped`, no archive, categories `sessions` and `configuration`). Restore
+  refuses host-skipped backups and host-mounted targets: host source recovery is
+  the host backup/VCS, while `make restore` stays mountless-only. Removal never
+  modifies or deletes the host project directory.
+- The operator accepts that the guest can modify host project files. Treat the
+  mounted directory as untrusted before running host-side commands; see
+  `docs/security-model.md`.
+
 Mode-dependent native features are:
 
-- `workspace`, `additionalWorkspaces`, `mounts`, `sandboxOptions.mounts`
+- `workspace` (when not the reviewed host workspace contract), `additionalWorkspaces`, `mounts`, `sandboxOptions.mounts`
 - `lifecycle`
 - MCP declarations / local MCP command servers
 - credential `bindings`

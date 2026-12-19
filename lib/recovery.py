@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from lib import config, opencode
-from lib.environment import NativeEnvFile, SandboxInfo, assert_mountless, inspect_sandbox
+from lib.environment import NativeEnvFile, SandboxInfo, assert_workspace_contract, inspect_sandbox
 from lib.errors import BackupError, ConflictError, SecurityBlock
 from lib.guest import run_guest
 from lib.runner import Runner, redact_text
@@ -54,6 +54,7 @@ class BackupPlan:
     session_count: int
     archive_estimate: str
     warnings: list[str] = field(default_factory=list)
+    workspace_mount: str = "none"
 
 
 @dataclass
@@ -63,7 +64,7 @@ class BackupResult:
     backup_id: str
     directory: Path
     manifest: dict[str, Any]
-    archive_sha256: str
+    archive_sha256: str | None
     session_ids: list[str]
 
 
@@ -91,7 +92,8 @@ def plan_backup(
     info = inspect_sandbox(runner, project["name"])
     security = project.get("security") if isinstance(project.get("security"), dict) else {}
     mode = security.get("mode", "enforced")
-    findings = assert_mountless(info, mode=mode)
+    findings = assert_workspace_contract(info, project["workspace"], mode=mode)
+    host_mounted = project["workspace"].get("mount") == "host"
     sessions = 0
     warnings: list[str] = [finding.display() for finding in findings]
     if project["backup"]["sessions"]:
@@ -107,10 +109,15 @@ def plan_backup(
         project=project["name"],
         sandbox=info,
         workspace=project["workspace"]["directory"],
-        categories=["source", "git", "sessions", "configuration"],
+        categories=["sessions", "configuration"] if host_mounted else ["source", "git", "sessions", "configuration"],
         session_count=sessions,
-        archive_estimate="bounded by workspace size and backup.max_archive_gib",
+        archive_estimate=(
+            "source not archived (host-owned workspace; host backup is authoritative)"
+            if host_mounted
+            else "bounded by workspace size and backup.max_archive_gib"
+        ),
         warnings=warnings,
+        workspace_mount="host" if host_mounted else "none",
     )
 
 
@@ -121,6 +128,11 @@ def format_backup_plan(plan: BackupPlan) -> str:
         f"  Project: {plan.project}",
         f"  Sandbox: {plan.sandbox.name} ({plan.sandbox.id}), state {plan.sandbox.state}",
         f"  Workspace: {plan.workspace}",
+        (
+            "  Workspace mount: host (source not archived; host owns source)"
+            if plan.workspace_mount == "host"
+            else "  Workspace mount: mountless"
+        ),
         f"  Categories: {', '.join(plan.categories)}",
         f"  Sessions: {plan.session_count}",
     ]
@@ -245,10 +257,14 @@ def create_backup(
 ) -> BackupResult:
     """Create a manifest-backed backup of source, Git state and sessions.
 
-    The workspace is archived inside the guest with reviewed exclusions, copied
-    to private host staging, and validated for traversal, special files, link
-    escapes, duplicates and size before the manifest is finalized. Session
-    export failures are reported; a backup is not marked complete by assumption.
+    For mountless projects the workspace is archived inside the guest with
+    reviewed exclusions, copied to private host staging, and validated for
+    traversal, special files, link escapes, duplicates and size before the
+    manifest is finalized. For host-mounted projects the source is host-owned:
+    no source archive is created, Git/source categories are skipped, and the
+    manifest records ``workspace_backup: host-skipped`` with a null archive.
+    Session export failures are reported; a backup is not marked complete by
+    assumption.
 
     Args:
         runner: Trusted native command runner.
@@ -261,7 +277,8 @@ def create_backup(
         project_root: Project root when configuration is project-owned.
 
     Returns:
-        Completed backup ID, directory, manifest and archive hash.
+        Completed backup ID, directory, manifest and archive hash (``None``
+        when source archiving is skipped for a host-mounted workspace).
 
     Raises:
         BackupError: Archive, copy or manifest validation failed.
@@ -270,6 +287,7 @@ def create_backup(
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a backup")
     plan = plan_backup(runner, state=state, project=project)
+    host_mounted = project["workspace"].get("mount") == "host"
     backup_id = plan.backup_id
     final_dir = state.path("backups", backup_id)
     staging = state.path("backups", f".{backup_id}.tmp")
@@ -277,17 +295,24 @@ def create_backup(
         raise ConflictError(f"backup staging/final directory already exists: {backup_id}")
     staging.mkdir(parents=True, mode=0o700)
     try:
-        guest_archive = f"/tmp/ai-workspace-{backup_id}.tar.gz"
-        _guest_tar(runner, project["name"], project["workspace"]["directory"], guest_archive)
-        archive = staging / "backup.tar.gz"
-        copy = runner.run(
-            ["sbx", "cp", f"{project['name']}:{guest_archive}", str(archive)],
-            check=False,
-        )
-        if copy.returncode != 0:
-            raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
-        run_guest(runner, project["name"], ["rm", "-f", guest_archive])
-        members = validate_archive(archive, max_uncompressed_gib=int(platform["backup"]["max_archive_gib"]))
+        archive_sha256: str | None = None
+        archive_bytes: int | None = None
+        archive_members: int | None = None
+        if not host_mounted:
+            guest_archive = f"/tmp/ai-workspace-{backup_id}.tar.gz"
+            _guest_tar(runner, project["name"], project["workspace"]["directory"], guest_archive)
+            archive = staging / "backup.tar.gz"
+            copy = runner.run(
+                ["sbx", "cp", f"{project['name']}:{guest_archive}", str(archive)],
+                check=False,
+            )
+            if copy.returncode != 0:
+                raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
+            run_guest(runner, project["name"], ["rm", "-f", guest_archive])
+            members = validate_archive(archive, max_uncompressed_gib=int(platform["backup"]["max_archive_gib"]))
+            archive_sha256 = _sha256(archive)
+            archive_bytes = archive.stat().st_size
+            archive_members = len(members)
         session_ids: list[str] = []
         session_dir = staging / "sessions"
         if project["backup"]["sessions"]:
@@ -297,7 +322,7 @@ def create_backup(
                 project["workspace"]["directory"],
                 session_dir,
             )
-        git_state = _git_state(runner, project["name"], project["workspace"]["directory"])
+        git_state = None if host_mounted else _git_state(runner, project["name"], project["workspace"]["directory"])
         root = Path(repo_root)
         if project_root is not None:
             project_file = config.workspace_manifest_path(project_root)
@@ -309,6 +334,17 @@ def create_backup(
             )
             for reference in project["opencode"]["files"]
         }
+        notes = [
+            "Hashes prove integrity of captured bytes, not trustworthiness of guest content.",
+        ]
+        if host_mounted:
+            notes.append(
+                "Workspace source is host-owned and was not archived; host backup and VCS are authoritative."
+            )
+        else:
+            notes.append(
+                "Credentials, caches and common secret files are excluded; this is not a lossless archive."
+            )
         manifest = {
             "schema_version": BACKUP_SCHEMA,
             "backup_id": backup_id,
@@ -316,6 +352,7 @@ def create_backup(
             "sandbox_name": plan.sandbox.name,
             "sandbox_id": plan.sandbox.id,
             "workspace": project["workspace"]["directory"],
+            "workspace_backup": "host-skipped" if host_mounted else "guest-archive",
             "created_at": utc_now(),
             "tool_versions": {},
             "configuration_hashes": {
@@ -326,12 +363,16 @@ def create_backup(
             "git": git_state,
             "categories_included": plan.categories,
             "categories_excluded": list(EXCLUDES),
-            "archive": {
-                "path": "backup.tar.gz",
-                "sha256": _sha256(archive),
-                "compressed_bytes": archive.stat().st_size,
-                "members": len(members),
-            },
+            "archive": (
+                None
+                if host_mounted
+                else {
+                    "path": "backup.tar.gz",
+                    "sha256": archive_sha256,
+                    "compressed_bytes": archive_bytes,
+                    "members": archive_members,
+                }
+            ),
             "sessions": {
                 "count": len(session_ids),
                 "ids": session_ids,
@@ -340,10 +381,7 @@ def create_backup(
             "complete": True,
             "restore_test_status": "not-run",
             "verified_at": None,
-            "notes": [
-                "Hashes prove integrity of captured bytes, not trustworthiness of guest content.",
-                "Credentials, caches and common secret files are excluded; this is not a lossless archive.",
-            ],
+            "notes": notes,
         }
         atomic_write_json(staging / "manifest.json", manifest)
         os.replace(staging, final_dir)
@@ -363,7 +401,7 @@ def create_backup(
             backup_id=backup_id,
             directory=final_dir,
             manifest=manifest,
-            archive_sha256=manifest["archive"]["sha256"],
+            archive_sha256=archive_sha256,
             session_ids=session_ids,
         )
     except Exception:
@@ -386,13 +424,34 @@ def load_manifest(backup_dir: str | Path) -> dict[str, Any]:
 
 
 def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dict[str, Any]:
-    """Validate a backup manifest, archive hash and archive members."""
+    """Validate a backup manifest, archive hash and archive members.
+
+    Host-skipped backups have no source archive: the manifest must record
+    ``workspace_backup: host-skipped``, a null archive and no source/Git
+    categories. Mountless backups still require a present archive matching its
+    recorded SHA-256 and archive safety rules.
+    """
     directory = Path(backup_dir)
     manifest = load_manifest(directory)
-    archive = directory / str(manifest.get("archive", {}).get("path", "backup.tar.gz"))
+    workspace_backup = manifest.get("workspace_backup", "guest-archive")
+    if workspace_backup == "host-skipped":
+        if manifest.get("archive") is not None:
+            raise BackupError("host-skipped backup manifest must not declare an archive")
+        categories = manifest.get("categories_included", [])
+        if not isinstance(categories, list) or {"source", "git"} & set(categories):
+            raise BackupError("host-skipped backup must not include source or git categories")
+        if manifest.get("complete") is not True:
+            raise BackupError("backup is not marked complete")
+        return manifest
+    if workspace_backup != "guest-archive":
+        raise BackupError(f"unsupported backup workspace mode: {workspace_backup!r}")
+    archive_record = manifest.get("archive")
+    if not isinstance(archive_record, dict):
+        raise BackupError("backup archive metadata is missing")
+    archive = directory / str(archive_record.get("path", "backup.tar.gz"))
     if not archive.is_file():
         raise BackupError("backup archive is missing")
-    expected = manifest.get("archive", {}).get("sha256")
+    expected = archive_record.get("sha256")
     if not isinstance(expected, str) or _sha256(archive) != expected:
         raise BackupError("backup archive checksum does not match the manifest")
     validate_archive(archive, max_uncompressed_gib=max_uncompressed_gib)

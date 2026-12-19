@@ -244,6 +244,25 @@ def _format_declared_kits(context: ProjectContext) -> list[str]:
     return lines
 
 
+def _workspace_contract(context: ProjectContext) -> dict[str, str]:
+    workspace = context.project["workspace"]
+    return {
+        "mount": workspace.get("mount", "none"),
+        "directory": workspace["directory"],
+    }
+
+
+def _format_workspace_contract(context: ProjectContext) -> list[str]:
+    workspace = context.project["workspace"]
+    if _workspace_contract(context)["mount"] == "host":
+        return [
+            f"Workspace mount: host ({workspace['directory']})",
+            "  WARN host-mounted workspace: the guest agent can modify host project files; "
+            "backups skip source and restore is unavailable",
+        ]
+    return [f"Workspace mount: mountless ({workspace['directory']})"]
+
+
 def _receipt_safe(value: Any) -> Any:
     if isinstance(value, str):
         return redact_text(value)
@@ -280,6 +299,7 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         f"Project: {context.project['name']}",
         f"Project file: {project_file} sha256={config.file_sha256(project_file)}",
         f"Guardrail mode: {context.mode}",
+        *_format_workspace_contract(context),
         *_format_warnings(context.warnings),
         *_format_declared_kits(context),
         f"Template: {context.project['template']} (chain: {' -> '.join(context.template.order)})",
@@ -344,6 +364,13 @@ def recreation_reasons(context: ProjectContext) -> list[str]:
         "host_port": context.project["opencode"].get("host_port"),
     }:
         reasons.append("OpenCode connection strategy or host port changed")
+    expected_workspace = _workspace_contract(context)
+    recorded_workspace = receipt.get("workspace")
+    if receipt and (
+        (recorded_workspace is not None and recorded_workspace != expected_workspace)
+        or (recorded_workspace is None and expected_workspace["mount"] == "host")
+    ):
+        reasons.append("workspace mount contract changed (creation-time option)")
     return reasons
 
 
@@ -364,6 +391,7 @@ def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]
         f"Reconcile project: {context.project['name']} ({info.id})",
         f"Sandbox state: {info.state}",
         f"Guardrail mode: {context.mode}",
+        *_format_workspace_contract(context),
         *_format_warnings(warnings),
         *_format_declared_kits(context),
         "",
@@ -408,16 +436,33 @@ def _disk_preflight(context: ProjectContext) -> None:
         raise SecurityBlock(f"only {free_gib:.1f} GiB free; at least 5 GiB is required before provisioning")
 
 
+def _workspace_preflight(context: ProjectContext) -> None:
+    workspace = context.project["workspace"]
+    if workspace.get("mount") != "host":
+        return
+    root = Path(workspace["directory"])
+    if not root.is_dir():
+        raise SecurityBlock(f"host-mounted project root does not exist or is not a directory: {root}")
+    resolved = root.resolve()
+    if resolved != root or resolved in {Path("/"), Path.home().resolve()}:
+        raise SecurityBlock(f"host-mounted workspace path is not a safe project root: {root}")
+
+
 def preflight(context: ProjectContext) -> None:
-    """Run security, host baseline and disk preflight checks."""
+    """Run security, workspace, host baseline and disk preflight checks."""
     if context.security_issues:
         security.raise_for_issues(context.security_issues)
+    _workspace_preflight(context)
     _preflight_baseline(context)
     _disk_preflight(context)
 
 
 def _init_workspace(context: ProjectContext) -> None:
     project = context.project
+    if project["workspace"].get("mount") == "host":
+        # The host project root is authoritative source; never initialize or
+        # clone into it from the guest.
+        return
     workspace = project["workspace"]["directory"]
     git = project["workspace"]["git"]
     guest.run_guest(context.runner, project["name"], ["mkdir", "-p", workspace])
@@ -463,6 +508,7 @@ def write_receipt(
         "status": status,
         "updated_at": utc_now(),
         "security_mode": context.mode,
+        "workspace": _workspace_contract(context),
         "source": project_source(context),
         "kits": _receipt_kits(context),
         "accepted_warnings": _receipt_warnings(accepted_warnings),
@@ -519,10 +565,11 @@ def provision(
 ) -> ProvisionResult:
     """Create and commission a project after plan approval.
 
-    Runs security, baseline and disk preflight, takes the per-project lock, and
-    (unless resuming) delegates creation to native ``sbx env create``. It then
-    inspects the mountless identity, applies scoped policy, bootstraps the
-    guest, initializes Git, deploys OpenCode JSON and writes a receipt.
+    Runs security, workspace, baseline and disk preflight, takes the
+    per-project lock, and (unless resuming) delegates creation to native
+    ``sbx env create``. It then inspects the reviewed workspace contract and
+    identity, applies scoped policy, bootstraps the guest, initializes Git for
+    mountless projects, deploys OpenCode JSON and writes a receipt.
 
     This function never deletes a failed VM. The caller is responsible for the
     reviewed plan confirmation and for a separate explicit removal decision.
@@ -561,6 +608,7 @@ def provision(
                     confirmed=True,
                     native_plan_approved=native_plan_approved,
                     mode=context.mode,
+                    workspace=context.project["workspace"],
                 )
             info = environment.inspect_sandbox(context.runner, context.project["name"])
             inspection_warnings = environment.assert_project_identity(info, context.project, mode=context.mode)
@@ -671,6 +719,7 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
                 "status": "reconciled",
                 "updated_at": utc_now(),
                 "security_mode": context.mode,
+                "workspace": _workspace_contract(context),
                 "source": project_source(context),
                 "kits": _receipt_kits(context),
                 "accepted_warnings": _receipt_warnings(warnings),

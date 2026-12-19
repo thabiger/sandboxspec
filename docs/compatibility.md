@@ -58,6 +58,15 @@
     `--skip-host-commands`, so declared lifecycle/host-command features can be
     approved through the native plan in warn mode while enforced mode still
     blocks them before creation.
+16. Host-mounted workspace contract: native `sbx` mounts a declared host
+    workspace directory at the **same absolute path** inside the sandbox. A
+    project-owned `workspace.mount: host` contract therefore derives
+    `workspace.directory` from the resolved project root and requires the native
+    layer's `workspace` declaration to resolve to that root. Native inspection
+    must report the root as both `workspace` and `effective_working_dir`; if a
+    host mount populates `host_mounts`, only entries matching the project root
+    are accepted. Live shape confirmation is required before claiming a fully
+    verified release.
 
 
 ## Not yet verified live

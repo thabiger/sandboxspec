@@ -23,13 +23,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     context = cli.project_context(args.project)
     name = context.project["name"]
     plan = recovery.plan_backup(context.runner, state=context.state, project=context.project)
+    staging_lines = (
+        [
+            "Native staging command:",
+            "  workspace source not archived (host-owned); no guest tar or sbx cp source copy",
+            "  native OpenCode session exports (if available)",
+            "  host-generated manifest and category metadata (no source archive)",
+        ]
+        if context.project["workspace"].get("mount") == "host"
+        else [
+            "Native staging command:",
+            "  guest tar (read-only workspace) -> sbx cp -> host staging",
+            "  native OpenCode session exports (if available)",
+            "  host-generated manifest, SHA-256 hashes and archive safety validation",
+        ]
+    )
     plan_lines = [
         recovery.format_backup_plan(plan),
         "",
-        "Native staging command:",
-        "  guest tar (read-only workspace) -> sbx cp -> host staging",
-        "  native OpenCode session exports (if available)",
-        "  host-generated manifest, SHA-256 hashes and archive safety validation",
+        *staging_lines,
     ]
     reviewed = plan_model.Plan.build(
         "Backup plan",
@@ -63,11 +75,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "created_at": result.manifest["created_at"],
         "path": str(result.directory),
         "complete": True,
+        "workspace_backup": result.manifest.get("workspace_backup", "guest-archive"),
     }
     context.state.write_receipt(name, receipt)
     print(f"\nBackup complete: {result.backup_id}")
     print(f"Directory: {result.directory}")
-    print(f"Archive sha256: {result.archive_sha256}")
+    if result.archive_sha256:
+        print(f"Archive sha256: {result.archive_sha256}")
+    else:
+        print("Archive: not created (host-owned workspace source skipped)")
     print(f"Sessions exported: {len(result.session_ids)}")
     print("Restore status: not-run. A checksum is not a tested recovery.")
     return 0

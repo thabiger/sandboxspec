@@ -28,10 +28,14 @@ Read in this order:
    only for redacted human display.
 3. **No cloud fallback.** Reject `--cloud` and cloud environment selection.
 4. **Enforced by default.** Mountless guest workspaces, loopback ports and no host
-   command execution are the default `security.mode: enforced` contract. An
-   explicit project-level `security.mode: warn` may allow host-exposing native
-   vendor features only with reviewed warnings; modify host-facing behavior with
-   that understanding.
+   command execution are the default `security.mode: enforced` contract. A
+   project-owned `.sandbox/workspace.yaml` may declare the first-class
+   `workspace.mount: host` contract for exactly its resolved project root (derived
+   directory, `git.mode: existing`, native `workspace` resolving to that root,
+   exact inspection match, source skipped in backups, no restore target/backup).
+   Other host-exposing native vendor features require an explicit project-level
+   `security.mode: warn` and are allowed only with reviewed warnings; modify
+   host-facing behavior with that understanding.
 5. **No silent permission widening.** If a route, credential, mount or vendor
    option is not verified, block and report it in enforced mode, or report a
    mode-accepted warning in warn mode. Always-hard safeguards (cloud rejection,

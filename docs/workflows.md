@@ -15,11 +15,11 @@ the exact reviewed plan hash; there is no blanket `--yes`.
 | `make apply` | host baseline (no `PROJECT`) or mutable reconciliation (`PROJECT`) |
 | `make plan PROJECT=demo-api` | native `sbx env plan` + policy/template/OpenCode/security plan |
 | `make provision PROJECT=demo-api` | create with native `sbx env create`, then policy, bootstrap, workspace, OpenCode |
-| `make verify PROJECT=demo-api` | read-only identity, inspection/mode warnings, policy, kits, settings, config and drift checks |
+| `make verify PROJECT=demo-api` | read-only identity, workspace-contract inspection/mode warnings, policy, kits, settings, config and drift checks |
 | `make connect PROJECT=demo-api` | native Desktop/VS Code/SSH instructions, or managed service plan |
-| `make backup PROJECT=demo-api` | consistent source/session/config backup with manifest |
-| `make restore BACKUP=... PROJECT=...` | restore into a new, explicitly declared environment |
-| `make remove PROJECT=demo-api` | backup/identity gate, then native removal with confirmation |
+| `make backup PROJECT=demo-api` | consistent source/session/config backup with manifest (host-mounted projects skip host-owned source) |
+| `make restore BACKUP=... PROJECT=...` | restore a mountless backup into a new, explicitly declared mountless environment |
+| `make remove PROJECT=demo-api` | backup/identity gate, then native removal with confirmation (never deletes a host-mounted project root) |
 
 ## Everyday native commands
 
@@ -56,19 +56,23 @@ make remove PROJECT=demo-api
 
 ## Planning and confirmation
 
-The plan hash covers the project file (including `security.mode`), native
-environment file hashes, native `sbx env plan` output, policy plan, declared kits,
-risk warnings, composed OpenCode JSON and security issues. If any of those
-change, the old hash is rejected. Native `sbx env create` and `sbx env rm` still
-show and request their own native approval; the automation does not use
-`--force` by default. Lifecycle and command-backed native features are not
-skipped by automation; native approval remains authoritative.
+The plan hash covers the project file (including `security.mode` and workspace
+mount contract), native environment file hashes, native `sbx env plan` output,
+policy plan, declared kits, risk warnings, composed OpenCode JSON and security
+issues. If any of those change, the old hash is rejected. Native `sbx env create`
+and `sbx env rm` still show and request their own native approval; the automation
+does not use `--force` by default. Lifecycle and command-backed native features
+are not skipped by automation; native approval remains authoritative.
 
-In default `enforced` mode host-exposing native features fail validation. In
-explicit `warn` mode they are listed as risk warnings before confirmation and
+In default `enforced` mode host-exposing native features fail validation, except
+an explicit project-owned `workspace.mount: host` contract for exactly the
+resolved project root; the plan shows the host workspace notice and verification
+requires an exact native inspection match. In explicit `warn` mode other
+host-exposing features are listed as risk warnings before confirmation and
 recorded in the receipt; provisioning continues after confirmation. Switching
-modes requires editing the project contract and running plan/reconcile so the
-receipt and verification agree.
+modes or workspace contracts requires editing the project contract and running
+plan/reconcile so the receipt and verification agree. Changing the workspace
+mount contract is a recreation-required difference.
 
 ## Drift and direct native operations
 
@@ -76,12 +80,16 @@ A manual `sbx policy allow`, port publication or setting change is drift until
 the operator records it in trusted configuration or revokes it. `make verify`
 reports unmanaged sandbox-scoped rules, settings mismatches, guest config changes
 and config-hash changes. It reports mode-accepted inspection findings as
-warnings rather than failures and lists declared kits and inherited/kit rules. It
-never auto-adopts or deletes unknown resources.
+warnings rather than failures, verifies the workspace mount contract, and lists
+declared kits and inherited/kit rules. It never auto-adopts or deletes unknown
+resources. Host-mounted projects report a host-workspace warning and pass the
+workspace check only when inspection matches the resolved project root.
 
-Creation-only differences (workspace, kits, ports, secrets, bindings, sandbox
-options) require migration: verified backup, restore to a fresh name, validation,
-then removal of the old environment. `make apply` refuses to automate
+Creation-only differences (workspace mount contract, kits, ports, secrets,
+bindings, sandbox options) require migration: verified backup, restore to a
+fresh name, validation, then removal of the old environment. Host-mounted
+projects have no source archive in backups and restore is mountless-only, so host
+source recovery uses host backup/VCS. `make apply` refuses to automate
 `sbx env rm` followed by create.
 
 ## Exit codes

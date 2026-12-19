@@ -25,6 +25,7 @@ class ScaffoldResult:
     profiles: tuple[str, ...]
     manifest: Path
     environment_file: Path
+    workspace_mount: str = "none"
 
 
 def derive_project_name(directory: str | Path) -> str:
@@ -75,6 +76,7 @@ def starter_manifest(
     name: str,
     template: str,
     connection: str = "desktop-ssh",
+    host_workspace: bool = False,
 ) -> dict[str, Any]:
     """Build the project-owned composition manifest for a starter."""
     if connection not in {"desktop-ssh", "managed-server"}:
@@ -85,6 +87,14 @@ def starter_manifest(
     if template != "base" and template_layer.is_file():
         environment_files.append(f"catalog:environments/{template}.sbxenv.yaml")
     environment_files.append(f"{name}.sbxenv.yaml")
+    workspace = (
+        {"mount": "host", "git": {"mode": "existing"}}
+        if host_workspace
+        else {
+            "directory": f"/home/agent/workspace/{name}",
+            "git": {"mode": "init", "branch": "main"},
+        }
+    )
     return {
         "schema_version": 1,
         "name": name,
@@ -96,10 +106,7 @@ def starter_manifest(
             "allow": [],
             "deny": [],
         },
-        "workspace": {
-            "directory": f"/home/agent/workspace/{name}",
-            "git": {"mode": "init", "branch": "main"},
-        },
+        "workspace": workspace,
         "opencode": {
             "files": ["catalog:opencode/base.json", "catalog:opencode/local.json"],
             "connection": connection,
@@ -110,8 +117,11 @@ def starter_manifest(
     }
 
 
-def _starter_environment(name: str) -> dict[str, Any]:
-    return {"schemaVersion": "1", "name": name, "agent": "opencode"}
+def _starter_environment(name: str, *, host_workspace: bool = False) -> dict[str, Any]:
+    data: dict[str, Any] = {"schemaVersion": "1", "name": name, "agent": "opencode"}
+    if host_workspace:
+        data["workspace"] = ".."
+    return data
 
 
 def scaffold_project(
@@ -121,17 +131,22 @@ def scaffold_project(
     name: str | None = None,
     template: str | None = None,
     connection: str = "desktop-ssh",
+    host_workspace: bool = False,
 ) -> ScaffoldResult:
     """Create reviewed project-owned sandbox configuration without overwriting.
 
     Writes ``.sandbox/workspace.yaml`` and the project native environment layer
     into an existing project directory, then validates the new composition
-    against the catalog.
+    against the catalog. ``host_workspace`` scaffolds a reviewed host-mounted
+    workspace contract for the resolved project root instead of the default
+    mountless guest workspace.
     """
     root = Path(project_root).expanduser().resolve()
     catalog = Path(catalog_root).resolve()
     if not root.is_dir():
         raise ConfigError(f"project directory does not exist: {root}")
+    if host_workspace and root in {Path("/"), Path.home().resolve()}:
+        raise ConfigError("host workspace may not mount the filesystem root or home directory")
     manifest_path = config.workspace_manifest_path(root)
     if manifest_path.exists():
         raise ConflictError(f"workspace is already initialized: {manifest_path}")
@@ -140,7 +155,13 @@ def scaffold_project(
     if not config.PROFILE_NAME_RE.fullmatch(template_name):
         raise ConfigError(f"invalid template name: {template_name!r}")
     guest.resolve_template(catalog, template_name)
-    manifest = starter_manifest(catalog, name=project_name, template=template_name, connection=connection)
+    manifest = starter_manifest(
+        catalog,
+        name=project_name,
+        template=template_name,
+        connection=connection,
+        host_workspace=host_workspace,
+    )
     environment_path = config.workspace_config_dir(root) / f"{project_name}.sbxenv.yaml"
     if environment_path.exists():
         raise ConflictError(f"project environment layer already exists: {environment_path}")
@@ -149,7 +170,8 @@ def scaffold_project(
     config_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
     try:
         with environment_path.open("x", encoding="utf-8") as handle:
-            handle.write(yaml.safe_dump(_starter_environment(project_name), sort_keys=False))
+            environment_data = _starter_environment(project_name, host_workspace=host_workspace)
+            handle.write(yaml.safe_dump(environment_data, sort_keys=False))
         created.append(environment_path)
         with manifest_path.open("x", encoding="utf-8") as handle:
             handle.write(
@@ -170,6 +192,7 @@ def scaffold_project(
         profiles=tuple(loaded["network"]["profiles"]),
         manifest=manifest_path,
         environment_file=environment_path,
+        workspace_mount=loaded["workspace"].get("mount", "none"),
     )
 
 
@@ -179,6 +202,7 @@ def format_scaffold(result: ScaffoldResult) -> str:
         f"Initialized project-owned sandbox config for {result.project_name} in {result.project_root}",
         f"  template: {result.template}",
         "  profiles: " + ", ".join(result.profiles),
+        f"  workspace mount: {result.workspace_mount}",
         f"  created: {result.manifest}",
         f"  created: {result.environment_file}",
         "",
@@ -196,6 +220,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--name", help="project and sandbox name (default: directory name)")
     parser.add_argument("--template", help="catalog template name (default: auto-detect)")
     parser.add_argument("--connection", choices=["desktop-ssh", "managed-server"], default="desktop-ssh")
+    parser.add_argument(
+        "--host-workspace",
+        action="store_true",
+        help="declare an explicit host-mounted workspace contract for this project root",
+    )
     args = parser.parse_args(argv)
     result = scaffold_project(
         args.dir,
@@ -203,6 +232,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         name=args.name,
         template=args.template,
         connection=args.connection,
+        host_workspace=args.host_workspace,
     )
     print(format_scaffold(result))
     return 0

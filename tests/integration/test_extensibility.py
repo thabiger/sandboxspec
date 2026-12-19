@@ -261,6 +261,22 @@ def test_e18_warn_mode_accepts_host_exposing_fields(repo_root: Path, tmp_path: P
         environment.load_native_env(root, reference, mode="enforced")
 
 
+def test_e19_host_workspace_contract_accepted_under_enforced(repo_root: Path, tmp_path: Path) -> None:
+    from lib import scaffold
+
+    root = _temp_repo(repo_root, tmp_path)
+    project_dir = tmp_path / "host-workspace"
+    project_dir.mkdir()
+    scaffold.scaffold_project(project_dir, catalog_root=root, host_workspace=True)
+    project = config.load_project(root, None, project_root=project_dir)
+    assert project["security"]["mode"] == "enforced"
+    assert project["workspace"]["mount"] == "host"
+    assert project["workspace"]["directory"] == str(project_dir.resolve())
+    files = environment.load_composition(root, project, project_root=project_dir)
+    assert [finding for env in files for finding in env.warnings] == []
+    assert files[-1].data["workspace"] == ".."
+
+
 def test_e15_native_failure_is_clear_and_no_fallback(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
     project = config.load_project(root, "demo-api")

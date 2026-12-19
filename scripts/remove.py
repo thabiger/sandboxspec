@@ -58,6 +58,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if warnings
             else ["  Backup: complete manifest present; restore-test status must still be reviewed"]
         ),
+        *(
+            [
+                f"  Host workspace: {context.project['workspace']['directory']} "
+                "(not modified or deleted)"
+            ]
+            if context.project["workspace"].get("mount") == "host"
+            else []
+        ),
         "  Native commands: sbx stop NAME; sbx env rm --name NAME <explicit files>",
         "  Global credential bindings are not pruned automatically.",
     ]

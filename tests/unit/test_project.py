@@ -176,7 +176,7 @@ def test_verify_warn_mode_reports_warnings_not_failures(repo_root: Path, tmp_pat
     assert report.failed is False
     assert any("S02" in warning and "workspace" in warning for warning in report.warnings)
     checks = {check.name: check for check in report.checks}
-    assert checks["mountless and loopback"].status == "PASS"
-    assert "warn mode accepts" in checks["mountless and loopback"].detail
+    assert checks["workspace contract and loopback"].status == "PASS"
+    assert "warn mode accepts" in checks["workspace contract and loopback"].detail
     assert checks["security mode"].status == "PASS"
     assert "docker.io/sbx/example@sha256:" in checks["declared kits"].detail

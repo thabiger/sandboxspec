@@ -1,4 +1,4 @@
-"""Plan and create a commissioned, mountless project environment."""
+"""Plan and create a commissioned project environment."""
 
 from __future__ import annotations
 
@@ -43,10 +43,12 @@ def main_apply(
         if native_plan_approved
         else "Native `sbx env create` will ask for its own plan approval."
     )
+    mount = context.project["workspace"].get("mount", "none")
+    environment_kind = "host-mounted" if mount == "host" else "mountless"
     cli.require_confirmation(
         digest=plan.digest,
         provided_hash=confirm_hash,
-        prompt=f"Create and commission this mountless project environment? {native_text}",
+        prompt=f"Create and commission this {environment_kind} project environment? {native_text}",
         typed_value=name,
     )
     result = project_model.provision(

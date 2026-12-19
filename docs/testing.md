@@ -45,11 +45,16 @@ Coverage categories:
 | E16 | a manual native rule is reported as unmanaged drift, not adopted/deleted |
 | E17 | native kit declarations pass through without custom source restrictions and are visible in plan/receipt/verify |
 | E18 | explicit `security.mode: warn` accepts host-exposing fields with warnings |
+| E19 | project-owned `workspace.mount: host` contract is accepted under `enforced` with exact native workspace resolution |
 
 Additional offline coverage includes guardrail mode validation/enforcement,
 warning redaction, plan/receipt/verify visibility for kits and warnings, warn-mode
-inspection findings reported as warnings, full inherited/kit policy-rule listing,
-and native approval argv without forced host-command skipping.
+inspection findings reported as warnings, host workspace contract validation and
+exact-match inspection failures, host provisioning skipping guest workspace
+initialisation, host backup source skipping and archive-less manifest validation,
+restore refusal for host-skipped backups and host targets, full inherited/kit
+policy-rule listing, and native approval argv without forced host-command
+skipping.
 
 ## Live Mac acceptance (A01–A21)
 
