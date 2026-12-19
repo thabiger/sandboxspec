@@ -4,7 +4,11 @@
 
 ```text
 Trusted macOS host
-  trusted config repository -> Make + focused Python -> native sbx CLI/daemon
+  trusted catalog repository (profiles, templates, platform.yaml, secret catalog)
+  reviewed project repository (.sandbox/workspace.yaml and local config)
+                     |
+                     v
+  ai-workspace CLI / Make -> focused Python lib -> native sbx CLI/daemon
                               -> protected state/audit/backups
   OpenCode Desktop / VS Code / browser
                  |
@@ -19,6 +23,11 @@ Docker Sandboxes owns lifecycle, isolation, credential mediation and native poli
 The automation owns declared intent, composite operation receipts and verification
 evidence. Guest files, scripts, archives, logs, project settings and model output
 are untrusted. No guest-side claim establishes host policy integrity.
+
+Project-owned configuration is reviewed intent, not an authority expansion: it is
+confined to `.sandbox/`, resolved without path escapes, bound into plan hashes and
+receipts with provenance, and cannot modify the host baseline, hard security
+invariants or secret catalog. Catalog profile/template names cannot be shadowed.
 
 ## Capability ownership
 
@@ -36,8 +45,10 @@ are untrusted. No guest-side claim establishes host policy integrity.
 
 ## Module boundaries
 
-- `lib/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema.
-  Native vendor files are passed through; only security-relevant fields are inspected.
+- `lib/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema,
+  workspace discovery and catalog/project reference resolution.
+- `lib/scaffold.py` — project-owned `.sandbox` scaffold from catalog templates and profiles.
+- `lib/app.py` — cwd-oriented `ai-workspace` command dispatcher over the thin scripts.
 - `lib/guardrails.py` — enforced/warn modes, mode-sensitive findings and warning rendering.
 - `lib/plan.py` — shared reviewed-plan model and deterministic confirmation digest.
 - `lib/project.py` — project context, provisioning/reconciliation plans, commissioning, receipts.

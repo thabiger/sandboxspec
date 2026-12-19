@@ -37,6 +37,7 @@ class ProjectContext:
     opencode_config: dict[str, Any]
     security_issues: list[security.SecurityIssue]
     receipt: dict[str, Any] | None
+    project_root: Path | None = None
     mode: str = "enforced"
     warnings: list[GuardrailFinding] = field(default_factory=list)
 
@@ -67,25 +68,40 @@ class ReconcileResult:
     inherited_rule_ids: list[str] = field(default_factory=list)
 
 
+def _source_for(catalog_root: Path, project_root: Path | None) -> dict[str, str]:
+    root = Path(project_root) if project_root is not None else Path(catalog_root)
+    return {
+        "layout": "workspace" if project_root is not None else "legacy",
+        "project_root": str(root.resolve()),
+    }
+
+
+def project_source(context: ProjectContext) -> dict[str, str]:
+    """Return provenance for the project-owned or legacy configuration."""
+    return _source_for(context.root, context.project_root)
+
+
 def load_context(
-    project_name: str,
+    project_name: str | None,
     *,
     root: Path,
     state: StateStore,
     runner: Runner,
+    project_root: Path | None = None,
 ) -> ProjectContext:
     """Load all trusted project inputs and the current receipt."""
     platform = config.load_platform(root)
-    project = config.load_project(root, project_name)
+    project = config.load_project(root, project_name, project_root=project_root)
     mode = project["security"]["mode"]
-    files = environment.load_composition(root, project)
+    files = environment.load_composition(root, project, project_root=project_root)
     warnings = [finding for env in files for finding in env.warnings]
-    template = guest.resolve_template(root, project["template"])
+    template = guest.resolve_template(root, project["template"], project_root=project_root)
     composed = policy.compose_profiles(
         root,
         project["network"]["profiles"],
         project["network"]["allow"],
         project["network"]["deny"],
+        project_root=project_root,
     )
     secrets_catalog = config.load_secrets_catalog(root)
     opencode_config = opencode.compose_config(
@@ -93,9 +109,17 @@ def load_context(
         project["opencode"]["files"],
         platform_endpoint=platform["inference"]["local"]["endpoint"],
         inference_mode=project["inference"]["mode"],
+        project_root=project_root,
     )
     issues = security.check_composition_security(project, composed, secrets_catalog=secrets_catalog["catalog"])
     receipt = state.read_receipt(project["name"])
+    source = _source_for(root, project_root)
+    recorded = (receipt or {}).get("source")
+    if isinstance(recorded, dict) and recorded.get("project_root") != source["project_root"]:
+        raise ConflictError(
+            f"project name {project['name']!r} is already recorded for another project root: "
+            f"{recorded.get('project_root')}; choose a different project name"
+        )
     return ProjectContext(
         root=root,
         platform=platform,
@@ -109,13 +133,16 @@ def load_context(
         opencode_config=opencode_config,
         security_issues=issues,
         receipt=receipt,
+        project_root=project_root,
         mode=mode,
         warnings=warnings,
     )
 
 
 def project_path(context: ProjectContext) -> Path:
-    """Return the project composition file path."""
+    """Return the legacy or project-owned composition file path."""
+    if context.project_root is not None:
+        return config.workspace_manifest_path(context.project_root)
     return context.root / "projects" / f"{context.project['name']}.yaml"
 
 
@@ -124,12 +151,24 @@ def opencode_json(context: ProjectContext) -> str:
     return json.dumps(context.opencode_config, indent=2, sort_keys=True)
 
 
+def _network_fingerprint(composed: policy.ComposedRules) -> str:
+    payload = {
+        "allows": [list(rule.identity()) for rule in composed.allows],
+        "denies": [list(rule.identity()) for rule in composed.denies],
+        "suppressed": [list(rule.identity()) for rule in composed.suppressed_allows],
+        "origins": {str(key): value for key, value in sorted(composed.origins.items(), key=lambda item: str(item[0]))},
+    }
+    return json.dumps(payload, sort_keys=True)
+
+
 def config_hashes(context: ProjectContext) -> dict[str, Any]:
-    """Return current project, environment and OpenCode hashes."""
+    """Return hashes for all resolved project configuration inputs."""
     return {
         "project": config.file_sha256(project_path(context)),
         "environment": {env.reference: env.sha256 for env in context.files},
         "opencode": config.file_sha256_str(opencode_json(context)),
+        "template": config.file_sha256_str(_template_fingerprint(context)),
+        "network": config.file_sha256_str(_network_fingerprint(context.composed)),
     }
 
 
@@ -424,6 +463,7 @@ def write_receipt(
         "status": status,
         "updated_at": utc_now(),
         "security_mode": context.mode,
+        "source": project_source(context),
         "kits": _receipt_kits(context),
         "accepted_warnings": _receipt_warnings(accepted_warnings),
         "config_hashes": hashes,
@@ -631,6 +671,7 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
                 "status": "reconciled",
                 "updated_at": utc_now(),
                 "security_mode": context.mode,
+                "source": project_source(context),
                 "kits": _receipt_kits(context),
                 "accepted_warnings": _receipt_warnings(warnings),
                 "config_hashes": config_hashes(context),

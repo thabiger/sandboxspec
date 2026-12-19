@@ -12,20 +12,31 @@ guidance, backup/restore and safe removal.
 ## Quick start
 
 ```bash
-./install.sh          # user-local .venv only; no vendor/global mutation
+./install.sh          # user-local .venv and .venv/bin/ai-workspace wrapper
 make discover         # read-only native capability evidence
 make plan             # review host settings and security assertions
 make apply            # after reviewing the plan and confirming
 make test             # offline unit/integration suite
 ```
 
-Create a project only after the host baseline is reviewed:
+Project-owned sandbox configuration lives beside the project source and references
+the tool's catalog:
 
 ```bash
-make plan PROJECT=demo-api
-make provision PROJECT=demo-api
-make verify PROJECT=demo-api
+export PATH="$PWD/.venv/bin:$PATH"
+cd /path/to/your/project
+ai-workspace init       # scaffold .sandbox/workspace.yaml from the catalog
+ai-workspace plan       # review the provisioning plan
+ai-workspace provision  # after reviewing and confirming
+ai-workspace verify
 ```
+
+The tool repository keeps the reviewed catalog (`config/profiles`,
+`config/templates`, base environment layers, OpenCode JSON, host baseline). The
+project repository owns `.sandbox/workspace.yaml`, its native environment layer
+and optional project-local profiles, templates and OpenCode fragments. Legacy
+`projects/<name>.yaml` compositions still work with `--project` / `PROJECT=`.
+See `docs/configuration.md` for resolution rules and security boundaries.
 
 Everyday work stays native:
 
@@ -56,10 +67,12 @@ code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
 ## Repository map
 
 ```text
-config/       platform baseline, native sbxenv files, profiles, templates, OpenCode JSON
-projects/     project compositions and their native environment layers
-lib/          safe config, runner, settings, policy, environment, guest, state, recovery
-scripts/      discover, platform, provision, reconcile, verify, connect, backup, restore, remove
+config/       catalog: platform baseline, native sbxenv layers, profiles, templates, OpenCode JSON
+projects/     legacy and example project compositions
+.sandbox/     (per project repo) project-owned workspace manifest, layers and local catalog extensions
+lib/          safe config, scaffold, app dispatcher, runner, settings, policy, environment,
+              guest, state, recovery, project workflow and verification
+scripts/      thin entry points plus the installed ai-workspace wrapper target
 tests/        offline unit/integration tests with fake native tools
 docs/         architecture, installation, configuration, workflows, security, testing
 ```

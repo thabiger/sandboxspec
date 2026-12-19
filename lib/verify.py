@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from lib import config, environment, guest, opencode, policy, security, settings
+from lib import environment, guest, opencode, policy, security, settings
 from lib import project as project_model
 from lib.runner import redact_text
 
@@ -174,6 +174,22 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     if context.receipt is None:
         report.add("ownership receipt", "FAIL", "no receipt; identity cannot be established")
     else:
+        recorded_source = context.receipt.get("source")
+        current_source = project_model.project_source(context)
+        if recorded_source is None:
+            report.add("project provenance", "SKIP", "receipt predates project provenance tracking")
+        elif recorded_source != current_source:
+            report.add(
+                "project provenance",
+                "FAIL",
+                f"receipt source {recorded_source!r} differs from current {current_source!r}",
+            )
+        else:
+            report.add(
+                "project provenance",
+                "PASS",
+                f"{current_source['layout']} configuration at {current_source['project_root']}",
+            )
         receipt_mode = context.receipt.get("security_mode", "enforced")
         if receipt_mode != context.mode:
             report.add(
@@ -193,16 +209,22 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             rendered = json.dumps(declared, sort_keys=True) if declared else "none"
             report.add("declared kits", "PASS", redact_text(rendered))
         hashes = context.receipt.get("config_hashes", {})
-        current_env = {env.reference: env.sha256 for env in context.files}
-        current_project = config.file_sha256(project_model.project_path(context))
-        if hashes.get("project") != current_project:
+        current_hashes = project_model.config_hashes(context)
+        if hashes.get("project") != current_hashes["project"]:
             report.add("configuration drift", "FAIL", "project composition file hash changed")
-        elif hashes.get("environment") != current_env:
+        elif hashes.get("environment") != current_hashes["environment"]:
             report.add("configuration drift", "FAIL", "native environment layer hash changed")
+        elif hashes.get("template") not in (None, current_hashes["template"]):
+            report.add("configuration drift", "FAIL", "resolved guest template chain changed")
+        elif hashes.get("network") not in (None, current_hashes["network"]):
+            report.add("configuration drift", "FAIL", "resolved network profile composition changed")
         else:
-            report.add("configuration drift", "PASS", "project and native environment hashes match the receipt")
-        current_opencode = config.file_sha256_str(json.dumps(context.opencode_config, indent=2, sort_keys=True))
-        if hashes.get("opencode") != current_opencode:
+            report.add(
+                "configuration drift",
+                "PASS",
+                "project, environment, template and network hashes match the receipt",
+            )
+        if hashes.get("opencode") != current_hashes["opencode"]:
             report.add("OpenCode intent", "FAIL", "desired OpenCode config hash changed since commission")
         else:
             report.add("OpenCode intent", "PASS", "desired OpenCode config hash matches the receipt")

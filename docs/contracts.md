@@ -250,3 +250,25 @@ catalog:
   `service` is not `local-inference`. For hosted projects, references are
   not automatically cross-checked, and `allowed_projects` is validated
   metadata that no code compares against the consuming project yet.
+
+## 6. Project-Owned Workspace — `.sandbox/workspace.yaml`
+
+**Source:** `lib/config.py` (`load_project`, `resolve_config_reference`,
+`resolve_named_config`, `discover_workspace_project`), `lib/scaffold.py`.
+
+**Contract:**
+
+- The manifest uses the same closed composition schema as `projects/<name>.yaml`;
+  `name` is validated and is the native sandbox name.
+- Project-local references resolve only inside `.sandbox/`; `catalog:` references
+  resolve inside the catalog's `config/` directory. Absolute paths, `..` and
+  symlink escapes are rejected.
+- OpenCode fragments must be `catalog:opencode/<file>.json` or
+  `opencode/<file>.json` under `.sandbox/`.
+- Template and profile names resolve project-local first only when no catalog
+  entry has that name; sharing a catalog name is rejected as shadowing.
+- Receipt provenance records layout and project root; a receipt from another
+  project root with the same name is rejected. Config hashes include manifest,
+  environment layers, OpenCode intent, resolved template chain and composed
+  network rules; legacy receipts without the newer fields report `SKIP`/drift
+  checks only where fields exist.

@@ -12,6 +12,7 @@ import json
 import math
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -25,6 +26,10 @@ MAX_CONFIG_BYTES = 1_000_000
 MAX_DEPTH = 32
 MAX_ITEMS = 10_000
 
+WORKSPACE_DIR = ".sandbox"
+WORKSPACE_MANIFEST = "workspace.yaml"
+CATALOG_PREFIX = "catalog:"
+NAMED_CONFIG_KINDS = ("profiles", "templates")
 PROJECT_NAME_RE = re.compile(r"^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$")
 PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,46}$")
 SETTING_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,200}$")
@@ -191,6 +196,114 @@ def resolve_repo_path(
     if must_exist and not resolved.is_file():
         raise ConfigError(f"configuration path does not exist: {reference}")
     return resolved
+
+
+@dataclass(frozen=True)
+class WorkspaceLocation:
+    """Discovered project-owned sandbox configuration location."""
+
+    project_root: Path
+    manifest: Path
+
+
+def workspace_config_dir(project_root: str | Path) -> Path:
+    """Return the project-owned sandbox configuration directory."""
+    return Path(project_root) / WORKSPACE_DIR
+
+
+def workspace_manifest_path(project_root: str | Path) -> Path:
+    """Return the project-owned workspace manifest path."""
+    return workspace_config_dir(project_root) / WORKSPACE_MANIFEST
+
+
+def discover_workspace_project(start: str | Path) -> WorkspaceLocation | None:
+    """Walk up from a directory and return the nearest workspace project."""
+    current = Path(start).expanduser().resolve()
+    candidates = (current, *current.parents) if current.is_dir() else (current.parent, *current.parent.parents)
+    for directory in candidates:
+        manifest = workspace_manifest_path(directory)
+        if manifest.is_file():
+            return WorkspaceLocation(project_root=directory, manifest=manifest)
+    return None
+
+
+def resolve_config_reference(
+    repo_root: str | Path,
+    reference: str,
+    *,
+    project_root: str | Path | None = None,
+    must_exist: bool = True,
+    allowed_suffixes: tuple[str, ...] | None = None,
+) -> Path:
+    """Resolve a catalog or project-local reference without escaping its root.
+
+    Legacy projects resolve references relative to the tool repository root.
+    Project-owned configurations resolve ``catalog:`` references under
+    ``<catalog_root>/config`` and all other references under the project's
+    ``.sandbox`` directory.
+    """
+    if project_root is not None:
+        if isinstance(reference, str) and reference.startswith(CATALOG_PREFIX):
+            relative = reference[len(CATALOG_PREFIX) :]
+            return resolve_repo_path(
+                Path(repo_root) / "config",
+                relative,
+                must_exist=must_exist,
+                allowed_suffixes=allowed_suffixes,
+            )
+        return resolve_repo_path(
+            workspace_config_dir(project_root),
+            reference,
+            must_exist=must_exist,
+            allowed_suffixes=allowed_suffixes,
+        )
+    return resolve_repo_path(
+        repo_root,
+        reference,
+        must_exist=must_exist,
+        allowed_suffixes=allowed_suffixes,
+    )
+
+
+def resolve_named_config(
+    repo_root: str | Path,
+    kind: str,
+    name: str,
+    *,
+    project_root: str | Path | None = None,
+) -> Path:
+    """Resolve a named profile or template from catalog or project-local config.
+
+    Project-local entries extend the catalog but may not silently shadow a
+    catalog name with the same value.
+    """
+    if kind not in NAMED_CONFIG_KINDS:
+        raise ConfigError(f"unsupported named configuration kind: {kind!r}")
+    singular = kind[:-1]
+    if not isinstance(name, str) or not PROFILE_NAME_RE.fullmatch(name):
+        raise ConfigError(f"invalid {singular} name: {name!r}")
+    root = Path(repo_root)
+    catalog_path = resolve_repo_path(
+        root,
+        f"config/{kind}/{name}.yaml",
+        must_exist=False,
+        allowed_suffixes=(".yaml",),
+    )
+    if project_root is None:
+        if not catalog_path.is_file():
+            raise ConfigError(f"{singular} not found: {name}")
+        return catalog_path
+    local_root = workspace_config_dir(project_root)
+    local_ref = f"{kind}/{name}.yaml"
+    local_candidate = local_root / local_ref
+    if local_candidate.exists() or local_candidate.is_symlink():
+        local_path = resolve_repo_path(local_root, local_ref, allowed_suffixes=(".yaml",))
+        if catalog_path.is_file():
+            raise ConfigError(f"project-local {singular} {name!r} shadows catalog {singular} {name!r}")
+        return local_path
+    if not catalog_path.is_file():
+        raise ConfigError(f"{singular} not found: {name}")
+    return catalog_path
 
 
 def file_sha256(path: str | Path) -> str:
@@ -498,10 +611,18 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
     }
 
 
-def load_profile(repo_root: str | Path, reference: str) -> dict[str, Any]:
-    """Load and validate a network profile."""
+def load_profile(repo_root: str | Path, reference: str, *, project_root: str | Path | None = None) -> dict[str, Any]:
+    """Load and validate a network profile by name or configuration reference."""
     root = Path(repo_root)
-    path = resolve_repo_path(root, reference, allowed_suffixes=(".yaml", ".yml"))
+    if reference.endswith((".yaml", ".yml")) or "/" in reference:
+        path = resolve_config_reference(
+            root,
+            reference,
+            project_root=project_root,
+            allowed_suffixes=(".yaml", ".yml"),
+        )
+    else:
+        path = resolve_named_config(root, "profiles", reference, project_root=project_root)
     raw = load_yaml(path)
     allowed = {"schema_version", "description", "extends", "sbx"}
     profile = _mapping(raw, f"profile {reference}", allowed=allowed)
@@ -523,10 +644,18 @@ def load_profile(repo_root: str | Path, reference: str) -> dict[str, Any]:
     return result
 
 
-def load_template(repo_root: str | Path, reference: str) -> dict[str, Any]:
-    """Load and validate a guest template manifest."""
+def load_template(repo_root: str | Path, reference: str, *, project_root: str | Path | None = None) -> dict[str, Any]:
+    """Load and validate a guest template manifest by name or configuration reference."""
     root = Path(repo_root)
-    path = resolve_repo_path(root, reference, allowed_suffixes=(".yaml", ".yml"))
+    if reference.endswith((".yaml", ".yml")) or "/" in reference:
+        path = resolve_config_reference(
+            root,
+            reference,
+            project_root=project_root,
+            allowed_suffixes=(".yaml", ".yml"),
+        )
+    else:
+        path = resolve_named_config(root, "templates", reference, project_root=project_root)
     raw = load_yaml(path)
     allowed = {
         "schema_version",
@@ -595,12 +724,31 @@ def load_template(repo_root: str | Path, reference: str) -> dict[str, Any]:
     }
 
 
-def load_project(repo_root: str | Path, name: str) -> dict[str, Any]:
-    """Load and validate a project composition."""
+def load_project(
+    repo_root: str | Path,
+    name: str | None = None,
+    *,
+    project_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load and validate a legacy or project-owned project composition."""
     root = Path(repo_root)
-    project_name = validate_project_name(name)
-    path = resolve_repo_path(root, f"projects/{project_name}.yaml", allowed_suffixes=(".yaml",))
-    raw = load_yaml(path)
+    if project_root is not None:
+        path = resolve_repo_path(
+            workspace_config_dir(project_root),
+            WORKSPACE_MANIFEST,
+            allowed_suffixes=(".yaml",),
+        )
+        raw = load_yaml(path)
+        manifest_name = validate_project_name(_mapping(raw, "project").get("name"), "project.name")
+        if name is not None and validate_project_name(name) != manifest_name:
+            raise ConfigError(f"project.name {manifest_name!r} does not match requested project {name!r}")
+        project_name = manifest_name
+    else:
+        if not name:
+            raise ConfigError("project name is required")
+        project_name = validate_project_name(name)
+        path = resolve_repo_path(root, f"projects/{project_name}.yaml", allowed_suffixes=(".yaml",))
+        raw = load_yaml(path)
     allowed = {
         "schema_version",
         "name",
@@ -629,7 +777,12 @@ def load_project(repo_root: str | Path, name: str) -> dict[str, Any]:
     env_files: list[str] = []
     for index, reference in enumerate(files):
         ref = _str(reference, f"project.environment.files[{index}]")
-        resolve_repo_path(root, ref, allowed_suffixes=(".yaml", ".yml"))
+        resolve_config_reference(
+            root,
+            ref,
+            project_root=project_root,
+            allowed_suffixes=(".yaml", ".yml"),
+        )
         if not ref.endswith(".sbxenv.yaml"):
             raise ConfigError(f"native environment files must end with .sbxenv.yaml: {ref}")
         env_files.append(ref)
@@ -697,9 +850,20 @@ def load_project(repo_root: str | Path, name: str) -> dict[str, Any]:
     normalized_opencode_files: list[str] = []
     for index, reference in enumerate(opencode_files):
         ref = _str(reference, f"project.opencode.files[{index}]")
-        resolve_repo_path(root, ref, allowed_suffixes=(".json", ".jsonc"))
-        if not ref.startswith("config/opencode/"):
-            raise ConfigError("opencode files must live under config/opencode/")
+        if project_root is None:
+            if not ref.startswith("config/opencode/"):
+                raise ConfigError("opencode files must live under config/opencode/")
+        elif ref.startswith(CATALOG_PREFIX):
+            if not ref[len(CATALOG_PREFIX) :].startswith("opencode/"):
+                raise ConfigError("catalog opencode files must live under config/opencode/")
+        elif not ref.startswith("opencode/"):
+            raise ConfigError("project-local opencode files must live under .sandbox/opencode/")
+        resolve_config_reference(
+            root,
+            ref,
+            project_root=project_root,
+            allowed_suffixes=(".json", ".jsonc"),
+        )
         normalized_opencode_files.append(ref)
     connection = _enum(opencode.get("connection"), "project.opencode.connection", {"managed-server", "desktop-ssh"})
     host_port = opencode.get("host_port")

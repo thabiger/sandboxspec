@@ -7,11 +7,12 @@ The repository does not duplicate Docker Sandboxes or OpenCode schemas.
 | File | Purpose |
 |---|---|
 | `config/platform.yaml` | owned host-baseline envelope using native `sbx.settings` keys |
-| `config/environments/*.sbxenv.yaml` | official native environment files; passed to `sbx env` |
-| `config/opencode/*.json` | native OpenCode configuration fragments |
+| `config/environments/*.sbxenv.yaml` | catalog native environment layers; passed to `sbx env` |
+| `config/opencode/*.json` | catalog native OpenCode configuration fragments |
 | `config/profiles/*.yaml` | reviewed network rule composition |
 | `config/templates/*.yaml` | guest package/check/recipe manifests |
-| `projects/<name>.yaml` | small composition envelope only |
+| `.sandbox/workspace.yaml` | project-owned composition manifest (in the project repository) |
+| `projects/<name>.yaml` | legacy/example small composition envelope only |
 | `config/secrets.example.yaml` | metadata/references, never secret values |
 
 ## Generic host settings
@@ -150,6 +151,65 @@ rejected. The composed file is deployed inside the guest as
 Add provider/model/permission properties directly in JSON; no Python provider or
 model mapping exists. Never put raw API keys in this file.
 
+## Project-owned configuration
+
+A project repository can own its sandbox composition beside its source code:
+
+```text
+<project>/.sandbox/
+  workspace.yaml          composition manifest (same envelope as projects/<name>.yaml)
+  <name>.sbxenv.yaml       project native environment layer
+  profiles/*.yaml          optional project-local network profiles
+  templates/*.yaml         optional project-local guest templates
+  opencode/*.json          optional project-local OpenCode fragments
+```
+
+The tool repository stays the trusted catalog. The host baseline
+(`config/platform.yaml`), shipped profiles/templates, base environment layers and
+the secret catalog are always read from the catalog root.
+
+Initialise from the catalog blueprint:
+
+```bash
+ai-workspace init --dir /path/to/project [--name NAME] [--template python] [--connection desktop-ssh]
+```
+
+`init` detects a starter template (`python`, `golang` or `base`), uses its
+`recommended_profiles` plus `local-llm` and `local-only`, creates the minimal
+local-only composition and never overwrites an existing manifest. Review it with
+`ai-workspace plan` from the project directory.
+
+### Reference resolution
+
+Legacy `projects/<name>.yaml` manifests keep their existing root-relative paths.
+In a `.sandbox/workspace.yaml` manifest:
+
+- `environment.files` entries are relative to `.sandbox/` unless prefixed with
+  `catalog:`, which resolves under the tool's `config/` directory, e.g.
+  `catalog:environments/base.sbxenv.yaml`. Project-local entries must end in
+  `.sbxenv.yaml`.
+- `opencode.files` entries are either `catalog:opencode/<file>.json` or
+  `opencode/<file>.json` relative to `.sandbox/`.
+- `template` and `network.profiles` are names. A name resolves to the catalog
+  unless a project-local file exists at `.sandbox/templates/<name>.yaml` or
+  `.sandbox/profiles/<name>.yaml`. A project-local file with the same name as a
+  catalog entry is rejected as silent shadowing. Project-local profiles and
+  templates may `extends` catalog entries.
+- Absolute paths, `..` traversal and symlink escapes outside the relevant root
+  are rejected. Project config cannot change host baseline settings, hard
+  security invariants or the secret catalog.
+
+### Identity, provenance and state
+
+The manifest's `name` is still the native sandbox name and must be unique among
+managed projects in the local state store. Receipts record the configuration
+layout and absolute project root; loading the same project name from a different
+project root is rejected instead of adopting the other project's receipt.
+Plans and receipts cover hashes of the resolved manifest, environment layers,
+OpenCode intent, template chain and composed network rules, and `verify` reports
+drift for each. Use `--project NAME` (or `PROJECT=NAME` with `make`) from the tool
+repository for legacy `projects/<name>.yaml` examples.
+
 ## Adding a project without code
 
 Create `projects/<name>.yaml` and its native `projects/<name>.sbxenv.yaml`, then:
@@ -159,7 +219,8 @@ make plan PROJECT=<name>
 make provision PROJECT=<name>
 ```
 
-The composition must use an existing template and profile names. New exact
-profile destinations and new template packages/checks are data-only changes.
-New package-manager mechanisms or trust-boundary behavior may require code and a
-security review.
+Or scaffold a project-owned `.sandbox/` configuration in another repository and
+run the `ai-workspace` commands from that directory. Compositions use existing
+or project-local template and profile names. New exact profile destinations and
+new template packages/checks are data-only changes. New package-manager
+mechanisms or trust-boundary behavior may require code and a security review.

@@ -66,17 +66,18 @@ class TemplateChain:
     order: list[str] = field(default_factory=list)
 
 
-def _template_path(name: str) -> str:
-    return f"config/templates/{name}.yaml"
-
-
-def _load_chain(repo_root: Path, name: str, stack: tuple[str, ...] = ()) -> TemplateChain:
+def _load_chain(
+    repo_root: Path,
+    name: str,
+    project_root: Path | None = None,
+    stack: tuple[str, ...] = (),
+) -> TemplateChain:
     if name in stack:
         raise ConfigError(f"template extends cycle: {' -> '.join([*stack, name])}")
-    template = config.load_template(repo_root, _template_path(name))
+    template = config.load_template(repo_root, name, project_root=project_root)
     chain = TemplateChain(name=name)
     for parent in template["extends"]:
-        parent_chain = _load_chain(repo_root, parent, (*stack, name))
+        parent_chain = _load_chain(repo_root, parent, project_root, (*stack, name))
         chain.order.extend(parent_chain.order)
         chain.packages.extend(parent_chain.packages)
         chain.checks.extend(parent_chain.checks)
@@ -109,9 +110,14 @@ def _load_chain(repo_root: Path, name: str, stack: tuple[str, ...] = ()) -> Temp
     return chain
 
 
-def resolve_template(repo_root: str | Path, name: str) -> TemplateChain:
+def resolve_template(
+    repo_root: str | Path,
+    name: str,
+    *,
+    project_root: str | Path | None = None,
+) -> TemplateChain:
     """Resolve a template and its extends chain deterministically."""
-    return _load_chain(Path(repo_root), name)
+    return _load_chain(Path(repo_root), name, None if project_root is None else Path(project_root))
 
 
 def guest_argv(sandbox: str, argv: Sequence[str], *, user: str = "agent") -> list[str]:

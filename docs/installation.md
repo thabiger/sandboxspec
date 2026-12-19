@@ -31,9 +31,22 @@ opencode --version
 ```
 
 `install.sh` selects Python 3.12+ (3.13 is the tested interpreter), creates a
-user-local `.venv`, installs `requirements.lock` and prints next steps. It does
-not create environments, use Homebrew, touch the daemon, open a GUI or store
-credentials.
+user-local `.venv`, installs `requirements.lock`, writes the
+`.venv/bin/ai-workspace` wrapper and prints next steps. It does not create
+environments, use Homebrew, touch the daemon, open a GUI or store credentials.
+
+To use the cwd-oriented command from any project repository:
+
+```bash
+export PATH="/path/to/ai-agent-sandbox/.venv/bin:$PATH"
+cd /path/to/your-project
+ai-workspace init
+ai-workspace plan
+```
+
+`ai-workspace host plan|check|apply` targets the global host baseline from any
+directory. Project commands discover the nearest ancestor `.sandbox/workspace.yaml`
+or fall back to legacy `projects/<name>.yaml` with `--project NAME`.
 
 ## First host baseline
 

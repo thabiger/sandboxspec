@@ -11,9 +11,7 @@ import argparse
 from collections.abc import Sequence
 
 from lib import cli
-from lib import project as project_model
 from lib import verify as verify_service
-from lib.errors import Cancelled
 from lib.state import utc_now
 
 
@@ -22,18 +20,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="verify.py")
     parser.add_argument("--project", default=cli.project_from_environment())
     args = parser.parse_args(argv)
-    if not args.project:
-        raise Cancelled("PROJECT is required")
-    context = project_model.load_context(
-        args.project,
-        root=cli.repo_root(),
-        state=cli.build_state(),
-        runner=cli.build_runner(),
-    )
+    context = cli.project_context(args.project)
     report = verify_service.verify_project(context)
     print(verify_service.format_report(report))
     path = context.state.write_evidence(
-        f"verify-{args.project}-{utc_now().replace(':', '')}.json",
+        f"verify-{context.project['name']}-{utc_now().replace(':', '')}.json",
         {
             "project": report.project,
             "at": utc_now(),

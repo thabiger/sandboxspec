@@ -60,28 +60,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--backup", default=cli.backup_from_environment())
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
-    if not args.project:
-        raise Cancelled("PROJECT is required (a new, explicitly reviewed project name)")
     if not args.backup:
         raise Cancelled("BACKUP is required")
     platform = config.load_platform(cli.repo_root())
     state = cli.build_state()
     entry = _backup_entry(state, args.backup)
     manifest = recovery.validate_backup(entry["path"], max_uncompressed_gib=int(platform["backup"]["max_archive_gib"]))
-    target_project_name = args.project
+    target = cli.resolve_project_target(args.project)
+    target_project_name = target.name
     if target_project_name == manifest.get("project"):
         raise SecurityBlock("restore must target a different project name in v1")
     try:
         target_context = project_model.load_context(
-            target_project_name,
-            root=cli.repo_root(),
+            target.name,
+            root=target.catalog_root,
             state=state,
             runner=cli.build_runner(),
+            project_root=target.project_root,
         )
     except Exception as exc:  # noqa: BLE001 - explain the explicit target requirement
         raise ConflictError(
             f"target project composition does not exist or is invalid: {target_project_name}; "
-            "create projects/<name>.yaml and native layers explicitly first"
+            "create projects/<name>.yaml or .sandbox/workspace.yaml explicitly first"
         ) from exc
     if environment.find_sandbox(target_context.runner, target_project_name) is not None:
         raise ConflictError(f"target sandbox already exists: {target_project_name}")
@@ -149,6 +149,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status": "restored-unverified",
             "updated_at": utc_now(),
             "security_mode": target_context.mode,
+            "source": project_model.project_source(target_context),
+            "config_hashes": project_model.config_hashes(target_context),
             "kits": project_model._receipt_kits(target_context),
             "accepted_warnings": project_model._receipt_warnings(warnings),
             "sandbox": {"name": target_project_name, "id": info.id},

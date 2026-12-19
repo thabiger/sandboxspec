@@ -241,6 +241,7 @@ def create_backup(
     platform: Mapping[str, Any],
     repo_root: str | Path,
     confirmed: bool,
+    project_root: str | Path | None = None,
 ) -> BackupResult:
     """Create a manifest-backed backup of source, Git state and sessions.
 
@@ -255,8 +256,9 @@ def create_backup(
         project: Validated project composition.
         files: Loaded native environment layers.
         platform: Platform backup limits.
-        repo_root: Repository root for absolute configuration hashing.
+        repo_root: Catalog root for configuration hashing.
         confirmed: Caller approved the backup plan.
+        project_root: Project root when configuration is project-owned.
 
     Returns:
         Completed backup ID, directory, manifest and archive hash.
@@ -297,6 +299,16 @@ def create_backup(
             )
         git_state = _git_state(runner, project["name"], project["workspace"]["directory"])
         root = Path(repo_root)
+        if project_root is not None:
+            project_file = config.workspace_manifest_path(project_root)
+        else:
+            project_file = root / "projects" / f"{project['name']}.yaml"
+        opencode_hashes = {
+            reference: config.file_sha256(
+                config.resolve_config_reference(root, reference, project_root=project_root)
+            )
+            for reference in project["opencode"]["files"]
+        }
         manifest = {
             "schema_version": BACKUP_SCHEMA,
             "backup_id": backup_id,
@@ -308,10 +320,8 @@ def create_backup(
             "tool_versions": {},
             "configuration_hashes": {
                 **{env.reference: env.sha256 for env in files},
-                "project": config.file_sha256(root / "projects" / f"{project['name']}.yaml"),
-                "opencode": {
-                    reference: config.file_sha256(root / reference) for reference in project["opencode"]["files"]
-                },
+                "project": config.file_sha256(project_file),
+                "opencode": opencode_hashes,
             },
             "git": git_state,
             "categories_included": plan.categories,

@@ -12,28 +12,24 @@ from collections.abc import Sequence
 
 from lib import cli
 from lib import project as project_model
-from lib.errors import Cancelled, ConflictError
+from lib.errors import ConflictError
 
 
-def _context(project_name: str) -> project_model.ProjectContext:
-    return project_model.load_context(
-        project_name,
-        root=cli.repo_root(),
-        state=cli.build_state(),
-        runner=cli.build_runner(),
-    )
+def _context(project_name: str | None) -> project_model.ProjectContext:
+    return cli.project_context(project_name)
 
 
-def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
+def main_apply(project_name: str | None = None, *, confirm_hash: str | None = None) -> int:
     """Confirm and apply supported mutable project changes."""
     context = _context(project_name)
+    name = context.project["name"]
     plan, reasons = project_model.reconcile_plan(context)
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
     cli.require_confirmation(
         digest=plan.digest,
         provided_hash=confirm_hash,
         prompt="Apply these supported mutable project changes?",
-        typed_value=project_name,
+        typed_value=name,
     )
     if reasons:
         raise ConflictError(
@@ -41,7 +37,7 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
             "and remove the old environment only after explicit approval"
         )
     result = project_model.reconcile(context)
-    print(f"\nReconciled supported mutable changes for {project_name}.")
+    print(f"\nReconciled supported mutable changes for {name}.")
     for finding in result.warnings:
         print(f"WARNING: {finding.display()}")
     if result.inherited_rule_ids:
@@ -55,8 +51,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
-    if not args.project:
-        raise Cancelled("PROJECT is required")
     return main_apply(args.project, confirm_hash=args.confirm_hash)
 
 

@@ -183,7 +183,9 @@ Before committing:
 
 Use these boundaries when placing new code:
 
-- `lib/config.py` — safe loading and owned-schema validation.
+- `lib/config.py` — safe loading, owned-schema validation and catalog/project resolution.
+- `lib/scaffold.py` — project-owned `.sandbox` scaffolding from the catalog blueprint.
+- `lib/app.py` — `ai-workspace` command dispatcher; `lib/cli.py` — shared CLI plumbing.
 - `lib/guardrails.py` — enforced/warn mode findings and warning formatting.
 - `lib/plan.py` — reviewed plans and digests.
 - `lib/project.py` — project context, plans, provisioning, reconciliation, receipts.

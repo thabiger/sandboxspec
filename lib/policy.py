@@ -144,14 +144,18 @@ class ComposedRules:
         return [*self.denies, *self.allows]
 
 
-def _load_profile_chain(root: Path, name: str, stack: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+def _load_profile_chain(
+    root: Path,
+    name: str,
+    project_root: Path | None = None,
+    stack: tuple[str, ...] = (),
+) -> list[dict[str, Any]]:
     if name in stack:
         raise ConfigError(f"profile extends cycle: {' -> '.join([*stack, name])}")
-    path = f"config/profiles/{name}.yaml"
-    profile = config.load_profile(root, path)
+    profile = config.load_profile(root, name, project_root=project_root)
     result: list[dict[str, Any]] = []
     for parent in profile["extends"]:
-        result.extend(_load_profile_chain(root, parent, (*stack, name)))
+        result.extend(_load_profile_chain(root, parent, project_root, (*stack, name)))
     result.append(profile)
     return result
 
@@ -161,9 +165,12 @@ def compose_profiles(
     profile_names: Sequence[str],
     project_allow: Sequence[Mapping[str, Any]],
     project_deny: Sequence[Mapping[str, Any]],
+    *,
+    project_root: str | Path | None = None,
 ) -> ComposedRules:
     """Compose profiles and project rules with deny suppression."""
     root = Path(repo_root)
+    local_root = None if project_root is None else Path(project_root)
     composed = ComposedRules()
     seen_profiles: set[str] = set()
     ordered: list[tuple[str, dict[str, Any]]] = []
@@ -171,7 +178,7 @@ def compose_profiles(
         if name in seen_profiles:
             continue
         seen_profiles.add(name)
-        for profile in _load_profile_chain(root, name):
+        for profile in _load_profile_chain(root, name, local_root):
             ordered.append((name, profile))
     seen_rules: set[tuple[Any, ...]] = set()
     for name, profile in ordered:

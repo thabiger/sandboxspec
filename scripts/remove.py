@@ -12,8 +12,7 @@ from collections.abc import Sequence
 
 from lib import cli, environment, recovery
 from lib import plan as plan_model
-from lib import project as project_model
-from lib.errors import Cancelled, ConflictError, SecurityBlock
+from lib.errors import ConflictError, SecurityBlock
 from lib.state import utc_now
 
 
@@ -24,21 +23,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--acknowledge-unverified", action="store_true")
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
-    if not args.project:
-        raise Cancelled("PROJECT is required")
-    context = project_model.load_context(
-        args.project,
-        root=cli.repo_root(),
-        state=cli.build_state(),
-        runner=cli.build_runner(),
-    )
-    if environment.find_sandbox(context.runner, args.project) is None:
-        raise ConflictError(f"sandbox {args.project!r} does not exist")
-    info = environment.inspect_sandbox(context.runner, args.project)
+    context = cli.project_context(args.project)
+    name = context.project["name"]
+    if environment.find_sandbox(context.runner, name) is None:
+        raise ConflictError(f"sandbox {name!r} does not exist")
+    info = environment.inspect_sandbox(context.runner, name)
     inspection_warnings = environment.assert_project_identity(info, context.project, mode=context.mode)
     for finding in inspection_warnings:
         print(f"WARNING: {finding.display()}")
-    latest = recovery.latest_backup_for_project(context.state, args.project)
+    latest = recovery.latest_backup_for_project(context.state, name)
     warnings: list[str] = []
     if latest is None:
         warnings.append("no complete backup is registered for this project")
@@ -57,7 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "removal is blocked by backup safety:\n" + "\n".join(f"- {warning}" for warning in warnings)
         )
     lines = [
-        f"Removal plan for {args.project}",
+        f"Removal plan for {name}",
         f"  Native identity: {info.name} ({info.id}), state {info.state}",
         f"  Latest backup: {latest['backup_id'] if latest else 'NONE'}",
         *(
@@ -71,7 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     reviewed = plan_model.Plan.build(
         "Removal plan",
         lines,
-        args.project,
+        name,
         info.id,
         str(latest),
     )
@@ -80,20 +73,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         digest=reviewed.digest,
         provided_hash=args.confirm_hash,
         prompt="Destroy this sandbox? This cannot be undone without the backup.",
-        typed_value=f"{args.project}:{info.id}",
+        typed_value=f"{name}:{info.id}",
     )
-    environment.remove_environment(context.runner, context.files, args.project, confirmed=True)
+    environment.remove_environment(context.runner, context.files, name, confirmed=True)
     receipt = dict(context.receipt or {})
     receipt.update(
         {
             "status": "removed",
             "removed_at": utc_now(),
-            "sandbox": {"name": args.project, "id": info.id},
+            "sandbox": {"name": name, "id": info.id},
         }
     )
-    context.state.write_receipt(args.project, receipt)
-    context.state.journal("remove.complete", {"project": args.project, "sandbox_id": info.id})
-    print(f"\nRemoved {args.project}. Backups and audit evidence were retained.")
+    context.state.write_receipt(name, receipt)
+    context.state.journal("remove.complete", {"project": name, "sandbox_id": info.id})
+    print(f"\nRemoved {name}. Backups and audit evidence were retained.")
     return 0
 
 

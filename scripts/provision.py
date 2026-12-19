@@ -15,16 +15,11 @@ from lib import project as project_model
 from lib.errors import Cancelled
 
 
-def _context(project_name: str) -> project_model.ProjectContext:
-    return project_model.load_context(
-        project_name,
-        root=cli.repo_root(),
-        state=cli.build_state(),
-        runner=cli.build_runner(),
-    )
+def _context(project_name: str | None) -> project_model.ProjectContext:
+    return cli.project_context(project_name)
 
 
-def main_plan(project_name: str) -> int:
+def main_plan(project_name: str | None = None) -> int:
     """Print the reviewed project provisioning plan."""
     plan = project_model.provision_plan(_context(project_name))
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
@@ -32,14 +27,16 @@ def main_plan(project_name: str) -> int:
 
 
 def main_apply(
-    project_name: str,
+    project_name: str | None = None,
     *,
     confirm_hash: str | None = None,
     native_plan_approved: bool = False,
     resume: bool = False,
 ) -> int:
     """Confirm and execute project provisioning."""
-    plan = project_model.provision_plan(_context(project_name))
+    context = _context(project_name)
+    name = context.project["name"]
+    plan = project_model.provision_plan(context)
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
     native_text = (
         "The reviewed native `sbx env create` plan is approved for this invocation."
@@ -50,14 +47,14 @@ def main_apply(
         digest=plan.digest,
         provided_hash=confirm_hash,
         prompt=f"Create and commission this mountless project environment? {native_text}",
-        typed_value=project_name,
+        typed_value=name,
     )
     result = project_model.provision(
-        _context(project_name),
+        context,
         native_plan_approved=native_plan_approved,
         resume=resume,
     )
-    print(f"\nProvisioned {project_name} ({result.sandbox_id}).")
+    print(f"\nProvisioned {name} ({result.sandbox_id}).")
     for finding in result.warnings:
         print(f"WARNING: {finding.display()}")
     if result.inherited_rule_ids:
@@ -82,8 +79,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="finish commissioning an existing interruptedly-created sandbox",
     )
     args = parser.parse_args(argv)
-    if not args.project:
-        raise Cancelled("PROJECT is required (for example: make provision PROJECT=demo-api)")
     if args.native_plan_approved and not args.confirm_hash:
         raise Cancelled("--native-plan-approved requires --confirm-hash for the reviewed plan")
     return main_apply(

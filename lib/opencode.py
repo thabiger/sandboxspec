@@ -85,12 +85,18 @@ def compose_config(
     *,
     platform_endpoint: str,
     inference_mode: str,
+    project_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Compose and validate native OpenCode JSON files."""
     root = Path(repo_root)
     composed: dict[str, Any] = {}
     for reference in files:
-        path = config.resolve_repo_path(root, reference, allowed_suffixes=(".json", ".jsonc"))
+        path = config.resolve_config_reference(
+            root,
+            reference,
+            project_root=project_root,
+            allowed_suffixes=(".json", ".jsonc"),
+        )
         text = path.read_text(encoding="utf-8")
         _scan_for_secrets(text, reference)
         if path.suffix == ".jsonc":

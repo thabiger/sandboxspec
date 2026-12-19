@@ -5,19 +5,80 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lib import config
 from lib import plan as plan_model
-from lib.errors import AppError, Cancelled, ExitCode
+from lib.errors import AppError, Cancelled, ConfigError, ExitCode
 from lib.runner import Runner, redact_text
 from lib.state import StateStore
+
+if TYPE_CHECKING:
+    from lib import project as project_model
+
+
+@dataclass(frozen=True)
+class ProjectTarget:
+    """Resolved project name and catalog/project configuration roots."""
+
+    name: str
+    catalog_root: Path
+    project_root: Path | None = None
 
 
 def repo_root() -> Path:
     """Return the repository root directory."""
     return Path(__file__).resolve().parent.parent
+
+
+def resolve_project_target(
+    project_name: str | None = None,
+    *,
+    start_dir: str | Path | None = None,
+    catalog_root: str | Path | None = None,
+) -> ProjectTarget:
+    """Resolve a legacy named project or a project-owned ``.sandbox`` workspace."""
+    catalog = Path(catalog_root).resolve() if catalog_root is not None else repo_root().resolve()
+    explicit = project_name if project_name is not None else project_from_environment()
+    location = config.discover_workspace_project(start_dir if start_dir is not None else Path.cwd())
+    workspace_name: str | None = None
+    if location is not None:
+        workspace_project = config.load_project(catalog, None, project_root=location.project_root)
+        workspace_name = workspace_project["name"]
+        if explicit is None or explicit == workspace_name:
+            return ProjectTarget(workspace_name, catalog, location.project_root)
+    if explicit:
+        legacy_path = catalog / "projects" / f"{explicit}.yaml"
+        if legacy_path.is_file():
+            return ProjectTarget(config.validate_project_name(explicit), catalog, None)
+        if workspace_name is not None:
+            raise ConfigError(
+                f"project {explicit!r} not found; the workspace manifest declares {workspace_name!r}"
+            )
+        raise ConfigError(
+            f"project composition not found: projects/{explicit}.yaml or .sandbox/workspace.yaml"
+        )
+    raise Cancelled("PROJECT is required or run inside a project containing .sandbox/workspace.yaml")
+
+
+def project_context(
+    project_name: str | None = None,
+    *,
+    start_dir: str | Path | None = None,
+) -> project_model.ProjectContext:
+    """Load a project context from the current workspace or legacy project name."""
+    from lib import project as project_model
+
+    target = resolve_project_target(project_name, start_dir=start_dir)
+    return project_model.load_context(
+        target.name,
+        root=target.catalog_root,
+        state=build_state(),
+        runner=build_runner(),
+        project_root=target.project_root,
+    )
 
 
 def project_from_environment() -> str | None:

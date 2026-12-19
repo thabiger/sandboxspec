@@ -12,8 +12,6 @@ from collections.abc import Sequence
 
 from lib import cli, recovery
 from lib import plan as plan_model
-from lib import project as project_model
-from lib.errors import Cancelled
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -22,14 +20,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--project", default=cli.project_from_environment())
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
-    if not args.project:
-        raise Cancelled("PROJECT is required")
-    context = project_model.load_context(
-        args.project,
-        root=cli.repo_root(),
-        state=cli.build_state(),
-        runner=cli.build_runner(),
-    )
+    context = cli.project_context(args.project)
+    name = context.project["name"]
     plan = recovery.plan_backup(context.runner, state=context.state, project=context.project)
     plan_lines = [
         recovery.format_backup_plan(plan),
@@ -42,7 +34,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     reviewed = plan_model.Plan.build(
         "Backup plan",
         plan_lines,
-        args.project,
+        name,
         plan.sandbox.id,
         plan.workspace,
         str(plan.session_count),
@@ -52,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         digest=reviewed.digest,
         provided_hash=args.confirm_hash,
         prompt="Create this backup now?",
-        typed_value=args.project,
+        typed_value=name,
     )
     result = recovery.create_backup(
         context.runner,
@@ -61,17 +53,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         files=context.files,
         platform=context.platform,
         repo_root=context.root,
+        project_root=context.project_root,
         confirmed=True,
     )
     receipt = dict(context.receipt or {})
-    receipt.setdefault("project", args.project)
+    receipt.setdefault("project", name)
     receipt["last_backup"] = {
         "backup_id": result.backup_id,
         "created_at": result.manifest["created_at"],
         "path": str(result.directory),
         "complete": True,
     }
-    context.state.write_receipt(args.project, receipt)
+    context.state.write_receipt(name, receipt)
     print(f"\nBackup complete: {result.backup_id}")
     print(f"Directory: {result.directory}")
     print(f"Archive sha256: {result.archive_sha256}")

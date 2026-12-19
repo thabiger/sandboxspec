@@ -34,13 +34,26 @@ fi
 "$ROOT/.venv/bin/python" -m pip install --upgrade pip >/dev/null
 "$ROOT/.venv/bin/python" -m pip install -r "$ROOT/requirements.lock"
 
-cat <<'EOF'
+cat > "$ROOT/.venv/bin/ai-workspace" <<EOF
+#!/bin/sh
+exec "$ROOT/.venv/bin/python" "$ROOT/scripts/workspace.py" "\$@"
+EOF
+chmod 755 "$ROOT/.venv/bin/ai-workspace"
+
+cat <<EOF
 
 Installed the ai-workspace automation in .venv.
 
 No native tool, daemon, global policy, credential or sandbox was changed.
 
-Next steps:
+Command:
+  export PATH="$ROOT/.venv/bin:\$PATH"
+  cd /path/to/your/project
+  ai-workspace init       # scaffold project-owned .sandbox configuration
+  ai-workspace plan       # review the provisioning plan
+  ai-workspace provision  # after reviewing the plan and confirming
+
+Host baseline and examples from the tool repository:
   make discover     # read-only capability evidence
   make plan         # review global settings and assertions
   make apply        # only after reviewing the plan and approving changes

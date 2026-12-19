@@ -330,10 +330,21 @@ def validate_native_environment(
     return apply_findings(findings, mode)
 
 
-def load_native_env(repo_root: str | Path, reference: str, *, mode: str = "enforced") -> NativeEnvFile:
+def load_native_env(
+    repo_root: str | Path,
+    reference: str,
+    *,
+    mode: str = "enforced",
+    project_root: str | Path | None = None,
+) -> NativeEnvFile:
     """Load and validate one native environment file for a guardrail mode."""
     mode = validate_mode(mode)
-    path = config.resolve_repo_path(repo_root, reference, allowed_suffixes=(".yaml", ".yml"))
+    path = config.resolve_config_reference(
+        repo_root,
+        reference,
+        project_root=project_root,
+        allowed_suffixes=(".yaml", ".yml"),
+    )
     data = config.load_yaml(path)
     warnings = validate_native_environment(data, reference, mode=mode)
     return NativeEnvFile(
@@ -348,10 +359,15 @@ def load_native_env(repo_root: str | Path, reference: str, *, mode: str = "enfor
 def load_composition(
     repo_root: str | Path,
     project: Mapping[str, Any],
+    *,
+    project_root: str | Path | None = None,
 ) -> list[NativeEnvFile]:
     """Load ordered project environment layers using the project guardrail mode."""
     mode = validate_mode(project.get("security", {}).get("mode"), "project.security.mode")
-    files = [load_native_env(repo_root, reference, mode=mode) for reference in project["environment"]["files"]]
+    files = [
+        load_native_env(repo_root, reference, mode=mode, project_root=project_root)
+        for reference in project["environment"]["files"]
+    ]
     names = {env.data.get("name") for env in files if isinstance(env.data.get("name"), str)}
     if any(name != project["name"] for name in names):
         raise SecurityBlock(
