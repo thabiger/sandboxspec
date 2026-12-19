@@ -35,7 +35,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if environment.find_sandbox(context.runner, args.project) is None:
         raise ConflictError(f"sandbox {args.project!r} does not exist")
     info = environment.inspect_sandbox(context.runner, args.project)
-    environment.assert_project_identity(info, context.project)
+    inspection_warnings = environment.assert_project_identity(info, context.project, mode=context.mode)
+    for finding in inspection_warnings:
+        print(f"WARNING: {finding.display()}")
     latest = recovery.latest_backup_for_project(context.state, args.project)
     warnings: list[str] = []
     if latest is None:

@@ -40,8 +40,12 @@ def main_apply(project_name: str, *, confirm_hash: str | None = None) -> int:
             "recreation/migration is required; run a verified backup, restore to a new name, "
             "and remove the old environment only after explicit approval"
         )
-    project_model.reconcile(context)
+    result = project_model.reconcile(context)
     print(f"\nReconciled supported mutable changes for {project_name}.")
+    for finding in result.warnings:
+        print(f"WARNING: {finding.display()}")
+    if result.inherited_rule_ids:
+        print("Inherited/kit policy rules observed (not owned): " + ", ".join(result.inherited_rule_ids))
     return 0
 
 

@@ -17,7 +17,10 @@ The sbx OpenCode kit may inject a remote `mcp-gateway` entry into the global
 guest config. Deployment preserves unknown native keys and verifies the reviewed
 managed subset rather than byte-equality. This gateway is a Docker-provided
 remote integration, not a host MCP command; review or disable it explicitly in
-native JSON if it is not desired. The automation does not add it.
+native JSON if it is not desired. The automation does not add it. Explicit
+native kits in `sbxenv.yaml` are passed through and shown in the reviewed plan;
+post-create native `mcp_servers` registrations remain mode-checked (`enforced`
+blocks, `warn` reports a warning).
 
 
 ## Native Desktop SSH (preferred)

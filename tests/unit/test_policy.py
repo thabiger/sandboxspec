@@ -210,3 +210,27 @@ def test_matching_owned_rule_ids_handles_scoped_origin() -> None:
     )
     assert rule.matches(NetworkRule("pypi.org:443", "allow", protocol="tcp4"))
     assert not rule.matches(NetworkRule("pypi.org:443", "allow", protocol="udp"))
+
+
+def test_format_policy_plan_lists_all_inherited_kit_rules() -> None:
+    rules = [
+        native_rule(
+            f"kit-{index}",
+            "allow",
+            f"kit{index}.example.com:443",
+            origin="kit",
+            editable=False,
+        )
+        for index in range(12)
+    ]
+    from tests.fake_runner import policy_payload
+
+    native = policy.load_native_rules(
+        FakeRunner(lambda argv, _kwargs: result(argv, stdout=json.dumps(policy_payload(rules))))
+    )
+    composed = ComposedRules()
+    plan = policy.plan_policy(sandbox="demo-api", desired=composed, native_rules=native, owned_rule_ids=[])
+    rendered = policy.format_policy_plan(plan)
+    for index in range(12):
+        assert f"kit-{index}" in rendered
+    assert "more" not in rendered

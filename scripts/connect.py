@@ -50,7 +50,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if environment.find_sandbox(context.runner, args.project) is None:
         raise ConflictError(f"sandbox {args.project!r} does not exist; provision it first")
     info = environment.inspect_sandbox(context.runner, args.project)
-    environment.assert_project_identity(info, context.project)
+    findings = environment.assert_project_identity(info, context.project, mode=context.mode)
+    for finding in findings:
+        print(f"WARNING: {finding.display()}")
     metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
     security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
     print(f"Sandbox {info.name} ({info.id}) is {info.state}.")

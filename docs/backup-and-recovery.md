@@ -75,4 +75,7 @@ Creation-only changes (workspace, kits, ports, secrets, bindings, sandbox
 options) are not applied by deleting and recreating a VM. The supported path is:
 backup, provision/restore a fresh environment with the new configuration,
 validate it, then remove the old one with explicit approval. `make apply` reports
-`recreation-required` instead of automating destructive replacement.
+`recreation-required` instead of automating destructive replacement. Backup,
+restore, connect and remove honor the project guardrail mode: default `enforced`
+fails on host-exposing inspection findings, while `warn` reports them as
+warnings.

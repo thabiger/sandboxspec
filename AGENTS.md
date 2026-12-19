@@ -27,9 +27,16 @@ Read in this order:
 2. **No shell execution from automation.** Build argv vectors. Use shell syntax
    only for redacted human display.
 3. **No cloud fallback.** Reject `--cloud` and cloud environment selection.
-4. **No host mounts or host credential import.** Mountless guest workspaces only.
+4. **Enforced by default.** Mountless guest workspaces, loopback ports and no host
+   command execution are the default `security.mode: enforced` contract. An
+   explicit project-level `security.mode: warn` may allow host-exposing native
+   vendor features only with reviewed warnings; modify host-facing behavior with
+   that understanding.
 5. **No silent permission widening.** If a route, credential, mount or vendor
-   option is not verified, block and report it.
+   option is not verified, block and report it in enforced mode, or report a
+   mode-accepted warning in warn mode. Always-hard safeguards (cloud rejection,
+   argv execution, path safety, secret redaction and project policy convergence)
+   are never waived.
 6. **Native state is authoritative.** Receipts record intent and ownership only.
 7. **Reviewed plans use `lib/plan.py`.** Do not invent a new ad-hoc plan hash.
 8. **Scripts are thin.** Behavior belongs in `lib/`; scripts parse arguments,
@@ -177,6 +184,7 @@ Before committing:
 Use these boundaries when placing new code:
 
 - `lib/config.py` — safe loading and owned-schema validation.
+- `lib/guardrails.py` — enforced/warn mode findings and warning formatting.
 - `lib/plan.py` — reviewed plans and digests.
 - `lib/project.py` — project context, plans, provisioning, reconciliation, receipts.
 - `lib/verify.py` — read-only verification report.

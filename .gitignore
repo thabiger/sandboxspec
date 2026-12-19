@@ -21,3 +21,5 @@ receipts/
 config/local/
 projects/local/
 *.local.yaml
+
+article/

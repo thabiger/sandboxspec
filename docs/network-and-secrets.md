@@ -27,9 +27,12 @@ to the native command.
   region and CDN; verify them during live commissioning.
 
 The plan distinguishes missing desired rules, already-effective rules, inherited
-kit/global rules, unmanaged sandbox rules and conflicts. It never removes
-administrator, global or other-project rules. A manual rule is drift until the
-operator explicitly records or revokes it.
+kit/global rules (listed in full, never truncated), unmanaged sandbox rules and
+conflicts. It never removes administrator, global or other-project rules. A
+manual rule is drift until the operator explicitly records or revokes it.
+Declared native kits are passed through to the vendor, shown in the reviewed
+plan and recorded in the receipt; explicit project denies still supersede
+kit-granted routes and effective decisions are verified with `sbx policy check`.
 
 ## DNS, package managers and nested builds
 
@@ -62,6 +65,9 @@ metadata and authorization only; it never contains values.
 - A guest-visible application secret is readable by relevant guest processes.
 - Proxy mediation keeps the real value out of the guest, but it does not prevent
   misuse of the granted authority.
+- Literal/command secret sources and credential bindings are blocked in default
+  `enforced` mode. An explicit `security.mode: warn` contract allows them with
+  reviewed warnings; secret values are redacted from plans, receipts and evidence.
 
 Never use `opencode auth export` in automation, plans, backups, logs or receipts.
 It prints credentials including secrets. Never copy host `auth.json`,

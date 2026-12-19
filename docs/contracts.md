@@ -1,0 +1,252 @@
+# Contracts
+
+**Status:** reflects the current working tree (including `security.mode` guardrails)  
+**Updated:** 2026-12-19
+
+Schemas and contracts for the five repository-owned configuration objects.
+None of these five schemas loosens under `security.mode: warn` — the mode
+belongs to the project envelope and only affects host-exposing native
+environment fields; every block below stays hard in both modes.
+
+| Object | Location | Schema owner | Closed schema |
+|---|---|---|---|
+| Platform Baseline | `config/platform.yaml` | repository | yes |
+| Agent Config Fragments | `config/opencode/*.json` | OpenCode | open at key level; closed at selection, merge and credential checks |
+| Network Profile | `config/profiles/<name>.yaml` | repository | yes |
+| Guest Template | `config/templates/<name>.yaml` | repository | yes |
+| Secret Catalog | `config/secrets.example.yaml` | repository | yes |
+
+---
+
+## 1. Platform Baseline — `config/platform.yaml`
+
+One per repository. Required root blocks: `schema_version: 1`, `sbx`,
+`security`, `inference`, `connection`, `backup`.
+
+```yaml
+schema_version: 1                     # required, literal 1
+
+sbx:
+  settings:
+    set:                              # native setting key -> native-typed value
+      feature.ssh: {enabled: true, variant: "", variantPayload: ""}
+      skills.defaultMode: "off"
+    unset: []                         # explicit unsets; unique, disjoint from set
+  policy:
+    preset: deny-all                  # deny-all | balanced | allow-all (default deny-all)
+
+security:
+  assertions:
+    sbx:
+      settings:                       # independent required effective values
+        feature.ssh: {enabled: true, variant: "", variantPayload: ""}
+        ssh.agentForwardingEnabled: false
+    sandbox:                          # booleans checked against live inspection
+      local_only: true
+      mountless: true
+      loopback_ports_only: true
+      host_mcp: false
+      shared_skills: false
+
+inference:
+  local:
+    endpoint: http://192.0.2.10:1234/v1   # absolute http(s), no embedded credentials
+    model_id: null                          # optional string
+
+connection:
+  strategy: managed-server            # managed-server | desktop-ssh
+  guest_port: 49374                   # 1024..65535 (managed-server)
+  host_port_range: [49375, 49474]     # two ports, low <= high
+
+backup:
+  retention_count: 3                  # 1..50
+  max_archive_gib: 5                  # 1..100
+```
+
+**Source:** `lib/config.py` (`load_platform`), `lib/settings.py`, `lib/security.py`.
+
+**Contract:**
+
+- Closed schema; unknown keys rejected. Setting keys match
+  `^[A-Za-z0-9][A-Za-z0-9_.-]{0,200}$`; values are native-typed and
+  serialized by vendor metadata, never hardcoded.
+- It declares, it does not store. The reconciler reads
+  `sbx settings ls --format json`, falls back to `sbx settings get KEY --json`
+  for declared keys missing from the listing (v0.56 `feature.ssh` is hidden
+  and is a JSON object), applies only declared `set`/`unset`, re-reads and
+  verifies effective values. `unset` is explicit; removing a key from YAML
+  does not unset it; set/unset overlap rejected. A rejected vendor key or
+  type is an error, with no fallback.
+- `security.assertions` are **independent**: never derived from
+  `sbx.settings.set`; checked after apply and by `verify`. The `sandbox`
+  booleans are the expected inspection result and (with the host settings
+  block) remain hard in both guardrail modes.
+- Cross-object role: for local-only projects every OpenCode local
+  `settings.baseURL` must equal `inference.local.endpoint`; `connection`
+  drives the managed-server connect path and default host port.
+
+## 2. Agent Config Fragments — `config/opencode/*.json`
+
+Selected by the project's non-empty `opencode.files` list; every path must
+resolve inside the repo under `config/opencode/`.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "local/llama",
+  "providers": {
+    "local": {
+      "name": "Local inference",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://192.0.2.10:1234/v1" },
+      "models": { "llama": { "name": "Local coding model" } }
+    }
+  }
+}
+```
+
+**Source:** `lib/opencode.py` (`compose_config`, `deploy_config`),
+`lib/config.py` (`load_project`).
+
+**Contract:**
+
+- Vendor-owned vocabulary: `$schema`, providers, models, permissions and any
+  other OpenCode keys pass through untouched — no Python field mapping.
+- File-level rules: one JSON object per file, <= 1 MB, duplicate keys and
+  non-finite numbers rejected; `.jsonc` is accepted by path resolution but
+  **rejected at compose time** until a native JSONC parser is used (today:
+  `.json` only). Raw text is scanned for credential shapes (`sbx-cs-`,
+  `oc_sk_`, `sk-`, `gh[pousr]_`) — hard block in both modes.
+- Merge: later files override earlier recursively; objects merge, arrays and
+  scalars replace; order is the listed order.
+- Local-only invariants: composed `model` must be a string starting with
+  `local/`, at least one `settings.baseURL` must exist, and every such
+  baseURL must exactly equal `platform.inference.local.endpoint`.
+- Deployment: written to `/home/agent/.config/opencode/opencode.json`,
+  previous file preserved as `opencode.json.ai-workspace.bak`, existing
+  guest config merged under the desired keys so unknown native keys (e.g.
+  kit MCP gateway) survive, `chown agent:agent`, `chmod 600`, read back.
+  Verification compares only the managed subset; extra guest keys and
+  agent-editable drift are reported.
+
+## 3. Network Profile — `config/profiles/<name>.yaml`
+
+`<name>` matches `^[a-z][a-z0-9-]{0,46}$`.
+
+```yaml
+schema_version: 1                     # required, literal 1
+description: Python package index and artifact hosts.
+extends: [base]                       # optional; profile names, parents first
+
+sbx:
+  policy:
+    allow:
+      network:
+        - destination: pypi.org:443          # required
+          reason: Python package index       # optional in schema; on every shipped rule
+    deny:
+      network:
+        - destination: "*.opencode.ai:443"
+          reason: Hosted OpenCode subdomains must not be usable in a local-only project
+```
+
+**Source:** `lib/config.py` (`load_profile`, `validate_rule`),
+`lib/policy.py` (`compose_profiles`).
+
+**Contract:**
+
+- Rule object allows exactly: `destination` (required), `reason`, `protocol`
+  (`tcp|udp|tcp4|tcp6|udp4|udp6`, default `tcp`), `method` (`[A-Z]+` or
+  `ANY`), `path` (starts with `/`), `query` (string map).
+- Destination grammar: `host` or `host:port` (bracketed IPv6 allowed); no
+  scheme, userinfo, whitespace, CIDR or path. Allow rules require an explicit
+  port and forbid `*`; deny rules may use a wildcard host and omit the port.
+- Composition: `extends` expanded recursively parents-first with cycle
+  rejection; identical rules de-duplicated with per-profile origin (and
+  `project` for inline envelope rules). A deny covering an allow suppresses
+  it **and reports the suppression**.
+- Not a runtime object: the profile is never handed to `sbx`. Composed rules
+  are compared with live native rules — only missing rules and owned stale
+  rules are applied; native rule IDs go into the receipt; unknown native
+  rules are drift.
+
+## 4. Guest Template — `config/templates/<name>.yaml`
+
+`<name>` matches `^[a-z][a-z0-9-]{0,46}$`.
+
+```yaml
+schema_version: 1                     # required, literal 1
+description: Python, venv/pip and project-local test tooling.
+extends: [base]                       # optional
+
+packages:
+  apt: [python3, python3-pip, python3-venv]
+
+checks:
+  - argv: ["python3", "--version"]
+    echo: true                        # optional, default true
+
+recipes:
+  - argv: ["go", "install", "github.com/go-delve/delve/cmd/dlv@v1.27.2"]
+    user: agent                       # agent (default) | root
+    reason: Pinned Delve release v1.27.2 for VS Code debugging
+
+recommended_profiles: [python]        # optional advisory strings
+```
+
+**Source:** `lib/config.py` (`load_template`), `lib/guest.py`
+(`resolve_template`).
+
+**Contract:**
+
+- Closed schema; all blocks except `schema_version` optional and default
+  empty.
+- `packages.apt` entries match `^[a-z0-9][a-z0-9+.-]+$` — no flags, no
+  option-like names.
+- Every `argv` is a non-empty list of strings passed verbatim as one argument
+  each via `sbx exec`; there is no shell string to parse. `user: root` only
+  adds `-u root`.
+- `extends` resolved parents-first with cycle rejection; deterministic
+  de-duplication (packages by name, checks/recipes by argv tuple, recommended
+  profiles by name) preserving order.
+- A manifest, not an image or kit: host-side bootstrap probes the guest
+  (Debian, user `agent`, arm64 or x86_64), installs packages, runs checks,
+  executes recipes in the disposable guest.
+
+## 5. Secret Catalog — `config/secrets.example.yaml`
+
+```yaml
+schema_version: 1
+catalog:
+  local-gateway-example:              # entry name: ^[a-z][a-z0-9-]{0,46}$
+    service: local-inference          # required string
+    source:
+      mode: interactive               # OR: ref: op://vault/item/api-key
+    allowed_projects: [demo-api, demo-go, local-only]
+
+  provider-example:
+    service: anthropic
+    source:
+      ref: op://vault/item/api-key   # op:// or awssm:// only
+    allowed_projects: [hosted-go]
+```
+
+**Source:** `lib/config.py` (`load_secrets_catalog`), `lib/security.py`.
+
+**Contract:**
+
+- Closed schema; the only allowed keys are `service`, `source{ref|mode}`,
+  `allowed_projects`. There is no `value` field and the loader never resolves
+  a secret.
+- `source`: `ref` must start with `op://` or `awssm://`; otherwise
+  `mode: interactive` is the only accepted alternative. `allowed_projects`
+  entries must be valid project names (default empty).
+- The project envelope only names entries in `secrets.references`; native
+  `sbx secret` owns creation, scope and runtime resolution. A catalog entry
+  grants nothing by itself.
+- **Implementation note:** in the current tree, automated enforcement is
+  narrower than the declared intent. For `local-only` projects, the S11 check
+  (hard in both modes) blocks unknown catalog entries and entries whose
+  `service` is not `local-inference`. For hosted projects, references are
+  not automatically cross-checked, and `allowed_projects` is validated
+  metadata that no code compares against the consuming project yet.

@@ -222,6 +222,45 @@ def test_e14_forbidden_host_hook_blocked(repo_root: Path, tmp_path: Path) -> Non
         environment.load_native_env(root, reference)
 
 
+def test_e17_native_kits_pass_through_without_custom_source_restrictions(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    root = _temp_repo(repo_root, tmp_path)
+    reference = "projects/demo-api.sbxenv.yaml"
+    path = root / reference
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["kits"] = [
+        "docker.io/sbx/playwright:1.61.1",
+        {"source": "./kits/local-tool", "args": {"version": "1"}},
+        "git+https://github.com/example/kits?ref=main",
+    ]
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    loaded = environment.load_native_env(root, reference)
+    assert loaded.data["kits"] == data["kits"]
+    assert loaded.warnings == ()
+    runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="plan"))
+    argv, _ = environment.plan_environment(runner, [loaded], "demo-api")
+    assert str(path) in argv
+    assert "--skip-host-commands" not in argv
+
+
+def test_e18_warn_mode_accepts_host_exposing_fields(repo_root: Path, tmp_path: Path) -> None:
+    root = _temp_repo(repo_root, tmp_path)
+    reference = "projects/demo-api.sbxenv.yaml"
+    path = root / reference
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["workspace"] = "."
+    data["lifecycle"] = {"postCreate": [{"command": "true"}]}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    project = config.load_project(root, "demo-api")
+    project["security"]["mode"] = "warn"
+    files = environment.load_composition(root, project)
+    warnings = [finding for env in files for finding in env.warnings]
+    assert {finding.field for finding in warnings} == {"workspace", "lifecycle"}
+    with pytest.raises(SecurityBlock, match="lifecycle"):
+        environment.load_native_env(root, reference, mode="enforced")
+
+
 def test_e15_native_failure_is_clear_and_no_fallback(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
     project = config.load_project(root, "demo-api")

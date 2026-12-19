@@ -94,13 +94,21 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         return report
     sandbox = environment.inspect_sandbox(context.runner, context.project["name"])
     report.add("sandbox identity", "PASS", f"{sandbox.name} ({sandbox.id}), state {sandbox.state}")
+    for finding in context.warnings:
+        report.warnings.append(finding.display())
     try:
-        environment.assert_project_identity(
+        inspection_warnings = environment.assert_project_identity(
             sandbox,
             context.project,
             expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+            mode=context.mode,
         )
-        report.add("mountless and loopback", "PASS", "no host/runtime mounts; loopback ports only")
+        for finding in inspection_warnings:
+            report.warnings.append(finding.display())
+        detail = "no host/runtime mounts; loopback ports only"
+        if inspection_warnings:
+            detail = f"warn mode accepts {len(inspection_warnings)} inspection finding(s); see warnings"
+        report.add("mountless and loopback", "PASS", detail)
     except Exception as exc:  # noqa: BLE001 - report a security failure as verification output
         report.add("mountless and loopback", "FAIL", redact_text(str(exc)))
     try:
@@ -129,6 +137,18 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("network policy", "PASS", "no conflicts or managed-rule drift")
+        if planned.inherited:
+            inherited = "; ".join(
+                f"{rule.name or rule.id} [{rule.origin}]: {rule.decision} {', '.join(rule.resources)}"
+                for rule in planned.inherited
+            )
+            report.add(
+                "inherited/kit policy rules",
+                "PASS",
+                f"{len(planned.inherited)} observed (not owned): {inherited}",
+            )
+        else:
+            report.add("inherited/kit policy rules", "PASS", "none observed")
         violations = policy.verify_policy(context.runner, context.project["name"], context.composed)
         if violations:
             report.add(
@@ -154,12 +174,33 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     if context.receipt is None:
         report.add("ownership receipt", "FAIL", "no receipt; identity cannot be established")
     else:
+        receipt_mode = context.receipt.get("security_mode", "enforced")
+        if receipt_mode != context.mode:
+            report.add(
+                "security mode",
+                "FAIL",
+                f"project mode {context.mode} differs from receipt mode {receipt_mode}; review and reconcile",
+            )
+        else:
+            report.add("security mode", "PASS", f"receipt matches guardrail mode {context.mode}")
+        declared = environment.declared_kits(context.files)
+        receipt_kits = context.receipt.get("kits")
+        if receipt_kits is None:
+            report.add("declared kits", "SKIP", "receipt predates kit tracking; environment file hash still applies")
+        elif receipt_kits != project_model._receipt_safe(declared):
+            report.add("declared kits", "FAIL", "declared kits differ from the receipt")
+        else:
+            rendered = json.dumps(declared, sort_keys=True) if declared else "none"
+            report.add("declared kits", "PASS", redact_text(rendered))
         hashes = context.receipt.get("config_hashes", {})
         current_env = {env.reference: env.sha256 for env in context.files}
-        if hashes.get("environment") != current_env:
+        current_project = config.file_sha256(project_model.project_path(context))
+        if hashes.get("project") != current_project:
+            report.add("configuration drift", "FAIL", "project composition file hash changed")
+        elif hashes.get("environment") != current_env:
             report.add("configuration drift", "FAIL", "native environment layer hash changed")
         else:
-            report.add("configuration drift", "PASS", "native environment hashes match the receipt")
+            report.add("configuration drift", "PASS", "project and native environment hashes match the receipt")
         current_opencode = config.file_sha256_str(json.dumps(context.opencode_config, indent=2, sort_keys=True))
         if hashes.get("opencode") != current_opencode:
             report.add("OpenCode intent", "FAIL", "desired OpenCode config hash changed since commission")

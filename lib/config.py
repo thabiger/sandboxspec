@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import yaml
 
 from lib.errors import ConfigError
+from lib.guardrails import validate_mode
 
 MAX_CONFIG_BYTES = 1_000_000
 MAX_DEPTH = 32
@@ -611,8 +612,11 @@ def load_project(repo_root: str | Path, name: str) -> dict[str, Any]:
         "inference",
         "secrets",
         "backup",
+        "security",
     }
     project = _mapping(raw, f"project {project_name}", allowed=allowed)
+    security = _mapping(project.get("security", {}), "project.security", allowed={"mode"})
+    guardrail_mode = validate_mode(security.get("mode"), "project.security.mode")
     if project.get("schema_version") != 1:
         raise ConfigError("project.schema_version must be 1")
     if validate_project_name(project.get("name"), "project.name") != project_name:
@@ -750,6 +754,7 @@ def load_project(repo_root: str | Path, name: str) -> dict[str, Any]:
         "inference": {"mode": mode, "allow_hosted_data_transfer": allow_hosted},
         "secrets": {"references": references},
         "backup": {"sessions": sessions, "databases": databases},
+        "security": {"mode": guardrail_mode},
     }
 
 

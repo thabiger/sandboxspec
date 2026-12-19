@@ -37,6 +37,18 @@ repair (`update-alternatives --auto vim` or supported registration). Do not add 
 blanket symlink or PATH workaround. `make verify` reports the guest check output;
 the reference guest currently has `/usr/bin/vim` (Vim 9.1) working.
 
+## Guardrail modes and native kits
+
+Default `security.mode: enforced` blocks host-exposing native `sbxenv.yaml`
+fields (`workspace`, `mounts`, `lifecycle`, `mcp`, bindings, literal/command
+secrets, passthroughs, non-loopback ports). To use a vendor feature deliberately,
+set `security.mode: warn` in `projects/<name>.yaml`, re-run `make plan
+PROJECT=<name>` and review the **Risk warnings** and declared kits before
+confirming. `make verify` reports mode-accepted findings as warnings and lists
+all inherited/kit policy rules; fix the config or switch back to `enforced` to
+restore hard blocks. Custom `sandboxOptions.template`/`profile` images may fail
+guest bootstrap if they lack the expected Debian/apt/agent assumptions.
+
 ## Network / DNS / TLS / BuildKit
 
 ```bash

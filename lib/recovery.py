@@ -89,9 +89,11 @@ def plan_backup(
 ) -> BackupPlan:
     """Inspect a project and build a read-only backup plan."""
     info = inspect_sandbox(runner, project["name"])
-    assert_mountless(info)
+    security = project.get("security") if isinstance(project.get("security"), dict) else {}
+    mode = security.get("mode", "enforced")
+    findings = assert_mountless(info, mode=mode)
     sessions = 0
-    warnings: list[str] = []
+    warnings: list[str] = [finding.display() for finding in findings]
     if project["backup"]["sessions"]:
         try:
             sessions = len(opencode.list_sessions(runner, project["name"], project["workspace"]["directory"]))

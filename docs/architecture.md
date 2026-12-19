@@ -24,7 +24,7 @@ are untrusted. No guest-side claim establishes host policy integrity.
 
 | Concern | Authority | Automation role |
 |---|---|---|
-| Environment creation, resources, ports | `sbx env` / `sbxenv.yaml` | validate trust boundary, compose explicit layers, coordinate commissioning |
+| Environment creation, resources, ports, kits | `sbx env` / `sbxenv.yaml` | validate guardrail mode, compose explicit layers, surface warnings/kits, coordinate commissioning |
 | Host settings | `sbx settings` | generic metadata-driven compare/apply/verify |
 | Network enforcement | `sbx policy` | compose reviewed profiles, track owned rule IDs, detect drift |
 | List/inspect/logs/stop/copy | `sbx` | none (native usage documented) |
@@ -38,6 +38,7 @@ are untrusted. No guest-side claim establishes host policy integrity.
 
 - `lib/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema.
   Native vendor files are passed through; only security-relevant fields are inspected.
+- `lib/guardrails.py` — enforced/warn modes, mode-sensitive findings and warning rendering.
 - `lib/plan.py` — shared reviewed-plan model and deterministic confirmation digest.
 - `lib/project.py` — project context, provisioning/reconciliation plans, commissioning, receipts.
 - `lib/verify.py` — read-only project verification report.

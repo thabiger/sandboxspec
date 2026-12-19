@@ -115,9 +115,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     project_model.preflight(target_context)
     with target_context.state.lock(f"project-{target_project_name}"):
-        environment.create_environment(target_context.runner, target_context.files, target_project_name, confirmed=True)
+        creation_warnings = environment.create_environment(
+            target_context.runner,
+            target_context.files,
+            target_project_name,
+            confirmed=True,
+            mode=target_context.mode,
+        )
         info = environment.inspect_sandbox(target_context.runner, target_project_name)
-        environment.assert_project_identity(info, target_context.project)
+        inspection_warnings = environment.assert_project_identity(
+            info,
+            target_context.project,
+            mode=target_context.mode,
+        )
         native = project_model.native_rules(target_context)
         planned_policy = project_model.policy_plan(target_context, native)
         if planned_policy.conflicts:
@@ -132,11 +142,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             Path(entry["path"]) / "backup.tar.gz",
             Path(entry["path"]) / "sessions" if manifest.get("sessions", {}).get("count") else None,
         )
+        warnings = [*target_context.warnings, *creation_warnings, *inspection_warnings]
         receipt = {
             "schema_version": 1,
             "project": target_project_name,
             "status": "restored-unverified",
             "updated_at": utc_now(),
+            "security_mode": target_context.mode,
+            "kits": project_model._receipt_kits(target_context),
+            "accepted_warnings": project_model._receipt_warnings(warnings),
             "sandbox": {"name": target_project_name, "id": info.id},
             "restore": {
                 "backup_id": args.backup,

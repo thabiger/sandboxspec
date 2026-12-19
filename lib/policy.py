@@ -475,10 +475,9 @@ def format_policy_plan(plan: PolicyPlan) -> str:
             lines.append(f"    ? {rule.id} {rule.decision} {', '.join(rule.resources)}")
     if plan.inherited:
         lines.append("  Inherited/kit rules observed (not owned by this automation):")
-        for rule in plan.inherited[:10]:
-            lines.append(f"    i {rule.name or rule.id}: {rule.decision} {', '.join(rule.resources[:3])}...")
-        if len(plan.inherited) > 10:
-            lines.append(f"    i ... {len(plan.inherited) - 10} more")
+        for rule in plan.inherited:
+            resources = ", ".join(rule.resources)
+            lines.append(f"    i {rule.name or rule.id} [{rule.origin}]: {rule.decision} {resources}")
     if plan.conflicts:
         lines.append("  Conflicts requiring review:")
         for conflict in plan.conflicts:

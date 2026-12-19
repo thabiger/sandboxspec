@@ -118,3 +118,24 @@ def test_rule_validation_rejects_wildcard_allow_and_allows_wildcard_deny() -> No
 def test_rule_requires_explicit_port_for_allow() -> None:
     with pytest.raises(ConfigError, match="explicit port"):
         config.validate_rule({"destination": "pypi.org"}, "allow", decision="allow")
+
+
+def test_project_security_mode_defaults_and_validates(repo_root: Path, tmp_path: Path) -> None:
+    import shutil
+
+    import yaml
+
+    project = config.load_project(repo_root, "demo-api")
+    assert project["security"]["mode"] == "enforced"
+    root = tmp_path / "repo"
+    shutil.copytree(repo_root / "config", root / "config")
+    shutil.copytree(repo_root / "projects", root / "projects")
+    path = root / "projects/demo-api.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["security"] = {"mode": "warn"}
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    assert config.load_project(root, "demo-api")["security"]["mode"] == "warn"
+    raw["security"] = {"mode": "strict"}
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ConfigError, match="enforced, warn"):
+        config.load_project(root, "demo-api")

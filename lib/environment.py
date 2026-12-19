@@ -11,6 +11,7 @@ from typing import Any
 
 from lib import config
 from lib.errors import CapabilityError, ConflictError, RuntimeFailure, SecurityBlock
+from lib.guardrails import GuardrailFinding, apply_findings, validate_mode
 from lib.runner import Runner, redact_text
 
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
@@ -29,6 +30,7 @@ class NativeEnvFile:
     path: Path
     data: dict[str, Any]
     sha256: str
+    warnings: tuple[GuardrailFinding, ...] = ()
 
 
 def _as_mapping(value: Any, where: str) -> dict[str, Any]:
@@ -47,18 +49,24 @@ def _as_list(value: Any, where: str) -> list[Any]:
     return value
 
 
-def _validate_env_values(env: Any) -> None:
+def _collect_env_findings(env: Any, reference: str, findings: list[GuardrailFinding]) -> None:
     values = _as_mapping(env, "env")
     for key, value in values.items():
         if not isinstance(value, str):
-            raise SecurityBlock(f"native environment value for {key!r} must be a string")
+            raise SecurityBlock(f"native environment value for {key} must be a string")
         if SECRET_LIKE_RE.search(value):
-            raise SecurityBlock(f"native environment value for {key!r} looks like a credential")
+            findings.append(
+                GuardrailFinding(
+                    "S06",
+                    f"env.{key}",
+                    "native environment value looks like a credential",
+                    reference,
+                )
+            )
 
 
-def _validate_ports(ports: Any) -> None:
+def _collect_port_findings(ports: Any, reference: str, findings: list[GuardrailFinding]) -> None:
     entries = _as_list(ports, "ports")
-    seen: set[tuple[int, str]] = set()
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise SecurityBlock(f"ports[{index}] must be a mapping")
@@ -73,102 +81,267 @@ def _validate_ports(ports: Any) -> None:
         if protocol not in PORT_PROTOCOLS:
             raise SecurityBlock(f"ports[{index}].protocol is not supported")
         if host_ip is not None and (not isinstance(host_ip, str) or host_ip not in LOOPBACK_HOSTS):
-            raise SecurityBlock(f"ports[{index}].hostIP must be a loopback address; broad publication is forbidden")
-        key = (sandbox, protocol)
-        if key in seen:
-            raise SecurityBlock(f"duplicate port mapping for sandbox port {sandbox}/{protocol}")
-        seen.add(key)
+            findings.append(
+                GuardrailFinding(
+                    "S05",
+                    f"ports[{index}].hostIP",
+                    "hostIP is not a loopback address; broad port publication is exposed",
+                    reference,
+                )
+            )
 
 
-def _validate_secrets(secrets: Any) -> None:
+def _collect_secrets_findings(secrets: Any, reference: str, findings: list[GuardrailFinding]) -> None:
     entries = _as_mapping(secrets, "secrets")
     for service, entry in entries.items():
         if not isinstance(entry, dict):
             raise SecurityBlock(f"secrets.{service} must be a mapping")
         if "value" in entry:
-            raise SecurityBlock(f"literal secret values are forbidden in managed files: secrets.{service}")
+            findings.append(
+                GuardrailFinding(
+                    "S06",
+                    f"secrets.{service}.value",
+                    "literal secret values are exposed in managed files",
+                    reference,
+                )
+            )
         if "command" in entry:
-            raise SecurityBlock(f"host command secret sources are forbidden in managed files: secrets.{service}")
-        if "ref" not in entry:
+            findings.append(
+                GuardrailFinding(
+                    "S07",
+                    f"secrets.{service}.command",
+                    "host command secret sources execute on the host",
+                    reference,
+                )
+            )
+        if "ref" not in entry and "value" not in entry and "command" not in entry:
             raise SecurityBlock(f"secrets.{service} must use a native vault ref")
         ref = entry.get("ref")
-        if not isinstance(ref, str) or not ref.startswith(("op://", "awssm://")):
-            raise SecurityBlock(f"secrets.{service}.ref must be a supported vault reference")
+        if ref is not None:
+            if not isinstance(ref, str):
+                raise SecurityBlock(f"secrets.{service}.ref must be a string")
+            if not ref.startswith(("op://", "awssm://")):
+                findings.append(
+                    GuardrailFinding(
+                        "S06",
+                        f"secrets.{service}.ref",
+                        "unrecognized vault reference form; native validation will decide",
+                        reference,
+                    )
+                )
 
 
-def _validate_sandbox_options(options: Any) -> None:
+def _collect_sandbox_options_findings(
+    options: Any,
+    reference: str,
+    findings: list[GuardrailFinding],
+) -> None:
     values = _as_mapping(options, "sandboxOptions")
-    for forbidden in ("template", "profile"):
-        if forbidden in values:
-            raise SecurityBlock(
-                f"sandboxOptions.{forbidden} is not allowed in managed files in v1; "
-                "review it explicitly outside the managed composition"
+    for unsupported in ("template", "profile"):
+        if unsupported in values:
+            findings.append(
+                GuardrailFinding(
+                    "S03",
+                    f"sandboxOptions.{unsupported}",
+                    f"custom {unsupported} is not independently verified by this automation",
+                    reference,
+                )
             )
     if values.get("gpu") is True:
-        raise SecurityBlock("GPU passthrough is forbidden")
+        findings.append(
+            GuardrailFinding("S03", "sandboxOptions.gpu", "GPU passthrough exposes host devices", reference)
+        )
     if values.get("display") is True:
-        raise SecurityBlock("display passthrough is forbidden")
+        findings.append(
+            GuardrailFinding("S03", "sandboxOptions.display", "display passthrough exposes host display", reference)
+        )
     usb = values.get("usb")
     if usb not in (None, []):
-        raise SecurityBlock("USB passthrough is forbidden")
+        findings.append(
+            GuardrailFinding("S03", "sandboxOptions.usb", "USB passthrough exposes host devices", reference)
+        )
     if values.get("writableEnvFiles") is True:
-        raise SecurityBlock("writable environment files are forbidden")
+        findings.append(
+            GuardrailFinding(
+                "S07",
+                "sandboxOptions.writableEnvFiles",
+                "writable environment files let the agent change future host-run configuration",
+                reference,
+            )
+        )
     if values.get("skills") not in (None, "off"):
-        raise SecurityBlock("shared agent skills must be off in managed sandbox options")
+        findings.append(
+            GuardrailFinding(
+                "S03",
+                "sandboxOptions.skills",
+                "shared agent skills are exposed to the sandbox",
+                reference,
+            )
+        )
     if values.get("fuse") is True:
-        raise SecurityBlock("FUSE access must be disabled in managed sandbox options")
+        findings.append(
+            GuardrailFinding(
+                "S03",
+                "sandboxOptions.fuse",
+                "FUSE access exposes host filesystem capabilities",
+                reference,
+            )
+        )
     if "mounts" in values:
-        raise SecurityBlock("kit host mounts are forbidden in managed sandbox options")
+        findings.append(
+            GuardrailFinding(
+                "S02",
+                "sandboxOptions.mounts",
+                "kit host mounts are exposed by managed sandbox options",
+                reference,
+            )
+        )
 
 
-def validate_native_environment(data: Mapping[str, Any], reference: str) -> None:
-    """Reject unsafe fields in a native environment file."""
+def _collect_registry_findings(registries_value: Any, reference: str, findings: list[GuardrailFinding]) -> None:
+    registries = _as_mapping(registries_value, "registries")
+    for name, entry in registries.items():
+        if not isinstance(entry, dict):
+            raise SecurityBlock(f"registries.{name} must be a mapping")
+        candidates: list[tuple[str, dict[str, Any]]] = [(f"registries.{name}", entry)]
+        for nested in ("secret", "username"):
+            value = entry.get(nested)
+            if value is not None:
+                if not isinstance(value, dict):
+                    raise SecurityBlock(f"registries.{name}.{nested} must be a mapping")
+                candidates.append((f"registries.{name}.{nested}", value))
+        for where, block in candidates:
+            if "value" in block:
+                findings.append(
+                    GuardrailFinding(
+                        "S06",
+                        f"{where}.value",
+                        "literal registry credentials are exposed in managed files",
+                        reference,
+                    )
+                )
+            if "command" in block:
+                findings.append(
+                    GuardrailFinding(
+                        "S07",
+                        f"{where}.command",
+                        "host command registry credential sources execute on the host",
+                        reference,
+                    )
+                )
+
+
+def validate_native_environment(
+    data: Mapping[str, Any],
+    reference: str,
+    *,
+    mode: str = "enforced",
+) -> list[GuardrailFinding]:
+    """Validate a native environment file and apply mode-sensitive guardrails.
+
+    Structural native requirements are always checked. Host-exposing vendor
+    features produce findings that raise in ``enforced`` mode and are returned
+    as warnings in ``warn`` mode. ``kits`` is passed through to the native
+    validator without repository-specific source restrictions.
+
+    Args:
+        data: Parsed native environment mapping.
+        reference: Repository-relative layer reference for finding sources.
+        mode: Guardrail mode (enforced or warn).
+
+    Returns:
+        Accepted warning findings (empty in enforced mode).
+
+    Raises:
+        SecurityBlock: Structural validation failed or enforced mode found
+            host-exposing features.
+        ConfigError: The guardrail mode is invalid.
+    """
+    mode = validate_mode(mode)
     if data.get("schemaVersion") != "1":
         raise SecurityBlock(f'{reference}: schemaVersion must be the string "1"')
     if data.get("agent") != "opencode":
         raise SecurityBlock(f"{reference}: agent must be opencode in this release")
-    if "workspace" in data:
-        raise SecurityBlock(f"{reference}: a workspace mount is forbidden (mountless only)")
-    if "additionalWorkspaces" in data:
-        raise SecurityBlock(f"{reference}: additional workspaces are forbidden")
-    if "mounts" in data:
-        raise SecurityBlock(f"{reference}: kit host mounts are forbidden")
-    if "lifecycle" in data:
-        raise SecurityBlock(f"{reference}: host lifecycle commands are forbidden in v1")
-    if "mcp" in data:
-        raise SecurityBlock(f"{reference}: MCP declarations are forbidden in v1; remote registrations are host-global")
-    if "bindings" in data:
-        raise SecurityBlock(f"{reference}: credential bindings are host-global and forbidden in managed files")
-    if "kits" in data:
-        raise SecurityBlock(
-            f"{reference}: explicit kit additions require separate security review and are forbidden in v1"
-        )
-    _validate_env_values(data.get("env"))
-    _validate_ports(data.get("ports"))
-    _validate_secrets(data.get("secrets"))
-    _validate_sandbox_options(data.get("sandboxOptions"))
-    if "registries" in data:
-        registries = _as_mapping(data["registries"], "registries")
-        for name, entry in registries.items():
-            if not isinstance(entry, dict) or "ref" not in entry:
-                raise SecurityBlock(f"registries.{name} must use a native ref; literal/command sources are forbidden")
-            if "value" in entry or "command" in entry:
-                raise SecurityBlock(f"registries.{name} uses a forbidden credential source")
     name = data.get("name")
     if name is not None and not isinstance(name, str):
         raise SecurityBlock(f"{reference}: name must be a string")
 
+    findings: list[GuardrailFinding] = []
+    if "workspace" in data:
+        findings.append(
+            GuardrailFinding(
+                "S02",
+                "workspace",
+                "a host workspace mount is exposed (mountless is enforced by default)",
+                reference,
+            )
+        )
+    if "additionalWorkspaces" in data:
+        findings.append(
+            GuardrailFinding(
+                "S02",
+                "additionalWorkspaces",
+                "additional workspaces expose host directories to the sandbox",
+                reference,
+            )
+        )
+    if "mounts" in data:
+        findings.append(
+            GuardrailFinding(
+                "S02",
+                "mounts",
+                "kit host mounts are exposed by the managed file",
+                reference,
+            )
+        )
+    if "lifecycle" in data:
+        findings.append(
+            GuardrailFinding(
+                "S07",
+                "lifecycle",
+                "host lifecycle commands execute on the host with operator privileges",
+                reference,
+            )
+        )
+    if "mcp" in data:
+        findings.append(
+            GuardrailFinding(
+                "S03",
+                "mcp",
+                "MCP declarations register host commands or host-global remote servers",
+                reference,
+            )
+        )
+    if "bindings" in data:
+        findings.append(
+            GuardrailFinding(
+                "S03",
+                "bindings",
+                "credential bindings merge global credential injection approvals",
+                reference,
+            )
+        )
+    _collect_env_findings(data.get("env"), reference, findings)
+    _collect_port_findings(data.get("ports"), reference, findings)
+    _collect_secrets_findings(data.get("secrets"), reference, findings)
+    _collect_sandbox_options_findings(data.get("sandboxOptions"), reference, findings)
+    if "registries" in data:
+        _collect_registry_findings(data["registries"], reference, findings)
+    return apply_findings(findings, mode)
 
-def load_native_env(repo_root: str | Path, reference: str) -> NativeEnvFile:
-    """Load and validate one native environment file."""
+
+def load_native_env(repo_root: str | Path, reference: str, *, mode: str = "enforced") -> NativeEnvFile:
+    """Load and validate one native environment file for a guardrail mode."""
+    mode = validate_mode(mode)
     path = config.resolve_repo_path(repo_root, reference, allowed_suffixes=(".yaml", ".yml"))
     data = config.load_yaml(path)
-    validate_native_environment(data, reference)
+    warnings = validate_native_environment(data, reference, mode=mode)
     return NativeEnvFile(
         reference=reference,
         path=path,
         data=data,
         sha256=config.file_sha256(path),
+        warnings=tuple(warnings),
     )
 
 
@@ -176,21 +349,29 @@ def load_composition(
     repo_root: str | Path,
     project: Mapping[str, Any],
 ) -> list[NativeEnvFile]:
-    """Load ordered project environment layers and check identity and ports."""
-    files = [load_native_env(repo_root, reference) for reference in project["environment"]["files"]]
+    """Load ordered project environment layers using the project guardrail mode."""
+    mode = validate_mode(project.get("security", {}).get("mode"), "project.security.mode")
+    files = [load_native_env(repo_root, reference, mode=mode) for reference in project["environment"]["files"]]
     names = {env.data.get("name") for env in files if isinstance(env.data.get("name"), str)}
     if any(name != project["name"] for name in names):
         raise SecurityBlock(
             f"native environment name must match the project name; found {sorted(names)} for project {project['name']}"
         )
-    all_ports: dict[tuple[int, str], str] = {}
-    for env in files:
-        for _index, port in enumerate(env.data.get("ports", []) or []):
-            key = (port["sandbox"], str(port.get("protocol", "tcp4")).lower())
-            if key in all_ports:
-                raise SecurityBlock(f"port collision across environment layers: {key} in {env.reference}")
-            all_ports[key] = env.reference
     return files
+
+
+def declared_kits(files: Sequence[NativeEnvFile]) -> list[dict[str, Any]]:
+    """Return declared native kit entries grouped by ordered environment layer."""
+    declarations: list[dict[str, Any]] = []
+    for env in files:
+        if "kits" in env.data and env.data["kits"] is not None:
+            declarations.append(
+                {
+                    "environment_file": env.reference,
+                    "entries": env.data["kits"],
+                }
+            )
+    return declarations
 
 
 def composition_hashes(files: Sequence[NativeEnvFile]) -> dict[str, str]:
@@ -284,16 +465,40 @@ def inspect_sandbox(runner: Runner, name: str) -> SandboxInfo:
     )
 
 
-def assert_mountless(info: SandboxInfo) -> None:
-    """Assert that a sandbox is mountless with loopback-only ports."""
+def assert_mountless(info: SandboxInfo, *, mode: str = "enforced") -> list[GuardrailFinding]:
+    """Inspect sandbox isolation state and apply the project guardrail mode.
+
+    Returns accepted warnings in ``warn`` mode and raises ``SecurityBlock`` in
+    ``enforced`` mode. Unparseable inspection records remain hard failures.
+    """
+    mode = validate_mode(mode)
     if info.agent != "opencode":
         raise SecurityBlock(f"sandbox {info.name} is not an opencode sandbox")
+    findings: list[GuardrailFinding] = []
     if info.workspace not in (None, "", {}):
-        raise SecurityBlock(f"sandbox {info.name} has a host workspace mount: {info.workspace!r}")
+        findings.append(
+            GuardrailFinding(
+                "S02",
+                "workspace",
+                f"sandbox {info.name} has a host workspace mount: {info.workspace!r}",
+            )
+        )
     if info.host_mounts:
-        raise SecurityBlock(f"sandbox {info.name} has host mounts: {info.host_mounts!r}")
+        findings.append(
+            GuardrailFinding(
+                "S02",
+                "host_mounts",
+                f"sandbox {info.name} has host mounts: {info.host_mounts!r}",
+            )
+        )
     if info.runtime_mounts:
-        raise SecurityBlock(f"sandbox {info.name} has runtime mounts: {info.runtime_mounts!r}")
+        findings.append(
+            GuardrailFinding(
+                "S02",
+                "runtime_mounts",
+                f"sandbox {info.name} has runtime mounts: {info.runtime_mounts!r}",
+            )
+        )
     for port in info.ports:
         if isinstance(port, dict):
             host_ip = port.get("host_ip") or port.get("hostIP")
@@ -306,9 +511,22 @@ def assert_mountless(info: SandboxInfo) -> None:
         else:
             raise SecurityBlock(f"sandbox {info.name} has an unrecognized port record: {port!r}")
         if host_ip is not None and str(host_ip) not in LOOPBACK_HOSTS:
-            raise SecurityBlock(f"sandbox {info.name} publishes a port on a non-loopback address: {host_ip}")
+            findings.append(
+                GuardrailFinding(
+                    "S05",
+                    "ports",
+                    f"sandbox {info.name} publishes a port on a non-loopback address: {host_ip}",
+                )
+            )
     if info.mcp_servers:
-        raise SecurityBlock(f"sandbox {info.name} has MCP registrations; review and remove before managed activation")
+        findings.append(
+            GuardrailFinding(
+                "S03",
+                "mcp_servers",
+                f"sandbox {info.name} has MCP registrations; review before managed activation",
+            )
+        )
+    return apply_findings(findings, mode)
 
 
 def assert_project_identity(
@@ -316,15 +534,17 @@ def assert_project_identity(
     project: Mapping[str, Any],
     *,
     expected_id: str | None = None,
-) -> None:
-    """Assert sandbox name, agent, mounts and receipt identity."""
+    mode: str | None = None,
+) -> list[GuardrailFinding]:
+    """Assert sandbox identity and return mode-accepted inspection warnings."""
+    project_mode = validate_mode(mode if mode is not None else project.get("security", {}).get("mode"))
     if info.name != project["name"]:
         raise ConflictError(f"sandbox name mismatch: {info.name} != {project['name']}")
     if expected_id and info.id != expected_id:
         raise ConflictError(f"sandbox identity changed for {info.name}: {info.id} != receipt {expected_id}")
     if info.agent != "opencode":
         raise SecurityBlock(f"sandbox {info.name} agent is {info.agent!r}, not opencode")
-    assert_mountless(info)
+    return assert_mountless(info, mode=project_mode)
 
 
 def plan_create(
@@ -343,13 +563,15 @@ def create_environment(
     *,
     confirmed: bool,
     native_plan_approved: bool = False,
-) -> None:
+    mode: str = "enforced",
+) -> list[GuardrailFinding]:
     """Create a reviewed native environment while preserving native approval.
 
     Refuses an existing same-name sandbox so a mismatched identity is never
-    adopted implicitly. Uses explicit native environment files, skips host
-    commands, and inspects the new sandbox for mountless identity before
-    returning. It never deletes or recreates a failed environment.
+    adopted implicitly. Uses explicit native environment files, lets native
+    approval handle declared host commands, and inspects the new sandbox for
+    configured guardrail findings before returning. It never deletes or
+    recreates a failed environment.
 
     Args:
         runner: Trusted native command runner.
@@ -358,11 +580,17 @@ def create_environment(
         confirmed: Automation-level confirmation is present.
         native_plan_approved: Pass native ``--force`` only for a reviewed
             native plan.
+        mode: Project guardrail mode (enforced or warn).
+
+    Returns:
+        Inspection warnings accepted in ``warn`` mode.
 
     Raises:
-        SecurityBlock: Confirmation is missing or the created sandbox is unsafe.
+        SecurityBlock: Confirmation is missing or the created sandbox violates
+            enforced-mode findings.
         ConflictError: The name already exists or native creation failed.
     """
+    mode = validate_mode(mode)
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a sandbox")
     if find_sandbox(runner, name) is not None:
@@ -373,7 +601,6 @@ def create_environment(
         "create",
         "--name",
         name,
-        "--skip-host-commands",
     ]
     if native_plan_approved:
         # Only after the exact native plan is reviewed and bound to the
@@ -384,7 +611,7 @@ def create_environment(
     if code != 0:
         raise ConflictError(f"native environment creation failed with exit status {code}")
     info = inspect_sandbox(runner, name)
-    assert_mountless(info)
+    return assert_mountless(info, mode=mode)
 
 
 def remove_environment(

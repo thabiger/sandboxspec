@@ -56,9 +56,11 @@ sbx port unpublish demo-api 8080
 ```
 
 Port publication may start a stopped VM; verify the latest security state first.
-Only loopback publication is accepted. Do not use `0.0.0.0`, broad protocols or
-automatic publication of guest-discovered services. Databases and internal APIs
-stay private unless a specific reviewed tunnel is required.
+Loopback publication is the enforced default; in an explicit `security.mode: warn`
+project contract non-loopback publication is allowed only with a reviewed risk
+warning. Do not use `0.0.0.0`, broad protocols or automatic publication of
+guest-discovered services unless that risk is deliberately accepted. Databases
+and internal APIs stay private unless a specific reviewed tunnel is required.
 
 ## Git
 

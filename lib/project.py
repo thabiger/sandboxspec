@@ -16,6 +16,7 @@ from typing import Any
 from lib import config, environment, guest, opencode, policy, security, settings
 from lib import plan as plan_model
 from lib.errors import ConfigError, ConflictError, SecurityBlock
+from lib.guardrails import GuardrailFinding
 from lib.runner import Runner, redact_text
 from lib.state import StateStore, utc_now
 
@@ -36,6 +37,8 @@ class ProjectContext:
     opencode_config: dict[str, Any]
     security_issues: list[security.SecurityIssue]
     receipt: dict[str, Any] | None
+    mode: str = "enforced"
+    warnings: list[GuardrailFinding] = field(default_factory=list)
 
 
 @dataclass
@@ -47,6 +50,8 @@ class ProvisionResult:
     bootstrap: guest.BootstrapResult
     adopted_rule_ids: list[str] = field(default_factory=list)
     status: str = "commissioned"
+    warnings: list[GuardrailFinding] = field(default_factory=list)
+    inherited_rule_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -58,6 +63,8 @@ class ReconcileResult:
     bootstrap: guest.BootstrapResult
     adopted_rule_ids: list[str] = field(default_factory=list)
     status: str = "reconciled"
+    warnings: list[GuardrailFinding] = field(default_factory=list)
+    inherited_rule_ids: list[str] = field(default_factory=list)
 
 
 def load_context(
@@ -70,7 +77,9 @@ def load_context(
     """Load all trusted project inputs and the current receipt."""
     platform = config.load_platform(root)
     project = config.load_project(root, project_name)
+    mode = project["security"]["mode"]
     files = environment.load_composition(root, project)
+    warnings = [finding for env in files for finding in env.warnings]
     template = guest.resolve_template(root, project["template"])
     composed = policy.compose_profiles(
         root,
@@ -100,6 +109,8 @@ def load_context(
         opencode_config=opencode_config,
         security_issues=issues,
         receipt=receipt,
+        mode=mode,
+        warnings=warnings,
     )
 
 
@@ -158,6 +169,68 @@ def _template_fingerprint(context: ProjectContext) -> str:
     )
 
 
+def _kits_fingerprint(context: ProjectContext) -> str:
+    return json.dumps(environment.declared_kits(context.files), sort_keys=True, default=str)
+
+
+def _warnings_fingerprint(warnings: list[GuardrailFinding]) -> str:
+    return json.dumps(
+        [
+            {
+                "code": finding.code,
+                "field": finding.field,
+                "message": finding.message,
+                "source": finding.source,
+            }
+            for finding in warnings
+        ],
+        sort_keys=True,
+    )
+
+
+def _format_warnings(warnings: list[GuardrailFinding]) -> list[str]:
+    if not warnings:
+        return ["Risk warnings: (none)"]
+    return ["Risk warnings:", *[f"  WARN {finding.display()}" for finding in warnings]]
+
+
+def _format_declared_kits(context: ProjectContext) -> list[str]:
+    declarations = environment.declared_kits(context.files)
+    if not declarations:
+        return ["Declared kits: (none)"]
+    lines = ["Declared kits:"]
+    for item in declarations:
+        rendered = json.dumps(item["entries"], sort_keys=True, default=str)
+        lines.append(f"  - {item['environment_file']}: {rendered}")
+    return lines
+
+
+def _receipt_safe(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_text(value)
+    if isinstance(value, list):
+        return [_receipt_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _receipt_safe(child) for key, child in value.items()}
+    return value
+
+
+def _receipt_kits(context: ProjectContext) -> list[dict[str, Any]]:
+    declarations = environment.declared_kits(context.files)
+    return _receipt_safe(declarations)
+
+
+def _receipt_warnings(warnings: list[GuardrailFinding]) -> list[dict[str, str]]:
+    return [
+        {
+            "code": finding.code,
+            "field": finding.field,
+            "source": finding.source,
+        }
+        for finding in warnings
+    ]
+
+
 def provision_plan(context: ProjectContext) -> plan_model.Plan:
     """Build the reviewed project provisioning plan."""
     _native_argv, native_output = native_plan(context)
@@ -167,6 +240,9 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
     lines = [
         f"Project: {context.project['name']}",
         f"Project file: {project_file} sha256={config.file_sha256(project_file)}",
+        f"Guardrail mode: {context.mode}",
+        *_format_warnings(context.warnings),
+        *_format_declared_kits(context),
         f"Template: {context.project['template']} (chain: {' -> '.join(context.template.order)})",
         "Native environment files:",
         *[f"  - {env.reference} sha256={env.sha256}" for env in context.files],
@@ -206,6 +282,9 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         composed,
         _template_fingerprint(context),
         "".join(f"{issue.code}:{issue.message}" for issue in context.security_issues),
+        context.mode,
+        _kits_fingerprint(context),
+        _warnings_fingerprint(context.warnings),
     )
 
 
@@ -232,17 +311,22 @@ def recreation_reasons(context: ProjectContext) -> list[str]:
 def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]:
     """Build the reviewed mutable reconciliation plan and reasons."""
     info = environment.inspect_sandbox(context.runner, context.project["name"])
-    environment.assert_project_identity(
+    inspection_warnings = environment.assert_project_identity(
         info,
         context.project,
         expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+        mode=context.mode,
     )
+    warnings = [*context.warnings, *inspection_warnings]
     planned_policy = policy_plan(context)
     composed = opencode_json(context)
     reasons = recreation_reasons(context)
     lines = [
         f"Reconcile project: {context.project['name']} ({info.id})",
         f"Sandbox state: {info.state}",
+        f"Guardrail mode: {context.mode}",
+        *_format_warnings(warnings),
+        *_format_declared_kits(context),
         "",
         *(
             ["Recreation/migration required:", *[f"  ! {reason}" for reason in reasons]]
@@ -266,6 +350,9 @@ def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]
         composed,
         _template_fingerprint(context),
         "".join(reasons),
+        context.mode,
+        _kits_fingerprint(context),
+        _warnings_fingerprint(warnings),
     )
     return plan, reasons
 
@@ -326,14 +413,19 @@ def write_receipt(
     bootstrap: guest.BootstrapResult | None,
     status: str,
     adopted_rule_ids: tuple[str, ...] = (),
+    warnings: list[GuardrailFinding] | None = None,
 ) -> None:
-    """Persist project intent, identity, ownership and config hashes."""
+    """Persist project intent, identity, ownership, kits, mode and config hashes."""
     hashes = config_hashes(context)
+    accepted_warnings = context.warnings if warnings is None else warnings
     receipt = {
         "schema_version": 1,
         "project": context.project["name"],
         "status": status,
         "updated_at": utc_now(),
+        "security_mode": context.mode,
+        "kits": _receipt_kits(context),
+        "accepted_warnings": _receipt_warnings(accepted_warnings),
         "config_hashes": hashes,
         "sandbox": {"name": context.project["name"], "id": sandbox_id},
         "policy": {
@@ -420,19 +512,23 @@ def provision(
     with context.state.lock(f"project-{context.project['name']}"):
         context.state.journal("provision.start", {"project": context.project["name"], "resume": resume})
         try:
+            creation_warnings: list[GuardrailFinding] = []
             if not resume:
-                environment.create_environment(
+                creation_warnings = environment.create_environment(
                     context.runner,
                     context.files,
                     context.project["name"],
                     confirmed=True,
                     native_plan_approved=native_plan_approved,
+                    mode=context.mode,
                 )
             info = environment.inspect_sandbox(context.runner, context.project["name"])
-            environment.assert_project_identity(info, context.project)
+            inspection_warnings = environment.assert_project_identity(info, context.project, mode=context.mode)
+            warnings = [*context.warnings, *creation_warnings, *inspection_warnings]
             planned_policy = policy_plan(context)
             if planned_policy.conflicts:
                 raise ConflictError("; ".join(planned_policy.conflicts))
+            inherited_rule_ids = [rule.id for rule in planned_policy.inherited]
             policy_result = (
                 policy.apply_policy(context.runner, planned_policy, confirmed=True)
                 if planned_policy.operations
@@ -455,6 +551,7 @@ def provision(
                 bootstrap=bootstrap,
                 status="commissioned",
                 adopted_rule_ids=tuple(adopted),
+                warnings=warnings,
             )
             context.state.journal("provision.complete", {"project": context.project["name"], "sandbox_id": info.id})
             return ProvisionResult(
@@ -462,6 +559,8 @@ def provision(
                 policy_result=policy_result,
                 bootstrap=bootstrap,
                 adopted_rule_ids=adopted,
+                warnings=warnings,
+                inherited_rule_ids=inherited_rule_ids,
             )
         except Exception as exc:
             context.state.journal(
@@ -501,14 +600,17 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
         )
     with context.state.lock(f"project-{context.project['name']}"):
         info = environment.inspect_sandbox(context.runner, context.project["name"])
-        environment.assert_project_identity(
+        inspection_warnings = environment.assert_project_identity(
             info,
             context.project,
             expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+            mode=context.mode,
         )
+        warnings = [*context.warnings, *inspection_warnings]
         planned_policy = policy_plan(context)
         if planned_policy.conflicts:
             raise ConflictError("; ".join(planned_policy.conflicts))
+        inherited_rule_ids = [rule.id for rule in planned_policy.inherited]
         policy_result = (
             policy.apply_policy(context.runner, planned_policy, confirmed=True) if planned_policy.operations else None
         )
@@ -528,6 +630,9 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
                 "project": context.project["name"],
                 "status": "reconciled",
                 "updated_at": utc_now(),
+                "security_mode": context.mode,
+                "kits": _receipt_kits(context),
+                "accepted_warnings": _receipt_warnings(warnings),
                 "config_hashes": config_hashes(context),
                 "policy": {
                     "owned_rule_ids": sorted(
@@ -554,4 +659,6 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
             policy_result=policy_result,
             bootstrap=bootstrap,
             adopted_rule_ids=adopted,
+            warnings=warnings,
+            inherited_rule_ids=inherited_rule_ids,
         )

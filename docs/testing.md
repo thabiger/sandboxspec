@@ -20,10 +20,10 @@ Coverage categories:
 
 - `tests/unit/`: config, runner, settings, policy, environment, security,
   OpenCode, guest and recovery.
-- `tests/integration/test_extensibility.py`: E01–E16 data-only extensibility.
+- `tests/integration/test_extensibility.py`: E01–E18 data-only extensibility and guardrail modes.
 - `tests/live/`: opt-in operator-run harness (not run by `make test`).
 
-## Configuration extensibility gate (E01–E16)
+## Configuration extensibility gate (E01–E18)
 
 | ID | Offline evidence |
 |---|---|
@@ -40,9 +40,16 @@ Coverage categories:
 | E11 | a new exact profile destination is composed |
 | E12 | a new project reusing existing layers loads without code changes |
 | E13 | a vault `ref` secret layer validates without fetching a secret |
-| E14 | lifecycle/host hooks/mounts/passthrough are blocked |
+| E14 | enforced mode blocks lifecycle/host hooks/mounts/passthrough |
 | E15 | native failure is reported with vendor stderr and no cloud fallback |
 | E16 | a manual native rule is reported as unmanaged drift, not adopted/deleted |
+| E17 | native kit declarations pass through without custom source restrictions and are visible in plan/receipt/verify |
+| E18 | explicit `security.mode: warn` accepts host-exposing fields with warnings |
+
+Additional offline coverage includes guardrail mode validation/enforcement,
+warning redaction, plan/receipt/verify visibility for kits and warnings, warn-mode
+inspection findings reported as warnings, full inherited/kit policy-rule listing,
+and native approval argv without forced host-command skipping.
 
 ## Live Mac acceptance (A01–A21)
 

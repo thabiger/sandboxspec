@@ -47,6 +47,17 @@
 13. The sbx OpenCode kit may merge a remote `mcp-gateway` entry into the guest
     config. Composite deployment preserves unknown native keys; verification
     checks the reviewed managed subset and reports preserved keys.
+14. Native `kits` entries (`kits:` in `sbxenv.yaml`) are passed through to
+    `sbx env plan/create` in both guardrail modes. The managed layer does not
+    impose a kit source whitelist; native `kit.allowedSources` and vendor parsing
+    remain authoritative. Declared kits are shown in the reviewed plan, recorded
+    in receipts and reported by verification.
+15. Guardrail modes: `security.mode: enforced` (default) retains hard blocks for
+    host-exposing native environment features; `security.mode: warn` in a project
+    contract allows them with reviewed warnings. `sbx env create` no longer passes
+    `--skip-host-commands`, so declared lifecycle/host-command features can be
+    approved through the native plan in warn mode while enforced mode still
+    blocks them before creation.
 
 
 ## Not yet verified live

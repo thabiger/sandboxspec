@@ -4,9 +4,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from lib import project
+from lib import policy, project, verify
 from lib.state import StateStore
-from tests.fake_runner import FakeRunner, inspect_payload, result
+from tests.fake_runner import (
+    FakeRunner,
+    inspect_payload,
+    policy_payload,
+    result,
+    sandbox_list,
+    settings_payload,
+)
 
 
 def _runner(policy_rules: list[dict[str, Any]] | None = None) -> FakeRunner:
@@ -59,3 +66,117 @@ def test_reconcile_plan_requires_identity(repo_root: Path, tmp_path: Path) -> No
     plan, reasons = project.reconcile_plan(context)
     assert plan.title == "Project reconciliation plan"
     assert any("no ownership receipt" in reason for reason in reasons)
+
+
+def _warn_repo(repo_root: Path, tmp_path: Path) -> Path:
+    import shutil
+
+    import yaml
+
+    root = tmp_path / "repo"
+    shutil.copytree(repo_root / "config", root / "config")
+    shutil.copytree(repo_root / "projects", root / "projects")
+    project_path = root / "projects/demo-api.yaml"
+    data = yaml.safe_load(project_path.read_text(encoding="utf-8"))
+    data["security"] = {"mode": "warn"}
+    project_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    env_path = root / "projects/demo-api.sbxenv.yaml"
+    env = yaml.safe_load(env_path.read_text(encoding="utf-8"))
+    env["workspace"] = "."
+    env["kits"] = [{"source": "docker.io/sbx/example@sha256:" + "a" * 64, "args": {"version": "1"}}]
+    env_path.write_text(yaml.safe_dump(env), encoding="utf-8")
+    return root
+
+
+def test_warn_mode_plan_receipt_and_declared_kits(repo_root: Path, tmp_path: Path) -> None:
+    root = _warn_repo(repo_root, tmp_path)
+    state = StateStore(tmp_path / "state")
+    context = project.load_context("demo-api", root=root, state=state, runner=_runner())
+    assert context.mode == "warn"
+    assert any(finding.field == "workspace" for finding in context.warnings)
+    plan = project.provision_plan(context)
+    assert "Guardrail mode: warn" in plan.body
+    assert "Risk warnings:" in plan.body
+    assert "Declared kits:" in plan.body
+    assert "docker.io/sbx/example@sha256:" in plan.body
+    assert "WARN [S02] workspace" in plan.body
+    project.write_receipt(
+        context,
+        sandbox_id="sandbox-id-123",
+        policy_result=None,
+        bootstrap=None,
+        status="commissioned",
+    )
+    receipt = state.read_receipt("demo-api")
+    assert receipt is not None
+    assert receipt["security_mode"] == "warn"
+    assert receipt["kits"][0]["entries"][0]["source"].startswith("docker.io/sbx/example@sha256:")
+    assert any(item["field"] == "workspace" for item in receipt["accepted_warnings"])
+
+
+def test_verify_warn_mode_reports_warnings_not_failures(repo_root: Path, tmp_path: Path) -> None:
+    root = _warn_repo(repo_root, tmp_path)
+    state = StateStore(tmp_path / "state")
+    context = project.load_context("demo-api", root=root, state=state, runner=_runner())
+    desired = context.composed
+    expected: dict[str, bool] = {}
+    for rule in desired.all_rules():
+        target = policy._probe_target(rule.destination)  # noqa: SLF001
+        expected[target] = rule.decision == "allow"
+
+    def handler(argv: list[str], _kwargs: dict[str, Any]):
+        if argv[:2] == ["sbx", "ls"]:
+            return result(argv, stdout=json.dumps(sandbox_list("demo-api")))
+        if argv[:2] == ["sbx", "inspect"]:
+            return result(
+                argv,
+                stdout=json.dumps(
+                    inspect_payload(
+                        "demo-api",
+                        workspace="/host/project",
+                        host_mounts=["/host"],
+                        ports=["127.0.0.1:8080->8080/tcp4"],
+                    )
+                ),
+            )
+        if argv[:2] == ["sbx", "settings"]:
+            return result(argv, stdout=json.dumps(settings_payload()))
+        if argv[:3] == ["sbx", "policy", "ls"]:
+            return result(argv, stdout=json.dumps(policy_payload([])))
+        if argv[:4] == ["sbx", "policy", "check", "network"]:
+            target = argv[-1]
+            allowed = expected.get(target, False)
+            return result(
+                argv,
+                stdout=json.dumps(
+                    {
+                        "allowed": allowed,
+                        "target": target,
+                        "context": "sandbox:demo-api",
+                        "rule": "test",
+                        "reason": "",
+                    }
+                ),
+            )
+        if argv[:2] == ["sbx", "exec"]:
+            return result(argv, code=1, stderr="not running")
+        return None
+
+    runner = FakeRunner(handler)
+    context = project.load_context("demo-api", root=root, state=state, runner=runner)
+    project.write_receipt(
+        context,
+        sandbox_id="sandbox-id-123",
+        policy_result=None,
+        bootstrap=None,
+        status="commissioned",
+    )
+    context = project.load_context("demo-api", root=root, state=state, runner=runner)
+    report = verify.verify_project(context)
+    assert report.failed is False
+    assert any("S02" in warning and "workspace" in warning for warning in report.warnings)
+    checks = {check.name: check for check in report.checks}
+    assert checks["mountless and loopback"].status == "PASS"
+    assert "warn mode accepts" in checks["mountless and loopback"].detail
+    assert checks["security mode"].status == "PASS"
+    assert "docker.io/sbx/example@sha256:" in checks["declared kits"].detail
