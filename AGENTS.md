@@ -15,10 +15,9 @@ Read in this order:
 
 1. `README.md`
 2. `docs/architecture.md`
-3. `docs/codebase-walkthrough.md`
+3. `docs/configuration.md`, `docs/contracts.md`
 4. `config/platform.yaml`, `projects/demo-api.yaml`
 5. `lib/plan.py`, `lib/project.py`, `lib/settings.py`, `lib/runner.py`
-6. `docs/maintainability-review.md`
 
 ## Non-negotiable engineering rules
 
@@ -179,9 +178,8 @@ Before committing:
 - [ ] `make test` clean.
 - [ ] Security implications reviewed (S01–S12).
 - [ ] No secrets or raw logs in the diff.
-- [ ] `docs/implementation-status.md` updated for live behavior changes.
-- [ ] `docs/codebase-walkthrough.md` or architecture docs updated if a flow or
-      module boundary changed.
+- [ ] Architecture and configuration docs updated if a flow, configuration
+      contract or module boundary changed.
 
 ## Current module boundaries
 

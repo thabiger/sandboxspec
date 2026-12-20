@@ -78,7 +78,5 @@ rules, ports, mounts or services.
 There is no background monitor, daemon, workflow engine or custom configuration
 DSL in this release.
 
-For a file-by-file guide, runtime flows and a reading order, see
-`docs/codebase-walkthrough.md`. For the current engineering review and next
-refactors, see `docs/maintainability-review.md`. Documentation and contribution
-rules for agents are in `AGENTS.md`.
+See `docs/configuration.md` and `docs/contracts.md` for configuration behavior and
+schemas. Documentation and contribution rules for agents are in `AGENTS.md`.

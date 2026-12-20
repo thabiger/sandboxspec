@@ -82,17 +82,14 @@ docs/         architecture, installation, configuration, workflows, security, te
 
 ## Status
 
-This is an **implemented and partially live-verified** system. The host baseline
-has been applied and checked, and the disposable `demo-api` environment has been
-provisioned, policy-scoped and verified. The protected `example-sandbox` sandbox is
-running and was not recreated. Live A01–A21, the real Desktop/VS Code workflow,
-local inference, Go/Delve, nested builds, hosted inference and a real restore test
-remain operator-run and must not be claimed as passed.
+This is an **early-stage implementation**. The offline test suite covers
+configuration, security assertions and workflow behavior with deterministic fake
+native tools. Some native workflows have been exercised against a real Docker
+Sandboxes installation; desktop GUI integration, local inference, hosted
+providers, nested builds and full restore/removal remain operator-run and are not
+claimed as fully verified.
 
-For a guided code tour see `docs/codebase-walkthrough.md`; the engineering review
-and next refactors are in `docs/maintainability-review.md`. Contribution and
-documentation rules for agents are in `AGENTS.md`.
-
-See `docs/implementation-status.md` for the evidence record and
-`docs/final-report.md` for the provisional final report.
-`phase-9-implementation-plan-v2.2.md` is the authoritative specification.
+See `docs/architecture.md` for the design, `docs/configuration.md` and
+`docs/contracts.md` for the configuration contract, and `docs/testing.md` for
+verification scope. Contribution and documentation rules for agents are in
+`AGENTS.md`.

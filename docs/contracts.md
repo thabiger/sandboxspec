@@ -1,6 +1,5 @@
 # Contracts
 
-**Status:** reflects the current working tree (including `security.mode` guardrails)  
 **Updated:** 2026-12-19
 
 Schemas and contracts for the five repository-owned configuration objects.
@@ -248,7 +247,7 @@ catalog:
 - The project envelope only names entries in `secrets.references`; native
   `sbx secret` owns creation, scope and runtime resolution. A catalog entry
   grants nothing by itself.
-- **Implementation note:** in the current tree, automated enforcement is
+- **Current limitation:** automated enforcement is
   narrower than the declared intent. For `local-only` projects, the S11 check
   (hard in both modes) blocks unknown catalog entries and entries whose
   `service` is not `local-inference`. For hosted projects, references are

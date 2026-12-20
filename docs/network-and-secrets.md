@@ -101,8 +101,8 @@ sbx secret rm --placeholder <global-placeholder>
 # rerun make verify for every local-only project
 ```
 
-Until this migration is completed, local-only projects must have effective
-sandbox-scoped denies and must not rely on the global credential. A deny is the
-enforceable control; the placeholder may still be present in an already-created
-sandbox.
+After rescoping, rerun verification for every local-only project. Local-only
+projects must have effective sandbox-scoped denies and must not rely on a global
+credential. A deny is the enforceable control; a placeholder may still be present
+in an already-created sandbox.
 

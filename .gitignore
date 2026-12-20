@@ -23,3 +23,6 @@ projects/local/
 *.local.yaml
 
 article/
+
+# Local private archive of implementation-phase material
+.archive/

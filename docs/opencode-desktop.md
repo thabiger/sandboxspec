@@ -4,11 +4,11 @@
 
 - Host CLI: `opencode v2.5.1`
 - Desktop: 2.5.1
-- Guest reference kit: `opencode v2.5.0`
+- Guest kit: `opencode v2.5.0`
 - V2 commands observed: `service`, `pair`, `session export/import`, `serve`,
   `api`, `auth`, `models`, `debug`.
-- The protected reference guest has a managed service on
-  `http://127.0.0.1:49374` and proxy-mediated provider placeholders.
+- A managed service listens on `http://127.0.0.1:49374` by default, with
+  proxy-mediated provider placeholders.
 
 The guest binary is authoritative inside the VM. Do not copy host OpenCode data,
 auth state, service passwords or logs into a project.

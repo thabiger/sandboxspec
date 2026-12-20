@@ -43,7 +43,6 @@ RESERVED_PROJECT_NAMES = {
     "agent",
     "host",
     "cloud",
-    "example-sandbox",
 }
 
 

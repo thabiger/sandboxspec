@@ -65,8 +65,8 @@ unparseable mount fails hard in both modes.
   shown in the plan, recorded in the receipt, and reported by verification.
   Inherited/kit network rules are listed in full and never claimed as owned.
 - Global `opencode.ai` credentials are reported. A local-only project must not
-  have a usable hosted route; the global secret should be rescoped or removed
-  with impact review because the protected reference sandbox may use it.
+  have a usable hosted route; any existing global secret should be rescoped or
+  removed only after reviewing its impact on other sandboxes.
 
 ## Residual risks and operator responsibility
 

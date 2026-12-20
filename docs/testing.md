@@ -20,10 +20,10 @@ Coverage categories:
 
 - `tests/unit/`: config, runner, settings, policy, environment, security,
   OpenCode, guest and recovery.
-- `tests/integration/test_extensibility.py`: E01–E18 data-only extensibility and guardrail modes.
+- `tests/integration/test_extensibility.py`: E01–E19 data-only extensibility and guardrail modes.
 - `tests/live/`: opt-in operator-run harness (not run by `make test`).
 
-## Configuration extensibility gate (E01–E18)
+## Extensibility coverage (E01–E19)
 
 | ID | Offline evidence |
 |---|---|
@@ -56,16 +56,16 @@ restore refusal for host-skipped backups and host targets, full inherited/kit
 policy-rule listing, and native approval argv without forced host-command
 skipping.
 
-## Live Mac acceptance (A01–A21)
+## Live Mac acceptance
 
 The live harness is separate and opt-in. It must use a unique disposable
 `ai-workspace-smoke-*` namespace, synthetic credentials and controlled endpoints.
-It must never mutate `example-sandbox` or real secrets. Record redacted observations,
-versions, timestamps, expected/actual, exit status and `PASS`/`FAIL`/`SKIP`/`NOT RUN`.
+It must never mutate sandboxes outside that namespace or real secrets. Record
+redacted observations, versions, timestamps, expected/actual, exit status and
+`PASS`/`FAIL`/`SKIP`/`NOT RUN`.
 
-Current status: **NOT RUN**. The read-only M0 inspection is complete and the
-native environment plan for `demo-api` succeeds without creating a VM. A mandatory
-skipped live test blocks a fully verified release claim.
+No live acceptance run is recorded in the repository. A mandatory skipped live
+test blocks a fully verified release claim.
 
 ## Manual steps that cannot be replaced by automation
 

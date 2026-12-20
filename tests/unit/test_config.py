@@ -57,7 +57,7 @@ def test_project_name_regex_and_reserved() -> None:
     with pytest.raises(ConfigError):
         config.validate_project_name("-leading")
     with pytest.raises(ConfigError):
-        config.validate_project_name("example-sandbox")
+        config.validate_project_name("default")
 
 
 def test_native_env_allowed_and_forbidden(tmp_path: Path) -> None:
