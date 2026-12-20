@@ -1,0 +1,754 @@
+"""Reusable project planning, provisioning, reconciliation and receipts.
+
+Scripts provide presentation, confirmation and exit status. This module owns
+the project workflow so reconcile, restore and verify do not import private
+helpers from another script.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sandboxspec import config, environment, guest, opencode, policy, security, settings
+from sandboxspec import plan as plan_model
+from sandboxspec.errors import ConfigError, ConflictError, SecurityBlock
+from sandboxspec.guardrails import GuardrailFinding
+from sandboxspec.runner import Runner, redact_text
+from sandboxspec.state import StateStore, utc_now
+
+
+@dataclass
+class ProjectContext:
+    """Fully loaded trusted context for one project."""
+
+    root: Path
+    platform: dict[str, Any]
+    project: dict[str, Any]
+    state: StateStore
+    runner: Runner
+    files: list[environment.NativeEnvFile]
+    template: guest.TemplateChain
+    composed: policy.ComposedRules
+    secrets_catalog: dict[str, Any]
+    opencode_config: dict[str, Any]
+    security_issues: list[security.SecurityIssue]
+    receipt: dict[str, Any] | None
+    project_root: Path | None = None
+    mode: str = "enforced"
+    warnings: list[GuardrailFinding] = field(default_factory=list)
+
+
+@dataclass
+class ProvisionResult:
+    """Result of a successful project provision and commission."""
+
+    sandbox_id: str
+    policy_result: policy.PolicyApplyResult | None
+    bootstrap: guest.BootstrapResult
+    adopted_rule_ids: list[str] = field(default_factory=list)
+    status: str = "commissioned"
+    warnings: list[GuardrailFinding] = field(default_factory=list)
+    inherited_rule_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ReconcileResult:
+    """Result of a successful mutable project reconciliation."""
+
+    sandbox_id: str
+    policy_result: policy.PolicyApplyResult | None
+    bootstrap: guest.BootstrapResult
+    adopted_rule_ids: list[str] = field(default_factory=list)
+    status: str = "reconciled"
+    warnings: list[GuardrailFinding] = field(default_factory=list)
+    inherited_rule_ids: list[str] = field(default_factory=list)
+
+
+def _source_for(catalog_root: Path, project_root: Path | None) -> dict[str, str]:
+    root = Path(project_root) if project_root is not None else Path(catalog_root)
+    return {
+        "layout": "workspace" if project_root is not None else "legacy",
+        "project_root": str(root.resolve()),
+    }
+
+
+def project_source(context: ProjectContext) -> dict[str, str]:
+    """Return provenance for the project-owned or legacy configuration."""
+    return _source_for(context.root, context.project_root)
+
+
+def load_context(
+    project_name: str | None,
+    *,
+    root: Path,
+    state: StateStore,
+    runner: Runner,
+    project_root: Path | None = None,
+) -> ProjectContext:
+    """Load all trusted project inputs and the current receipt."""
+    platform = config.load_platform(root)
+    project = config.load_project(root, project_name, project_root=project_root)
+    mode = project["security"]["mode"]
+    files = environment.load_composition(root, project, project_root=project_root)
+    warnings = [finding for env in files for finding in env.warnings]
+    template = guest.resolve_template(root, project["template"], project_root=project_root)
+    composed = policy.compose_profiles(
+        root,
+        project["network"]["profiles"],
+        project["network"]["allow"],
+        project["network"]["deny"],
+        project_root=project_root,
+    )
+    secrets_catalog = config.load_secrets_catalog(root)
+    opencode_config = opencode.compose_config(
+        root,
+        project["opencode"]["files"],
+        platform_endpoint=platform["inference"]["local"]["endpoint"],
+        inference_mode=project["inference"]["mode"],
+        project_root=project_root,
+    )
+    issues = security.check_composition_security(project, composed, secrets_catalog=secrets_catalog["catalog"])
+    receipt = state.read_receipt(project["name"])
+    source = _source_for(root, project_root)
+    recorded = (receipt or {}).get("source")
+    if isinstance(recorded, dict) and recorded.get("project_root") != source["project_root"]:
+        raise ConflictError(
+            f"project name {project['name']!r} is already recorded for another project root: "
+            f"{recorded.get('project_root')}; choose a different project name"
+        )
+    return ProjectContext(
+        root=root,
+        platform=platform,
+        project=project,
+        state=state,
+        runner=runner,
+        files=files,
+        template=template,
+        composed=composed,
+        secrets_catalog=secrets_catalog,
+        opencode_config=opencode_config,
+        security_issues=issues,
+        receipt=receipt,
+        project_root=project_root,
+        mode=mode,
+        warnings=warnings,
+    )
+
+
+def project_path(context: ProjectContext) -> Path:
+    """Return the legacy or project-owned composition file path."""
+    if context.project_root is not None:
+        return config.workspace_manifest_path(context.project_root)
+    return context.root / "projects" / f"{context.project['name']}.yaml"
+
+
+def opencode_json(context: ProjectContext) -> str:
+    """Return the canonical serialized composed OpenCode config."""
+    return json.dumps(context.opencode_config, indent=2, sort_keys=True)
+
+
+def _network_fingerprint(composed: policy.ComposedRules) -> str:
+    payload = {
+        "allows": [list(rule.identity()) for rule in composed.allows],
+        "denies": [list(rule.identity()) for rule in composed.denies],
+        "suppressed": [list(rule.identity()) for rule in composed.suppressed_allows],
+        "origins": {str(key): value for key, value in sorted(composed.origins.items(), key=lambda item: str(item[0]))},
+    }
+    return json.dumps(payload, sort_keys=True)
+
+
+def config_hashes(context: ProjectContext) -> dict[str, Any]:
+    """Return hashes for all resolved project configuration inputs."""
+    return {
+        "project": config.file_sha256(project_path(context)),
+        "environment": {env.reference: env.sha256 for env in context.files},
+        "opencode": config.file_sha256_str(opencode_json(context)),
+        "template": config.file_sha256_str(_template_fingerprint(context)),
+        "network": config.file_sha256_str(_network_fingerprint(context.composed)),
+    }
+
+
+def native_plan(context: ProjectContext) -> tuple[list[str], str]:
+    """Run the read-only native environment plan for a project."""
+    return environment.plan_environment(context.runner, context.files, context.project["name"])
+
+
+def native_rules(context: ProjectContext) -> list[policy.NativeRule]:
+    """Load native network rules for policy planning."""
+    return policy.load_native_rules(context.runner)
+
+
+def policy_plan(
+    context: ProjectContext,
+    native: list[policy.NativeRule] | None = None,
+) -> policy.PolicyPlan:
+    """Build a policy plan using optional preloaded native rules."""
+    rules = native if native is not None else native_rules(context)
+    owned = (context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])
+    return policy.plan_policy(
+        sandbox=context.project["name"],
+        desired=context.composed,
+        native_rules=rules,
+        owned_rule_ids=owned,
+    )
+
+
+def _template_fingerprint(context: ProjectContext) -> str:
+    return json.dumps(
+        {
+            "packages": context.template.packages,
+            "checks": context.template.checks,
+            "recipes": context.template.recipes,
+        },
+        sort_keys=True,
+    )
+
+
+def _kits_fingerprint(context: ProjectContext) -> str:
+    return json.dumps(environment.declared_kits(context.files), sort_keys=True, default=str)
+
+
+def _warnings_fingerprint(warnings: list[GuardrailFinding]) -> str:
+    return json.dumps(
+        [
+            {
+                "code": finding.code,
+                "field": finding.field,
+                "message": finding.message,
+                "source": finding.source,
+            }
+            for finding in warnings
+        ],
+        sort_keys=True,
+    )
+
+
+def _format_warnings(warnings: list[GuardrailFinding]) -> list[str]:
+    if not warnings:
+        return ["Risk warnings: (none)"]
+    return ["Risk warnings:", *[f"  WARN {finding.display()}" for finding in warnings]]
+
+
+def _format_declared_kits(context: ProjectContext) -> list[str]:
+    declarations = environment.declared_kits(context.files)
+    if not declarations:
+        return ["Declared kits: (none)"]
+    lines = ["Declared kits:"]
+    for item in declarations:
+        rendered = json.dumps(item["entries"], sort_keys=True, default=str)
+        lines.append(f"  - {item['environment_file']}: {rendered}")
+    return lines
+
+
+def _workspace_contract(context: ProjectContext) -> dict[str, str]:
+    workspace = context.project["workspace"]
+    return {
+        "mount": workspace.get("mount", "none"),
+        "directory": workspace["directory"],
+    }
+
+
+def _format_workspace_contract(context: ProjectContext) -> list[str]:
+    workspace = context.project["workspace"]
+    if _workspace_contract(context)["mount"] == "host":
+        return [
+            f"Workspace mount: host ({workspace['directory']})",
+            "  WARN host-mounted workspace: the guest agent can modify host project files; "
+            "backups skip source and restore is unavailable",
+        ]
+    return [f"Workspace mount: mountless ({workspace['directory']})"]
+
+
+def _receipt_safe(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_text(value)
+    if isinstance(value, list):
+        return [_receipt_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _receipt_safe(child) for key, child in value.items()}
+    return value
+
+
+def _receipt_kits(context: ProjectContext) -> list[dict[str, Any]]:
+    declarations = environment.declared_kits(context.files)
+    return _receipt_safe(declarations)
+
+
+def _receipt_warnings(warnings: list[GuardrailFinding]) -> list[dict[str, str]]:
+    return [
+        {
+            "code": finding.code,
+            "field": finding.field,
+            "source": finding.source,
+        }
+        for finding in warnings
+    ]
+
+
+def provision_plan(context: ProjectContext) -> plan_model.Plan:
+    """Build the reviewed project provisioning plan."""
+    _native_argv, native_output = native_plan(context)
+    planned_policy = policy_plan(context)
+    composed = opencode_json(context)
+    project_file = project_path(context)
+    lines = [
+        f"Project: {context.project['name']}",
+        f"Project file: {project_file} sha256={config.file_sha256(project_file)}",
+        f"Guardrail mode: {context.mode}",
+        *_format_workspace_contract(context),
+        *_format_warnings(context.warnings),
+        *_format_declared_kits(context),
+        f"Template: {context.project['template']} (chain: {' -> '.join(context.template.order)})",
+        "Native environment files:",
+        *[f"  - {env.reference} sha256={env.sha256}" for env in context.files],
+        "",
+        "Native `sbx env plan` output:",
+        native_output or "(no output)",
+        "",
+        "Guest packages: " + (", ".join(context.template.packages) or "(none)"),
+        "Guest checks:",
+        *[f"  - {' '.join(check['argv'])}" for check in context.template.checks],
+        *(
+            ["Guest recipes:", *[f"  - [{r['user']}] {' '.join(r['argv'])}" for r in context.template.recipes]]
+            if context.template.recipes
+            else []
+        ),
+        "",
+        policy.format_policy_plan(planned_policy),
+        "",
+        f"OpenCode files: {', '.join(context.project['opencode']['files'])}",
+        f"OpenCode composed JSON sha256={config.file_sha256_str(composed)}",
+        f"OpenCode connection strategy: {context.project['opencode']['connection']}",
+        "",
+        "Independent composition security assertions:",
+        *(f"  ! [{issue.code}] {issue.message}" for issue in context.security_issues),
+        *([] if context.security_issues else ["  = composition assertions passed"]),
+        "",
+        f"Existing sandbox: {'yes' if environment.find_sandbox(context.runner, context.project['name']) else 'no'}",
+        f"Receipt: {'present' if context.receipt else 'absent'}",
+    ]
+    return plan_model.Plan.build(
+        "Project provisioning plan",
+        lines,
+        config.file_sha256(project_file),
+        *(env.sha256 for env in context.files),
+        native_output,
+        policy.format_policy_plan(planned_policy),
+        composed,
+        _template_fingerprint(context),
+        "".join(f"{issue.code}:{issue.message}" for issue in context.security_issues),
+        context.mode,
+        _kits_fingerprint(context),
+        _warnings_fingerprint(context.warnings),
+    )
+
+
+def recreation_reasons(context: ProjectContext) -> list[str]:
+    """Return reasons the project requires recreation or migration."""
+    reasons: list[str] = []
+    receipt = context.receipt or {}
+    hashes = receipt.get("config_hashes", {})
+    env_hashes = {env.reference: env.sha256 for env in context.files}
+    if hashes.get("environment") != env_hashes:
+        reasons.append("native environment layers changed (creation-time options or ports)")
+    if not receipt:
+        reasons.append("no ownership receipt exists for this sandbox")
+    if receipt.get("inference") != context.project["inference"]:
+        reasons.append("inference mode changed; review policy and recreate if credential scope changed")
+    if receipt.get("connection") != {
+        "strategy": context.project["opencode"]["connection"],
+        "host_port": context.project["opencode"].get("host_port"),
+    }:
+        reasons.append("OpenCode connection strategy or host port changed")
+    expected_workspace = _workspace_contract(context)
+    recorded_workspace = receipt.get("workspace")
+    if receipt and (
+        (recorded_workspace is not None and recorded_workspace != expected_workspace)
+        or (recorded_workspace is None and expected_workspace["mount"] == "host")
+    ):
+        reasons.append("workspace mount contract changed (creation-time option)")
+    return reasons
+
+
+def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]:
+    """Build the reviewed mutable reconciliation plan and reasons."""
+    info = environment.inspect_sandbox(context.runner, context.project["name"])
+    inspection_warnings = environment.assert_project_identity(
+        info,
+        context.project,
+        expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+        mode=context.mode,
+    )
+    warnings = [*context.warnings, *inspection_warnings]
+    planned_policy = policy_plan(context)
+    composed = opencode_json(context)
+    reasons = recreation_reasons(context)
+    lines = [
+        f"Reconcile project: {context.project['name']} ({info.id})",
+        f"Sandbox state: {info.state}",
+        f"Guardrail mode: {context.mode}",
+        *_format_workspace_contract(context),
+        *_format_warnings(warnings),
+        *_format_declared_kits(context),
+        "",
+        *(
+            ["Recreation/migration required:", *[f"  ! {reason}" for reason in reasons]]
+            if reasons
+            else ["No recreation-required difference detected for supported mutable changes."]
+        ),
+        "",
+        policy.format_policy_plan(planned_policy),
+        "",
+        f"OpenCode composed JSON sha256={config.file_sha256_str(composed)}",
+        "Guest template packages: " + (", ".join(context.template.packages) or "(none)"),
+        "",
+        "This command never runs `sbx env rm` followed by create.",
+    ]
+    plan = plan_model.Plan.build(
+        "Project reconciliation plan",
+        lines,
+        config.file_sha256(project_path(context)),
+        *(env.sha256 for env in context.files),
+        policy.format_policy_plan(planned_policy),
+        composed,
+        _template_fingerprint(context),
+        "".join(reasons),
+        context.mode,
+        _kits_fingerprint(context),
+        _warnings_fingerprint(warnings),
+    )
+    return plan, reasons
+
+
+def _preflight_baseline(context: ProjectContext) -> None:
+    metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
+    security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
+
+
+def _disk_preflight(context: ProjectContext) -> None:
+    usage = shutil.disk_usage(context.state.root)
+    free_gib = usage.free / (1024**3)
+    if free_gib < 5:
+        raise SecurityBlock(f"only {free_gib:.1f} GiB free; at least 5 GiB is required before provisioning")
+
+
+def _workspace_preflight(context: ProjectContext) -> None:
+    workspace = context.project["workspace"]
+    if workspace.get("mount") != "host":
+        return
+    root = Path(workspace["directory"])
+    if not root.is_dir():
+        raise SecurityBlock(f"host-mounted project root does not exist or is not a directory: {root}")
+    resolved = root.resolve()
+    if resolved != root or resolved in {Path("/"), Path.home().resolve()}:
+        raise SecurityBlock(f"host-mounted workspace path is not a safe project root: {root}")
+
+
+def preflight(context: ProjectContext) -> None:
+    """Run security, workspace, host baseline and disk preflight checks."""
+    if context.security_issues:
+        security.raise_for_issues(context.security_issues)
+    _workspace_preflight(context)
+    _preflight_baseline(context)
+    _disk_preflight(context)
+
+
+def _init_workspace(context: ProjectContext) -> None:
+    project = context.project
+    if project["workspace"].get("mount") == "host":
+        # The host project root is authoritative source; never initialize or
+        # clone into it from the guest.
+        return
+    workspace = project["workspace"]["directory"]
+    git = project["workspace"]["git"]
+    guest.run_guest(context.runner, project["name"], ["mkdir", "-p", workspace])
+    if git["mode"] == "init":
+        guest.run_guest(
+            context.runner,
+            project["name"],
+            ["git", "-C", workspace, "init", "-b", git["branch"]],
+        )
+    elif git["mode"] == "clone":
+        if not git.get("remote"):
+            raise ConfigError("git clone mode requires workspace.git.remote")
+        guest.run_guest(
+            context.runner,
+            project["name"],
+            ["git", "clone", "--branch", git["branch"], git["remote"], workspace],
+        )
+
+
+def deploy_config(context: ProjectContext) -> None:
+    """Write and deploy the reviewed OpenCode config to the project guest."""
+    path = context.state.path("evidence", f"opencode-{context.project['name']}.json")
+    opencode.write_composed_config(path, context.opencode_config)
+    opencode.deploy_config(context.runner, context.project["name"], path, confirmed=True)
+
+
+def write_receipt(
+    context: ProjectContext,
+    *,
+    sandbox_id: str,
+    policy_result: policy.PolicyApplyResult | None,
+    bootstrap: guest.BootstrapResult | None,
+    status: str,
+    adopted_rule_ids: tuple[str, ...] = (),
+    warnings: list[GuardrailFinding] | None = None,
+) -> None:
+    """Persist project intent, identity, ownership, kits, mode and config hashes."""
+    hashes = config_hashes(context)
+    accepted_warnings = context.warnings if warnings is None else warnings
+    receipt = {
+        "schema_version": 1,
+        "project": context.project["name"],
+        "status": status,
+        "updated_at": utc_now(),
+        "security_mode": context.mode,
+        "workspace": _workspace_contract(context),
+        "source": project_source(context),
+        "kits": _receipt_kits(context),
+        "accepted_warnings": _receipt_warnings(accepted_warnings),
+        "config_hashes": hashes,
+        "sandbox": {"name": context.project["name"], "id": sandbox_id},
+        "policy": {
+            "owned_rule_ids": sorted(
+                {
+                    *((context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])),
+                    *(policy_result.added_rule_ids if policy_result else []),
+                    *adopted_rule_ids,
+                }
+            ),
+            "revoked_rule_ids": policy_result.revoked_rule_ids if policy_result else [],
+        },
+        "template": {
+            "name": context.project["template"],
+            "order": context.template.order,
+            "packages": context.template.packages,
+            "checks": bootstrap.checks if bootstrap else [],
+        },
+        "opencode": {
+            "files": context.project["opencode"]["files"],
+            "connection": context.project["opencode"]["connection"],
+        },
+        "connection": {
+            "strategy": context.project["opencode"]["connection"],
+            "host_port": context.project["opencode"].get("host_port"),
+        },
+        "inference": context.project["inference"],
+        "notes": [
+            "Native state is authoritative; this receipt records declared intent and ownership only.",
+        ],
+    }
+    context.state.write_receipt(context.project["name"], receipt)
+
+
+def _adopted_rule_ids(
+    context: ProjectContext,
+    native_after: list[policy.NativeRule],
+    *,
+    only_without_receipt: bool,
+) -> list[str]:
+    if only_without_receipt and context.receipt is not None:
+        return []
+    return policy.matching_owned_rule_ids(native_after, context.composed, context.project["name"])
+
+
+def provision(
+    context: ProjectContext,
+    *,
+    native_plan_approved: bool = False,
+    resume: bool = False,
+) -> ProvisionResult:
+    """Create and commission a project after plan approval.
+
+    Runs security, workspace, baseline and disk preflight, takes the
+    per-project lock, and (unless resuming) delegates creation to native
+    ``sbx env create``. It then inspects the reviewed workspace contract and
+    identity, applies scoped policy, bootstraps the guest, initializes Git for
+    mountless projects, deploys OpenCode JSON and writes a receipt.
+
+    This function never deletes a failed VM. The caller is responsible for the
+    reviewed plan confirmation and for a separate explicit removal decision.
+
+    Args:
+        context: Fully loaded project context.
+        native_plan_approved: Use native ``--force`` only after the reviewed
+            native environment plan has been approved.
+        resume: Continue commissioning an existing interrupted create.
+
+    Returns:
+        Successful provision result including sandbox ID and policy ownership.
+
+    Raises:
+        SecurityBlock: Preflight or effective security verification failed.
+        ConflictError: The sandbox exists unexpectedly or policy conflicts.
+    """
+    preflight(context)
+    existing = environment.find_sandbox(context.runner, context.project["name"])
+    if existing is not None and not resume:
+        raise ConflictError(
+            f"sandbox {context.project['name']!r} already exists; use reconciliation, "
+            "or `--resume` to finish commissioning an interrupted create"
+        )
+    if existing is None and resume:
+        raise ConflictError(f"cannot resume: sandbox {context.project['name']!r} does not exist")
+    with context.state.lock(f"project-{context.project['name']}"):
+        context.state.journal("provision.start", {"project": context.project["name"], "resume": resume})
+        try:
+            creation_warnings: list[GuardrailFinding] = []
+            if not resume:
+                creation_warnings = environment.create_environment(
+                    context.runner,
+                    context.files,
+                    context.project["name"],
+                    confirmed=True,
+                    native_plan_approved=native_plan_approved,
+                    mode=context.mode,
+                    workspace=context.project["workspace"],
+                )
+            info = environment.inspect_sandbox(context.runner, context.project["name"])
+            inspection_warnings = environment.assert_project_identity(info, context.project, mode=context.mode)
+            warnings = [*context.warnings, *creation_warnings, *inspection_warnings]
+            planned_policy = policy_plan(context)
+            if planned_policy.conflicts:
+                raise ConflictError("; ".join(planned_policy.conflicts))
+            inherited_rule_ids = [rule.id for rule in planned_policy.inherited]
+            policy_result = (
+                policy.apply_policy(context.runner, planned_policy, confirmed=True)
+                if planned_policy.operations
+                else None
+            )
+            native_after = policy_result.native_rules if policy_result else policy.load_native_rules(context.runner)
+            adopted = _adopted_rule_ids(context, native_after, only_without_receipt=True)
+            bootstrap = guest.bootstrap_guest(context.runner, context.project["name"], context.template, confirmed=True)
+            _init_workspace(context)
+            deploy_config(context)
+            violations = policy.verify_policy(context.runner, context.project["name"], context.composed)
+            if violations:
+                raise SecurityBlock(
+                    "effective policy verification failed:\n" + "\n".join(violation.reason for violation in violations)
+                )
+            write_receipt(
+                context,
+                sandbox_id=info.id,
+                policy_result=policy_result,
+                bootstrap=bootstrap,
+                status="commissioned",
+                adopted_rule_ids=tuple(adopted),
+                warnings=warnings,
+            )
+            context.state.journal("provision.complete", {"project": context.project["name"], "sandbox_id": info.id})
+            return ProvisionResult(
+                sandbox_id=info.id,
+                policy_result=policy_result,
+                bootstrap=bootstrap,
+                adopted_rule_ids=adopted,
+                warnings=warnings,
+                inherited_rule_ids=inherited_rule_ids,
+            )
+        except Exception as exc:
+            context.state.journal(
+                "provision.failed",
+                {"project": context.project["name"], "error": redact_text(str(exc))},
+            )
+            raise
+
+
+def reconcile(context: ProjectContext) -> ReconcileResult:
+    """Apply supported mutable changes to an existing project.
+
+    Refuses recreation-required changes. Supported mutable work includes scoped
+    policy reconciliation, guest package/recipe bootstrap and OpenCode config
+    deployment. Effective policy is rechecked and the ownership receipt is
+    updated; this function never runs ``sbx env rm`` followed by create.
+
+    Args:
+        context: Fully loaded existing project context.
+
+    Returns:
+        Reconciliation result with sandbox ID and policy ownership.
+
+    Raises:
+        ConflictError: The project requires recreation, has no sandbox, or
+            effective policy verification failed.
+        SecurityBlock: Preflight or host baseline checks failed.
+    """
+    preflight(context)
+    if environment.find_sandbox(context.runner, context.project["name"]) is None:
+        raise ConflictError(f"sandbox {context.project['name']!r} does not exist")
+    reasons = recreation_reasons(context)
+    if reasons:
+        raise ConflictError(
+            "recreation/migration is required; run a verified backup, restore to a new name, "
+            "and remove the old environment only after explicit approval"
+        )
+    with context.state.lock(f"project-{context.project['name']}"):
+        info = environment.inspect_sandbox(context.runner, context.project["name"])
+        inspection_warnings = environment.assert_project_identity(
+            info,
+            context.project,
+            expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+            mode=context.mode,
+        )
+        warnings = [*context.warnings, *inspection_warnings]
+        planned_policy = policy_plan(context)
+        if planned_policy.conflicts:
+            raise ConflictError("; ".join(planned_policy.conflicts))
+        inherited_rule_ids = [rule.id for rule in planned_policy.inherited]
+        policy_result = (
+            policy.apply_policy(context.runner, planned_policy, confirmed=True) if planned_policy.operations else None
+        )
+        bootstrap = guest.bootstrap_guest(context.runner, context.project["name"], context.template, confirmed=True)
+        deploy_config(context)
+        violations = policy.verify_policy(context.runner, context.project["name"], context.composed)
+        if violations:
+            raise ConflictError(
+                "effective policy verification failed:\n" + "\n".join(violation.reason for violation in violations)
+            )
+        native_after = policy_result.native_rules if policy_result else policy.load_native_rules(context.runner)
+        adopted = policy.matching_owned_rule_ids(native_after, context.composed, context.project["name"])
+        receipt = dict(context.receipt or {})
+        receipt.update(
+            {
+                "schema_version": 1,
+                "project": context.project["name"],
+                "status": "reconciled",
+                "updated_at": utc_now(),
+                "security_mode": context.mode,
+                "workspace": _workspace_contract(context),
+                "source": project_source(context),
+                "kits": _receipt_kits(context),
+                "accepted_warnings": _receipt_warnings(warnings),
+                "config_hashes": config_hashes(context),
+                "policy": {
+                    "owned_rule_ids": sorted(
+                        {
+                            *((context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])),
+                            *(policy_result.added_rule_ids if policy_result else []),
+                            *adopted,
+                        }
+                        - set(policy_result.revoked_rule_ids if policy_result else [])
+                    )
+                },
+                "template": {
+                    "name": context.project["template"],
+                    "order": context.template.order,
+                    "packages": context.template.packages,
+                    "checks": bootstrap.checks,
+                },
+            }
+        )
+        context.state.write_receipt(context.project["name"], receipt)
+        context.state.journal("reconcile.complete", {"project": context.project["name"]})
+        return ReconcileResult(
+            sandbox_id=info.id,
+            policy_result=policy_result,
+            bootstrap=bootstrap,
+            adopted_rule_ids=adopted,
+            warnings=warnings,
+            inherited_rule_ids=inherited_rule_ids,
+        )

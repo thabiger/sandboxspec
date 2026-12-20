@@ -1,6 +1,6 @@
 # AGENTS.md — working rules for this repository
 
-This file is guidance for coding agents and humans changing the `ai-workspace`
+This file is guidance for coding agents and humans changing the `sandboxspec`
 repository. It is not a release note. Keep it current when the architecture or
 documentation rules change.
 
@@ -16,8 +16,8 @@ Read in this order:
 1. `README.md`
 2. `docs/architecture.md`
 3. `docs/configuration.md`, `docs/contracts.md`
-4. `config/platform.yaml`, `projects/demo-api.yaml`
-5. `lib/plan.py`, `lib/project.py`, `lib/settings.py`, `lib/runner.py`
+4. `src/sandboxspec/data/config/platform.yaml`, `src/sandboxspec/data/projects/demo-api.yaml`
+5. `src/sandboxspec/plan.py`, `src/sandboxspec/project.py`, `src/sandboxspec/settings.py`, `src/sandboxspec/runner.py`
 
 ## Non-negotiable engineering rules
 
@@ -28,7 +28,7 @@ Read in this order:
 3. **No cloud fallback.** Reject `--cloud` and cloud environment selection.
 4. **Enforced by default.** Mountless guest workspaces, loopback ports and no host
    command execution are the default `security.mode: enforced` contract. A
-   project-owned `.sandbox/workspace.yaml` may declare the first-class
+   project-owned `.sandbox/sandbox.yaml` may declare the first-class
    `workspace.mount: host` contract for exactly its resolved project root (derived
    directory, `git.mode: existing`, native `workspace` resolving to that root,
    exact inspection match, source skipped in backups, no restore target/backup).
@@ -41,9 +41,10 @@ Read in this order:
    argv execution, path safety, secret redaction and project policy convergence)
    are never waived.
 6. **Native state is authoritative.** Receipts record intent and ownership only.
-7. **Reviewed plans use `lib/plan.py`.** Do not invent a new ad-hoc plan hash.
-8. **Scripts are thin.** Behavior belongs in `lib/`; scripts parse arguments,
-   print reviewed plans, confirm and map errors to exit codes.
+7. **Reviewed plans use `src/sandboxspec/plan.py`.** Do not invent a new ad-hoc plan hash.
+8. **Commands are thin.** Behavior belongs in `src/sandboxspec/`; command modules
+   under `src/sandboxspec/commands/` parse arguments, print reviewed plans, confirm
+   and map errors to exit codes.
 9. **Tests are required for failure modes.** Add a regression test for every new
    native behavior or live compatibility bug.
 10. **Never place credentials, pairing links, service passwords or raw logs in
@@ -68,7 +69,7 @@ note only when the module has security-relevant behavior. Example:
 
 ### Public API docstrings
 
-Every **public** class, method and function in `lib/` gets a docstring. This
+Every **public** class, method and function in `src/sandboxspec/` gets a docstring. This
 includes dataclasses and public methods on `Runner`, `StateStore`, `PolicyPlan`,
 etc. A public symbol is one whose name does not start with `_`.
 
@@ -148,7 +149,7 @@ multi-line description. Keep line length within the project’s 120-character li
 
 ## Enforcement
 
-The project enables Ruff’s pydocstyle rules for `lib/` and `scripts/` (tests are
+The project enables Ruff’s pydocstyle rules for `src/sandboxspec/` (tests are
 exempt). Run:
 
 ```bash
@@ -162,7 +163,7 @@ Either document it or explain the exception in this file.
 ## Testing rules
 
 - Use `tests/fake_runner.py` for deterministic native-tool tests.
-- Add integration coverage when a change affects real script behavior.
+- Add integration coverage when a change affects real CLI command behavior.
 - Never make `make test` touch the real daemon, network, keychain, personal
   config or a real sandbox.
 - Live tests are opt-in under `tests/live/` and must use disposable resources.
@@ -185,24 +186,25 @@ Before committing:
 
 Use these boundaries when placing new code:
 
-- `lib/config.py` — safe loading, owned-schema validation and catalog/project resolution.
-- `lib/scaffold.py` — project-owned `.sandbox` scaffolding from the catalog blueprint.
-- `lib/app.py` — `ai-workspace` command dispatcher; `lib/cli.py` — shared CLI plumbing.
-- `lib/guardrails.py` — enforced/warn mode findings and warning formatting.
-- `lib/plan.py` — reviewed plans and digests.
-- `lib/project.py` — project context, plans, provisioning, reconciliation, receipts.
-- `lib/verify.py` — read-only verification report.
-- `lib/settings.py` — native setting metadata/plan/apply.
-- `lib/policy.py` — network composition, native rules, ownership, drift.
-- `lib/environment.py` — native environment files and sandbox lifecycle.
-- `lib/security.py` — independent invariants.
-- `lib/guest.py` — guest templates/probe/bootstrap.
-- `lib/opencode.py` — native OpenCode JSON and sessions.
-- `lib/recovery.py` — backup/archive/manifest helpers.
-- `lib/state.py` — state, locks, receipts, evidence, journal, backup index.
-- `lib/runner.py` — trusted argv execution and redaction.
-- `lib/cli.py` — shared CLI plumbing.
-- `scripts/` — thin entry points and confirmation.
+- `src/sandboxspec/config.py` — safe loading, owned-schema validation and catalog/project resolution.
+- `src/sandboxspec/scaffold.py` — project-owned `.sandbox` scaffolding from the catalog blueprint.
+- `src/sandboxspec/guardrails.py` — enforced/warn mode findings and warning formatting.
+- `src/sandboxspec/plan.py` — reviewed plans and digests.
+- `src/sandboxspec/project.py` — project context, plans, provisioning, reconciliation, receipts.
+- `src/sandboxspec/verify.py` — read-only verification report.
+- `src/sandboxspec/settings.py` — native setting metadata/plan/apply.
+- `src/sandboxspec/policy.py` — network composition, native rules, ownership, drift.
+- `src/sandboxspec/environment.py` — native environment files and sandbox lifecycle.
+- `src/sandboxspec/security.py` — independent invariants.
+- `src/sandboxspec/guest.py` — guest templates/probe/bootstrap.
+- `src/sandboxspec/opencode.py` — native OpenCode JSON and sessions.
+- `src/sandboxspec/recovery.py` — backup/archive/manifest helpers.
+- `src/sandboxspec/state.py` — state, locks, receipts, evidence, journal, backup index.
+- `src/sandboxspec/runner.py` — trusted argv execution and redaction.
+- `src/sandboxspec/cli.py` — shared CLI plumbing and catalog/user-config paths.
+- `src/sandboxspec/app.py` — `sandboxspec` command dispatcher; `cli.py` — shared CLI plumbing.
+- `src/sandboxspec/commands/` — thin CLI command modules and confirmation.
+- `src/sandboxspec/data/` — packaged catalog and legacy example projects.
 
-Do not reintroduce private cross-script imports such as `provision._helper`; move
-shared behavior into `lib/`.
+Do not reintroduce private cross-command imports such as `provision._helper`; move
+shared behavior into `src/sandboxspec/`.

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from lib import guardrails
-from lib.errors import ConfigError, SecurityBlock
+from sandboxspec import guardrails
+from sandboxspec.errors import ConfigError, SecurityBlock
 
 
 def test_mode_defaults_to_enforced_and_rejects_unknown() -> None:

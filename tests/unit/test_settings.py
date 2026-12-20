@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from lib import settings
-from lib.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
+from sandboxspec import settings
+from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
 from tests.fake_runner import FakeRunner, result, settings_payload
 
 

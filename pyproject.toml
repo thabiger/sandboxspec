@@ -3,13 +3,33 @@ requires = ["setuptools>=70"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "ai-workspace"
+name = "sandboxspec"
 version = "0.1.0"
-description = "Native-first configuration and automation for local Docker Sandboxes"
+description = "Project-owned sandbox configuration, catalog and verification for AI coding environments"
+readme = "README.md"
 requires-python = ">=3.12"
+license = {text = "Apache-2.0"}
+authors = [
+  {name = "Tomasz Habiger"},
+]
+keywords = ["sandbox", "ai-agents", "developer-tools", "configuration", "verification"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Build Tools",
+]
 dependencies = [
   "PyYAML>=6.0.2,<7",
 ]
+
+[project.urls]
+Homepage = "https://github.com/thabiger/sandboxspec"
+Repository = "https://github.com/thabiger/sandboxspec"
+Issues = "https://github.com/thabiger/sandboxspec/issues"
 
 [project.optional-dependencies]
 dev = [
@@ -19,14 +39,27 @@ dev = [
 ]
 
 [project.scripts]
-ai-workspace = "lib.app:main"
+sandboxspec = "sandboxspec.app:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
-include = ["lib*", "scripts*"]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sandboxspec = [
+  "data/config/*.yaml",
+  "data/config/environments/*.yaml",
+  "data/config/profiles/*.yaml",
+  "data/config/templates/*.yaml",
+  "data/config/opencode/*.json",
+  "data/projects/*.yaml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = ["src"]
 addopts = "-q"
 markers = [
   "live: opt-in tests that touch the real Mac, Docker Sandboxes, SSH or network",
@@ -45,7 +78,6 @@ convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D"]
-"scripts/__init__.py" = ["D"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["lib"]
+known-first-party = ["sandboxspec"]

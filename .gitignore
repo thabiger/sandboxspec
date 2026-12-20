@@ -10,16 +10,18 @@ dist/
 *.egg-info/
 .DS_Store
 
-# Runtime state must never be committed. Default root is ~/ai-workspace-state.
-.ai-workspace-state/
+# Runtime state must never be committed.
+# Default root is ~/.local/state/sandboxspec (override with SANDBOXSPEC_STATE).
+sandboxspec-state/
+.sandboxspec-state/
 state/
 backups/
 receipts/
 *.log
 
 # Local private overrides
-config/local/
-projects/local/
+src/sandboxspec/data/config/local/
+src/sandboxspec/data/projects/local/
 *.local.yaml
 
 article/

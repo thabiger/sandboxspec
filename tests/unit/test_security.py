@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from lib import policy, security, settings
-from lib.errors import SecurityBlock
-from lib.policy import NetworkRule
+from sandboxspec import policy, security, settings
+from sandboxspec.errors import SecurityBlock
+from sandboxspec.policy import NetworkRule
 from tests.fake_runner import FakeRunner, settings_payload
 
 
@@ -41,7 +41,7 @@ def test_mandatory_settings_fail_fuse_and_feature_ssh_shape() -> None:
 
 
 def test_platform_contradiction_rejected(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     platform = config.load_platform(repo_root)
     broken = copy.deepcopy(platform)
@@ -51,7 +51,7 @@ def test_platform_contradiction_rejected(repo_root: Path) -> None:
 
 
 def test_local_only_denies_required(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     composed = policy.compose_profiles(

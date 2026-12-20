@@ -42,14 +42,14 @@ the reference guest currently has `/usr/bin/vim` (Vim 9.1) working.
 Default `security.mode: enforced` blocks host-exposing native `sbxenv.yaml`
 fields (`workspace`, `mounts`, `lifecycle`, `mcp`, bindings, literal/command
 secrets, passthroughs, non-loopback ports). The exception is a project-owned
-`.sandbox/workspace.yaml` with an explicit `workspace.mount: host` contract: the
+`.sandbox/sandbox.yaml` with an explicit `workspace.mount: host` contract: the
 native layer's `workspace` declaration must resolve exactly to the project root
 (`workspace: ..` from `.sandbox/<name>.sbxenv.yaml`), the plan shows a
 host-workspace notice, and `make verify` requires native inspection to report the
 project root as both workspace and effective working directory. If it reports a
 mismatch, mountless, extra host/runtime mount or unexpected working directory,
 verification fails; fix the native `workspace` path or recreate with
-`ai-workspace init --host-workspace`. Use `workspace.mount: host` for host-mounted
+`sandboxspec init --host-workspace`. Use `workspace.mount: host` for host-mounted
 source; backups skip host-owned source and restore refuses host-mounted targets
 and host-skipped backups.
 

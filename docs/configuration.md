@@ -4,16 +4,42 @@
 
 The repository does not duplicate Docker Sandboxes or OpenCode schemas.
 
+The shipped catalog lives inside the package under `src/sandboxspec/data/`
+(`config/` and legacy `projects/` in the source tree; packaged resources in an
+installed wheel). User host overrides live under `~/.config/sandboxspec/`
+(override with `SANDBOXSPEC_CONFIG`), and project configuration lives under
+`.sandbox/` in the project repository.
+
 | File | Purpose |
 |---|---|
-| `config/platform.yaml` | owned host-baseline envelope using native `sbx.settings` keys |
-| `config/environments/*.sbxenv.yaml` | catalog native environment layers; passed to `sbx env` |
-| `config/opencode/*.json` | catalog native OpenCode configuration fragments |
-| `config/profiles/*.yaml` | reviewed network rule composition |
-| `config/templates/*.yaml` | guest package/check/recipe manifests |
-| `.sandbox/workspace.yaml` | project-owned composition manifest (in the project repository) |
-| `projects/<name>.yaml` | legacy/example small composition envelope only |
-| `config/secrets.example.yaml` | metadata/references, never secret values |
+| `data/config/platform.yaml` | owned host-baseline envelope using native `sbx.settings` keys |
+| `data/config/environments/*.sbxenv.yaml` | catalog native environment layers; passed to `sbx env` |
+| `data/config/opencode/*.json` | catalog native OpenCode configuration fragments |
+| `data/config/profiles/*.yaml` | reviewed network rule composition |
+| `data/config/templates/*.yaml` | guest package/check/recipe manifests |
+| `.sandbox/sandbox.yaml` | project-owned composition manifest (in the project repository) |
+| `data/projects/<name>.yaml` | legacy/example small composition envelope only |
+| `data/config/secrets.example.yaml` | metadata/references, never secret values |
+
+### User host configuration
+
+Shipped values are safe defaults, including the documentation-only local
+inference endpoint `192.0.2.10`. Seed user overrides before using local inference
+or host-specific settings:
+
+```bash
+sandboxspec config init
+sandboxspec config init --endpoint http://192.0.2.10:1234/v1
+sandboxspec config path
+```
+
+User files override shipped catalog files of the same relative name. The seeded
+set is `platform.yaml`, `opencode/local.json` and `profiles/local-llm.yaml` so
+the platform endpoint, OpenCode `baseURL` and local-inference policy stay aligned.
+`--endpoint` rewrites all three consistently; review the files before applying the
+host baseline. Precedence is shipped catalog < user config < project `.sandbox/`,
+with the project-local shadowing restriction below still enforced against both
+catalog and user-config entries.
 
 ## Generic host settings
 
@@ -109,12 +135,12 @@ host-exposing field still follows the guardrail mode.
 ### Host-mounted project workspace
 
 Mountless (`workspace.mount: none`, the default) creates the canonical guest
-workspace under `/home/agent`. A project-owned `.sandbox/workspace.yaml` may
+workspace under `/home/agent`. A project-owned `.sandbox/sandbox.yaml` may
 instead declare a first-class host-mounted workspace contract for its resolved
 project root:
 
 ```yaml
-# .sandbox/workspace.yaml
+# .sandbox/sandbox.yaml
 workspace:
   mount: host
   git:
@@ -128,7 +154,7 @@ workspace: ..
 
 - `workspace.directory` must be omitted for host mounts; the effective workspace
   path is the resolved `project_root` (native `sbx` mounts the host directory at
-  the same absolute path inside the guest). `ai-workspace init --host-workspace`
+  the same absolute path inside the guest). `sandboxspec init --host-workspace`
   scaffolds this layout.
 - The native `workspace` declaration is resolved relative to the layer file that
   declares it (or absolute) and must resolve exactly to the project root.
@@ -195,7 +221,7 @@ Host and guest use the OpenCode 2.5 line. The local provider is native V2 JSON:
 Objects merge recursively; arrays and scalars replace. Duplicate JSON keys are
 rejected. The composed file is deployed inside the guest as
 `~/.config/opencode/opencode.json`; the previous file is preserved as
-`opencode.json.ai-workspace.bak`. The local `baseURL` must agree with
+`opencode.json.sandboxspec.bak`. The local `baseURL` must agree with
 `platform.inference.local.endpoint`, so the endpoint is not duplicated silently.
 
 Add provider/model/permission properties directly in JSON; no Python provider or
@@ -207,37 +233,39 @@ A project repository can own its sandbox composition beside its source code:
 
 ```text
 <project>/.sandbox/
-  workspace.yaml          composition manifest (same envelope as projects/<name>.yaml)
+  sandbox.yaml          composition manifest (same envelope as projects/<name>.yaml)
   <name>.sbxenv.yaml       project native environment layer
   profiles/*.yaml          optional project-local network profiles
   templates/*.yaml         optional project-local guest templates
   opencode/*.json          optional project-local OpenCode fragments
 ```
 
-The tool repository stays the trusted catalog. The host baseline
-(`config/platform.yaml`), shipped profiles/templates, base environment layers and
-the secret catalog are always read from the catalog root.
+The shipped package catalog stays the trusted default. The host baseline
+(`platform.yaml`), profiles/templates, base environment layers and the secret
+catalog resolve with precedence shipped catalog < user config < project-local
+files. The catalog root defaults to packaged data and can be overridden for
+development/tests with `SANDBOXSPEC_CATALOG`.
 
 Initialise from the catalog blueprint:
 
 ```bash
-ai-workspace init --dir /path/to/project [--name NAME] [--template python] [--connection desktop-ssh]
+sandboxspec init --dir /path/to/project [--name NAME] [--template python] [--connection desktop-ssh]
 ```
 
 `init` detects a starter template (`python`, `golang` or `base`), uses its
 `recommended_profiles` plus `local-llm` and `local-only`, creates the minimal
 local-only composition and never overwrites an existing manifest. Review it with
-`ai-workspace plan` from the project directory.
+`sandboxspec plan` from the project directory.
 
 ### Reference resolution
 
 Legacy `projects/<name>.yaml` manifests keep their existing root-relative paths.
-In a `.sandbox/workspace.yaml` manifest:
+In a `.sandbox/sandbox.yaml` manifest:
 
 - `environment.files` entries are relative to `.sandbox/` unless prefixed with
-  `catalog:`, which resolves under the tool's `config/` directory, e.g.
-  `catalog:environments/base.sbxenv.yaml`. Project-local entries must end in
-  `.sbxenv.yaml`.
+  `catalog:`, which resolves under the shipped/user catalog's `config/`
+  directory (user overrides win), e.g. `catalog:environments/base.sbxenv.yaml`.
+  Project-local entries must end in `.sbxenv.yaml`.
 - `opencode.files` entries are either `catalog:opencode/<file>.json` or
   `opencode/<file>.json` relative to `.sandbox/`.
 - `template` and `network.profiles` are names. A name resolves to the catalog
@@ -257,12 +285,15 @@ layout and absolute project root; loading the same project name from a different
 project root is rejected instead of adopting the other project's receipt.
 Plans and receipts cover hashes of the resolved manifest, environment layers,
 OpenCode intent, template chain and composed network rules, and `verify` reports
-drift for each. Use `--project NAME` (or `PROJECT=NAME` with `make`) from the tool
-repository for legacy `projects/<name>.yaml` examples.
+drift for each. Runtime state defaults to `~/.local/state/sandboxspec` and is
+overridden with `SANDBOXSPEC_STATE`. Use `--project NAME` (or `PROJECT=NAME` with
+`make`) for legacy packaged `projects/<name>.yaml` examples.
 
 ## Adding a project without code
 
-Create `projects/<name>.yaml` and its native `projects/<name>.sbxenv.yaml`, then:
+Create a legacy `projects/<name>.yaml` and its native `projects/<name>.sbxenv.yaml`
+(under the catalog in development, or use a project-owned `.sandbox/` manifest
+instead), then:
 
 ```bash
 make plan PROJECT=<name>
@@ -270,7 +301,7 @@ make provision PROJECT=<name>
 ```
 
 Or scaffold a project-owned `.sandbox/` configuration in another repository and
-run the `ai-workspace` commands from that directory. Compositions use existing
+run the `sandboxspec` commands from that directory. Compositions use existing
 or project-local template and profile names. New exact profile destinations and
 new template packages/checks are data-only changes. New package-manager
 mechanisms or trust-boundary behavior may require code and a security review.

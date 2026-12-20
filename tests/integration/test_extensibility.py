@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 import yaml
 
-from lib import config, environment, guest, opencode, policy, settings
-from lib.errors import ConfigError, RuntimeFailure, SecurityBlock
-from lib.runner import CommandResult
+from sandboxspec import config, environment, guest, opencode, policy, settings
+from sandboxspec.errors import ConfigError, RuntimeFailure, SecurityBlock
+from sandboxspec.runner import CommandResult
 from tests.fake_runner import FakeRunner, result, settings_payload
 
 
@@ -262,7 +262,7 @@ def test_e18_warn_mode_accepts_host_exposing_fields(repo_root: Path, tmp_path: P
 
 
 def test_e19_host_workspace_contract_accepted_under_enforced(repo_root: Path, tmp_path: Path) -> None:
-    from lib import scaffold
+    from sandboxspec import scaffold
 
     root = _temp_repo(repo_root, tmp_path)
     project_dir = tmp_path / "host-workspace"

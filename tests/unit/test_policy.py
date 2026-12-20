@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from lib import policy
-from lib.errors import ConfigError, SecurityBlock
-from lib.policy import ComposedRules, NativeRule, NetworkRule
+from sandboxspec import policy
+from sandboxspec.errors import ConfigError, SecurityBlock
+from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
 from tests.fake_runner import FakeRunner, native_rule, policy_payload, result
 
 

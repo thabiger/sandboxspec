@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from lib import policy, project, verify
-from lib.state import StateStore
+from sandboxspec import policy, project, verify
+from sandboxspec.state import StateStore
 from tests.fake_runner import (
     FakeRunner,
     inspect_payload,

@@ -1,42 +1,67 @@
-# ai-workspace
+# sandboxspec
 
-Native-first configuration and automation for running coding agents and development
-environments in independent local Docker Sandboxes microVMs on macOS (Apple Silicon).
+Project-owned sandbox configuration, catalog and verification for AI coding
+environments. The first backend is native-first automation for independent local
+Docker Sandboxes microVMs on macOS (Apple Silicon).
 
-The goal is not another sandbox manager. Docker Sandboxes, SSH, OpenCode, VS Code,
-Git, Docker and Compose remain the primary tools. This repository adds only the
-composite workflows that genuinely span those tools: host baseline reconciliation,
-project provisioning, network-profile reconciliation, verification, connection
+The goal is not another sandbox runtime. Docker Sandboxes, SSH, OpenCode, VS Code,
+Git, Docker and Compose remain the primary tools. `sandboxspec` adds the
+composite workflows that span those tools: a reviewed catalog of profiles,
+templates and environment layers, project-owned `.sandbox/` configuration,
+plan/receipt/verification workflows, network-profile reconciliation, connection
 guidance, backup/restore and safe removal.
+
+## Install
+
+```bash
+uv tool install sandboxspec
+# or
+pipx install sandboxspec
+```
+
+Native prerequisites are operator-installed (`sbx` for Docker Sandboxes, plus
+`ssh`, `code` and `opencode` when those workflows are used). The tool never
+installs or upgrades native tools, restarts the daemon, logs in or creates a
+sandbox during installation.
 
 ## Quick start
 
+Seed editable host configuration (optional but recommended for a real local
+inference endpoint):
+
 ```bash
-./install.sh          # user-local .venv and .venv/bin/ai-workspace wrapper
-make discover         # read-only native capability evidence
-make plan             # review host settings and security assertions
-make apply            # after reviewing the plan and confirming
-make test             # offline unit/integration suite
+sandboxspec config init                              # copy shipped defaults to ~/.config/sandboxspec
+sandboxspec config init --endpoint http://HOST:PORT/v1  # keep platform/OpenCode/profile endpoint aligned
+```
+
+Review and apply the host baseline:
+
+```bash
+sandboxspec discover          # read-only native capability evidence
+sandboxspec host plan        # review host settings and security assertions
+sandboxspec host apply       # after reviewing the plan and confirming
+sandboxspec host check       # verify mandatory baseline assertions
+```
+
+Initialize and run a project-owned sandbox from a project directory:
+
+```bash
+cd /path/to/your/project
+sandboxspec init              # scaffold .sandbox/sandbox.yaml from the catalog
+sandboxspec plan              # review the provisioning plan
+sandboxspec provision         # after reviewing and confirming
+sandboxspec verify
 ```
 
 Project-owned sandbox configuration lives beside the project source and references
-the tool's catalog:
+the tool's shipped catalog. The project repository owns `.sandbox/sandbox.yaml`,
+its native environment layer and optional project-local profiles, templates and
+OpenCode fragments. Legacy `projects/<name>.yaml` compositions remain available
+with `--project` / `PROJECT=`.
 
-```bash
-export PATH="$PWD/.venv/bin:$PATH"
-cd /path/to/your/project
-ai-workspace init       # scaffold .sandbox/workspace.yaml from the catalog
-ai-workspace plan       # review the provisioning plan
-ai-workspace provision  # after reviewing and confirming
-ai-workspace verify
-```
-
-The tool repository keeps the reviewed catalog (`config/profiles`,
-`config/templates`, base environment layers, OpenCode JSON, host baseline). The
-project repository owns `.sandbox/workspace.yaml`, its native environment layer
-and optional project-local profiles, templates and OpenCode fragments. Legacy
-`projects/<name>.yaml` compositions still work with `--project` / `PROJECT=`.
-See `docs/configuration.md` for resolution rules and security boundaries.
+User host overrides live outside the package under `~/.config/sandboxspec/`
+(override with `SANDBOXSPEC_CONFIG`). Runtime state defaults to
+`~/.local/state/sandboxspec` (override with `SANDBOXSPEC_STATE`).
 
 Everyday work stays native:
 
@@ -54,8 +79,9 @@ code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
 - **Configuration over code.** Native settings, environment layers, OpenCode JSON,
   profiles, templates and projects are data. Adding an ordinary supported vendor
   setting normally requires no Python change.
-- **Thin automation.** Make targets exist only for composite work; there are no
-  wrappers for `sbx ls`, logs, shells, ports, secrets, sessions or stop.
+- **Packaged catalog, project-owned config.** The reviewed catalog ships with the
+  package; each project repository owns only its `.sandbox/` configuration and
+  may extend the catalog locally without shadowing catalog names.
 - **Independent security checks.** Mandatory assertions inspect effective native
   state; they are not derived from the configuration being checked.
 - **No silent fallback or widening.** Default `enforced` mode blocks host mounts,
@@ -70,24 +96,20 @@ code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
 ## Repository map
 
 ```text
-config/       catalog: platform baseline, native sbxenv layers, profiles, templates, OpenCode JSON
-projects/     legacy and example project compositions
-.sandbox/     (per project repo) project-owned workspace manifest, layers and local catalog extensions
-lib/          safe config, scaffold, app dispatcher, runner, settings, policy, environment,
-              guest, state, recovery, project workflow and verification
-scripts/      thin entry points plus the installed ai-workspace wrapper target
-tests/        offline unit/integration tests with fake native tools
-docs/         architecture, installation, configuration, workflows, security, testing
+src/sandboxspec/            package modules and cwd-oriented CLI dispatcher
+src/sandboxspec/data/       package catalog: platform baseline, native sbxenv layers,
+                            profiles, templates, OpenCode JSON and legacy examples
+tests/                      offline unit/integration tests with fake native tools
+docs/                       architecture, installation, configuration, workflows, security, testing
 ```
 
-## Status
+## Development
 
-This is an **early-stage implementation**. The offline test suite covers
-configuration, security assertions and workflow behavior with deterministic fake
-native tools. Some native workflows have been exercised against a real Docker
-Sandboxes installation; desktop GUI integration, local inference, hosted
-providers, nested builds and full restore/removal remain operator-run and are not
-claimed as fully verified.
+```bash
+./install.sh          # local .venv, requirements, editable package install
+make test
+make lint
+```
 
 See `docs/architecture.md` for the design, `docs/configuration.md` and
 `docs/contracts.md` for the configuration contract, and `docs/testing.md` for

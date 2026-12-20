@@ -9,11 +9,11 @@ environment fields; every block below stays hard in both modes.
 
 | Object | Location | Schema owner | Closed schema |
 |---|---|---|---|
-| Platform Baseline | `config/platform.yaml` | repository | yes |
-| Agent Config Fragments | `config/opencode/*.json` | OpenCode | open at key level; closed at selection, merge and credential checks |
-| Network Profile | `config/profiles/<name>.yaml` | repository | yes |
-| Guest Template | `config/templates/<name>.yaml` | repository | yes |
-| Secret Catalog | `config/secrets.example.yaml` | repository | yes |
+| Platform Baseline | packaged `config/platform.yaml` (+ user override) | packaged catalog / user config | yes |
+| Agent Config Fragments | packaged `config/opencode/*.json` (+ user/project overrides) | OpenCode | open at key level; closed at selection, merge and credential checks |
+| Network Profile | packaged `config/profiles/<name>.yaml` (+ user/project extensions) | packaged catalog / user config / project | yes |
+| Guest Template | packaged `config/templates/<name>.yaml` (+ user/project extensions) | packaged catalog / user config / project | yes |
+| Secret Catalog | packaged `config/secrets.example.yaml` | packaged catalog / user config | yes |
 
 ---
 
@@ -62,7 +62,12 @@ backup:
   max_archive_gib: 5                  # 1..100
 ```
 
-**Source:** `lib/config.py` (`load_platform`), `lib/settings.py`, `lib/security.py`.
+**Source:** `src/sandboxspec/config.py` (`load_platform`, `platform_config_path`,
+`_user_override`), `src/sandboxspec/settings.py`, `src/sandboxspec/security.py`.
+
+User configuration under `~/.config/sandboxspec/platform.yaml` (or
+`SANDBOXSPEC_CONFIG`) overrides the packaged baseline file as a whole; use
+`sandboxspec config init` to seed it.
 
 **Contract:**
 
@@ -81,7 +86,7 @@ backup:
   booleans are the expected default inspection result and (with the host
   settings block) remain hard in both guardrail modes. `mountless: true` remains
   the platform default and cannot be weakened by project config; a project-owned
-  `.sandbox/workspace.yaml` may declare the separate, independently verified
+  `.sandbox/sandbox.yaml` may declare the separate, independently verified
   `workspace.mount: host` contract for exactly its resolved project root (see
   section 6).
 - Cross-object role: for local-only projects every OpenCode local
@@ -108,8 +113,8 @@ resolve inside the repo under `config/opencode/`.
 }
 ```
 
-**Source:** `lib/opencode.py` (`compose_config`, `deploy_config`),
-`lib/config.py` (`load_project`).
+**Source:** `src/sandboxspec/opencode.py` (`compose_config`, `deploy_config`),
+`src/sandboxspec/config.py` (`load_project`).
 
 **Contract:**
 
@@ -126,7 +131,7 @@ resolve inside the repo under `config/opencode/`.
   `local/`, at least one `settings.baseURL` must exist, and every such
   baseURL must exactly equal `platform.inference.local.endpoint`.
 - Deployment: written to `/home/agent/.config/opencode/opencode.json`,
-  previous file preserved as `opencode.json.ai-workspace.bak`, existing
+  previous file preserved as `opencode.json.sandboxspec.bak`, existing
   guest config merged under the desired keys so unknown native keys (e.g.
   kit MCP gateway) survive, `chown agent:agent`, `chmod 600`, read back.
   Verification compares only the managed subset; extra guest keys and
@@ -153,8 +158,8 @@ sbx:
           reason: Hosted OpenCode subdomains must not be usable in a local-only project
 ```
 
-**Source:** `lib/config.py` (`load_profile`, `validate_rule`),
-`lib/policy.py` (`compose_profiles`).
+**Source:** `src/sandboxspec/config.py` (`load_profile`, `validate_rule`),
+`src/sandboxspec/policy.py` (`compose_profiles`).
 
 **Contract:**
 
@@ -197,7 +202,7 @@ recipes:
 recommended_profiles: [python]        # optional advisory strings
 ```
 
-**Source:** `lib/config.py` (`load_template`), `lib/guest.py`
+**Source:** `src/sandboxspec/config.py` (`load_template`), `src/sandboxspec/guest.py`
 (`resolve_template`).
 
 **Contract:**
@@ -234,7 +239,7 @@ catalog:
     allowed_projects: [hosted-go]
 ```
 
-**Source:** `lib/config.py` (`load_secrets_catalog`), `lib/security.py`.
+**Source:** `src/sandboxspec/config.py` (`load_secrets_catalog`), `src/sandboxspec/security.py`.
 
 **Contract:**
 
@@ -254,18 +259,22 @@ catalog:
   not automatically cross-checked, and `allowed_projects` is validated
   metadata that no code compares against the consuming project yet.
 
-## 6. Project-Owned Workspace — `.sandbox/workspace.yaml`
+## 6. Project-Owned Workspace — `.sandbox/sandbox.yaml`
 
-**Source:** `lib/config.py` (`load_project`, `resolve_config_reference`,
-`resolve_named_config`, `discover_workspace_project`), `lib/scaffold.py`.
+**Source:** `src/sandboxspec/config.py` (`load_project`, `resolve_config_reference`,
+`resolve_named_config`, `discover_workspace_project`), `src/sandboxspec/scaffold.py`.
 
 **Contract:**
 
+- Catalog lookup precedence is packaged shipped data < user config
+  (`~/.config/sandboxspec/`, override `SANDBOXSPEC_CONFIG`) < project-local files.
+  The packaged catalog root defaults to package data and can be overridden with
+  `SANDBOXSPEC_CATALOG` for development/tests.
 - The manifest uses the same closed composition schema as `projects/<name>.yaml`;
   `name` is validated and is the native sandbox name.
 - Project-local references resolve only inside `.sandbox/`; `catalog:` references
-  resolve inside the catalog's `config/` directory. Absolute paths, `..` and
-  symlink escapes are rejected.
+  resolve inside the effective catalog's `config/` directory (user overrides win
+  over packaged files). Absolute paths, `..` and symlink escapes are rejected.
 - OpenCode fragments must be `catalog:opencode/<file>.json` or
   `opencode/<file>.json` under `.sandbox/`.
 - Template and profile names resolve project-local first only when no catalog

@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from lib import opencode
-from lib.errors import SecurityBlock
+from sandboxspec import opencode
+from sandboxspec.errors import SecurityBlock
 from tests.fake_runner import FakeRunner, result
 
 
 def test_compose_actual_local_config(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     platform = config.load_platform(repo_root)
     composed = opencode.compose_config(

@@ -6,13 +6,13 @@ from typing import Any
 
 import pytest
 
-from lib import environment
-from lib.errors import ConflictError, SecurityBlock
+from sandboxspec import environment
+from sandboxspec.errors import ConflictError, SecurityBlock
 from tests.fake_runner import FakeRunner, inspect_payload, result, sandbox_list
 
 
 def test_load_composition_and_hashes(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     files = environment.load_composition(repo_root, project)
@@ -22,7 +22,7 @@ def test_load_composition_and_hashes(repo_root: Path) -> None:
 
 
 def test_native_plan_argv_is_explicit(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     files = environment.load_composition(repo_root, project)
@@ -35,7 +35,7 @@ def test_native_plan_argv_is_explicit(repo_root: Path) -> None:
 
 
 def test_create_refuses_existing_identity(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     files = environment.load_composition(repo_root, project)
@@ -49,7 +49,7 @@ def test_create_refuses_existing_identity(repo_root: Path) -> None:
 
 
 def test_create_keeps_native_approval_and_inspects(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     files = environment.load_composition(repo_root, project)
@@ -74,7 +74,7 @@ def test_create_keeps_native_approval_and_inspects(repo_root: Path) -> None:
 
 
 def test_create_uses_native_force_only_when_reviewed(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     files = environment.load_composition(repo_root, project)
@@ -136,7 +136,7 @@ def test_assert_mountless_rejects_host_and_broad_ports() -> None:
 
 
 def test_identity_id_mismatch(repo_root: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     info = environment.SandboxInfo(
@@ -260,7 +260,7 @@ def test_assert_mountless_warn_mode_returns_findings() -> None:
 
 
 def test_create_environment_mode_controls_inspection(repo_root: Path, tmp_path: Path) -> None:
-    from lib import config
+    from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
     files = environment.load_composition(repo_root, project)
@@ -296,7 +296,7 @@ def test_load_composition_warn_mode_collects_warnings(repo_root: Path, tmp_path:
     project = yaml.safe_load(project_path.read_text(encoding="utf-8"))
     project["security"] = {"mode": "warn"}
     project_path.write_text(yaml.safe_dump(project), encoding="utf-8")
-    from lib import config
+    from sandboxspec import config
 
     loaded_project = config.load_project(root, "demo-api")
     files = environment.load_composition(root, loaded_project)

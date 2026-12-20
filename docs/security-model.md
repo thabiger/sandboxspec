@@ -8,7 +8,7 @@ Every project has a reviewed `security.mode` (default `enforced` from
 - **`enforced` (default):** blocks host-exposing/risky native environment
   features and fails verification when inspection finds them. This is the
   historical contract documented below, with one explicit project-scoped
-  exception: a project-owned `.sandbox/workspace.yaml` may declare
+  exception: a project-owned `.sandbox/sandbox.yaml` may declare
   `workspace.mount: host` to mount exactly its resolved project root. The native
   `workspace` declaration must resolve to that root; additional workspaces, kit
   mounts, runtime mounts and all other host-exposing fields remain blocked.
@@ -36,7 +36,7 @@ unparseable mount fails hard in both modes.
 | S04 | Deny-by-default egress with reviewed exceptions | native `default-deny-all` check, composed profiles, effective `policy check` (both modes) |
 | S05 | No host control-plane or cross-project access; loopback listeners only | ports host-IP validation, inspection; non-loopback publication warns in warn mode |
 | S06 | No raw credentials in config, argv, plans, logs, backups or state | secret-shape redaction; raw credential warnings never echo values; literal/command secret sources blocked in enforced and warned in warn mode |
-| S07 | Trusted argv, no shell/eval/guest-supplied host commands | `lib/runner.py`; lifecycle/host-command features blocked in enforced and warned in warn mode |
+| S07 | Trusted argv, no shell/eval/guest-supplied host commands | `src/sandboxspec/runner.py`; lifecycle/host-command features blocked in enforced and warned in warn mode |
 | S08 | Unknown effective security state blocks activation | missing metadata/assertions/policy become explicit failures; unparseable inspection records remain hard in both modes |
 | S09 | Removal requires confirmation and backup safety | `make remove` gate; no bulk deletion or `--force` default |
 | S10 | Source/session recovery independent of VM | manifest backup + safe restore workflow |

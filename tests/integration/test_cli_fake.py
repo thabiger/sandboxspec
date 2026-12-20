@@ -79,7 +79,6 @@ def _scenario(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 def _run(
-    script: str,
     tmp_path: Path,
     scenario: Path,
     bin_dir: Path,
@@ -87,15 +86,18 @@ def _run(
     extra_env: dict[str, str],
     script_args: list[str] | None = None,
 ) -> str:
+    repo = Path(__file__).resolve().parents[2]
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env["AI_WORKSPACE_STATE"] = str(tmp_path / "state")
+    env["PYTHONPATH"] = str(repo / "src")
+    env["SANDBOXSPEC_CONFIG"] = str(tmp_path / "user-config")
+    env["SANDBOXSPEC_STATE"] = str(tmp_path / "state")
     env["FAKE_SBX_SCENARIO"] = str(scenario)
     env["FAKE_SBX_CALLS"] = str(calls)
     env.update(extra_env)
     completed = subprocess.run(
-        [sys.executable, script, *(script_args or [])],
-        cwd=Path(__file__).resolve().parents[2],
+        [sys.executable, "-m", "sandboxspec", *(script_args or [])],
+        cwd=repo,
         env=env,
         text=True,
         capture_output=True,
@@ -107,7 +109,7 @@ def _run(
 
 def test_platform_plan_with_fake_native_tool(tmp_path: Path) -> None:
     scenario, bin_dir, calls = _scenario(tmp_path)
-    output = _run("scripts/platform.py", tmp_path, scenario, bin_dir, calls, {}, ["plan"])
+    output = _run(tmp_path, scenario, bin_dir, calls, {}, ["host", "plan"])
     assert "Host baseline plan" in output
     assert "plan hash:" in output
     text = calls.read_text(encoding="utf-8")
@@ -118,12 +120,12 @@ def test_platform_plan_with_fake_native_tool(tmp_path: Path) -> None:
 def test_project_plan_with_fake_native_tool(tmp_path: Path) -> None:
     scenario, bin_dir, calls = _scenario(tmp_path)
     output = _run(
-        "scripts/plan.py",
         tmp_path,
         scenario,
         bin_dir,
         calls,
         {"PROJECT": "demo-api"},
+        ["plan"],
     )
     assert "Project provisioning plan" in output
     assert "Native `sbx env plan` output" in output

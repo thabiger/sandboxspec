@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 import yaml
 
-from lib import app, config, environment, policy, project, recovery, scaffold, verify
-from lib.errors import BackupError, ConfigError, SecurityBlock
-from lib.state import BackupIndex, StateStore
+from sandboxspec import app, config, environment, policy, project, recovery, scaffold, verify
+from sandboxspec.errors import BackupError, ConfigError, SecurityBlock
+from sandboxspec.state import BackupIndex, StateStore
 from tests.fake_runner import FakeRunner, inspect_payload, policy_payload, result, sandbox_list, settings_payload
 
 
@@ -574,11 +574,11 @@ def _guest_backup_fixture(state: StateStore, project: str = "other") -> str:
 
 
 def test_restore_refuses_host_skipped_backup_and_host_target(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
-    from scripts import restore
+    from sandboxspec.commands import restore
 
     project_dir = _host_project(repo_root, tmp_path)
     state_root = tmp_path / "state"
-    monkeypatch.setenv("AI_WORKSPACE_STATE", str(state_root))
+    monkeypatch.setenv("SANDBOXSPEC_STATE", str(state_root))
     state = StateStore(state_root)
     loaded = config.load_project(repo_root, None, project_root=project_dir)
     loaded["backup"]["sessions"] = False
@@ -617,4 +617,4 @@ def test_restore_refuses_host_skipped_backup_and_host_target(repo_root: Path, tm
     guest_backup = _guest_backup_fixture(state)
     with pytest.raises(SecurityBlock, match="host-mounted workspace"):
         restore.main(["--project", "host-api", "--backup", guest_backup])
-    assert os.environ.get("AI_WORKSPACE_STATE") == str(state_root)
+    assert os.environ.get("SANDBOXSPEC_STATE") == str(state_root)

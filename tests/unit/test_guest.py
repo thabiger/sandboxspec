@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from lib import guest
-from lib.errors import SecurityBlock
+from sandboxspec import guest
+from sandboxspec.errors import SecurityBlock
 from tests.fake_runner import FakeRunner, result
 
 PROBE = """USER=agent

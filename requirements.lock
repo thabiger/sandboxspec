@@ -14,11 +14,11 @@ pygments==2.21.0
     # via pytest
 pytest==8.4.2
     # via
-    #   ai-workspace (pyproject.toml)
+    #   sandboxspec (pyproject.toml)
     #   pytest-cov
 pytest-cov==6.3.0
-    # via ai-workspace (pyproject.toml)
+    # via sandboxspec (pyproject.toml)
 pyyaml==6.0.4
-    # via ai-workspace (pyproject.toml)
+    # via sandboxspec (pyproject.toml)
 ruff==0.17.7
-    # via ai-workspace (pyproject.toml)
+    # via sandboxspec (pyproject.toml)

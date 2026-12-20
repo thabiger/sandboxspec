@@ -1,0 +1,97 @@
+"""Backup-gated, explicitly confirmed native project removal."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
+
+from sandboxspec import cli, environment, recovery
+from sandboxspec import plan as plan_model
+from sandboxspec.errors import ConflictError, SecurityBlock
+from sandboxspec.state import utc_now
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Confirm and execute backup-gated project removal."""
+    parser = argparse.ArgumentParser(prog="remove.py")
+    parser.add_argument("--project", default=cli.project_from_environment())
+    parser.add_argument("--acknowledge-unverified", action="store_true")
+    parser.add_argument("--confirm-hash")
+    args = parser.parse_args(argv)
+    context = cli.project_context(args.project)
+    name = context.project["name"]
+    if environment.find_sandbox(context.runner, name) is None:
+        raise ConflictError(f"sandbox {name!r} does not exist")
+    info = environment.inspect_sandbox(context.runner, name)
+    inspection_warnings = environment.assert_project_identity(info, context.project, mode=context.mode)
+    for finding in inspection_warnings:
+        print(f"WARNING: {finding.display()}")
+    latest = recovery.latest_backup_for_project(context.state, name)
+    warnings: list[str] = []
+    if latest is None:
+        warnings.append("no complete backup is registered for this project")
+    else:
+        try:
+            recovery.validate_backup(
+                latest["path"],
+                max_uncompressed_gib=int(context.platform["backup"]["max_archive_gib"]),
+            )
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"latest backup failed validation: {exc}")
+        if latest.get("restore_test_status") != "passed":
+            warnings.append("latest backup has not passed a restore test")
+    if warnings and not args.acknowledge_unverified:
+        raise SecurityBlock(
+            "removal is blocked by backup safety:\n" + "\n".join(f"- {warning}" for warning in warnings)
+        )
+    lines = [
+        f"Removal plan for {name}",
+        f"  Native identity: {info.name} ({info.id}), state {info.state}",
+        f"  Latest backup: {latest['backup_id'] if latest else 'NONE'}",
+        *(
+            [f"  Override: {warning}" for warning in warnings]
+            if warnings
+            else ["  Backup: complete manifest present; restore-test status must still be reviewed"]
+        ),
+        *(
+            [
+                f"  Host workspace: {context.project['workspace']['directory']} "
+                "(not modified or deleted)"
+            ]
+            if context.project["workspace"].get("mount") == "host"
+            else []
+        ),
+        "  Native commands: sbx stop NAME; sbx env rm --name NAME <explicit files>",
+        "  Global credential bindings are not pruned automatically.",
+    ]
+    reviewed = plan_model.Plan.build(
+        "Removal plan",
+        lines,
+        name,
+        info.id,
+        str(latest),
+    )
+    cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
+    cli.require_confirmation(
+        digest=reviewed.digest,
+        provided_hash=args.confirm_hash,
+        prompt="Destroy this sandbox? This cannot be undone without the backup.",
+        typed_value=f"{name}:{info.id}",
+    )
+    environment.remove_environment(context.runner, context.files, name, confirmed=True)
+    receipt = dict(context.receipt or {})
+    receipt.update(
+        {
+            "status": "removed",
+            "removed_at": utc_now(),
+            "sandbox": {"name": name, "id": info.id},
+        }
+    )
+    context.state.write_receipt(name, receipt)
+    context.state.journal("remove.complete", {"project": name, "sandbox_id": info.id})
+    print(f"\nRemoved {name}. Backups and audit evidence were retained.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli.run_cli(main))

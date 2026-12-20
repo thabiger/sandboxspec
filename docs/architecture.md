@@ -4,11 +4,12 @@
 
 ```text
 Trusted macOS host
-  trusted catalog repository (profiles, templates, platform.yaml, secret catalog)
-  reviewed project repository (.sandbox/workspace.yaml and local config)
+  packaged shipped catalog (profiles, templates, platform.yaml, secret catalog)
+  optional user config (~/.config/sandboxspec host overrides)
+  reviewed project repository (.sandbox/sandbox.yaml and local config)
                      |
                      v
-  ai-workspace CLI / Make -> focused Python lib -> native sbx CLI/daemon
+  sandboxspec CLI -> focused package modules -> native sbx CLI/daemon
                               -> protected state/audit/backups
   OpenCode Desktop / VS Code / browser
                  |
@@ -49,23 +50,25 @@ restore target.
 
 ## Module boundaries
 
-- `lib/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema,
-  workspace discovery and catalog/project reference resolution.
-- `lib/scaffold.py` — project-owned `.sandbox` scaffold from catalog templates and profiles.
-- `lib/app.py` — cwd-oriented `ai-workspace` command dispatcher over the thin scripts.
-- `lib/guardrails.py` — enforced/warn modes, mode-sensitive findings and warning rendering.
-- `lib/plan.py` — shared reviewed-plan model and deterministic confirmation digest.
-- `lib/project.py` — project context, provisioning/reconciliation plans, commissioning, receipts.
-- `lib/verify.py` — read-only project verification report.
-- `lib/runner.py` — trusted argv execution, cloud guard, redaction, no shell.
-- `lib/settings.py` — generic native metadata, typed serialization, plan/apply.
-- `lib/environment.py` — explicit native environment layers, workspace-contract and identity checks.
-- `lib/policy.py` — profile composition, native rule IDs, ownership and drift.
-- `lib/security.py` — independent S01–S12 assertions.
-- `lib/guest.py` — generic templates, Debian/ARM64 discovery, bootstrap.
-- `lib/opencode.py` — native JSON composition and guest deployment.
-- `lib/state.py` — locks, atomic receipts and journal.
-- `lib/recovery.py` — safe archives, manifests and restore validation.
+- `src/sandboxspec/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema,
+  packaged/user catalog roots, workspace discovery and catalog/project reference resolution.
+- `src/sandboxspec/scaffold.py` — project-owned `.sandbox` scaffold from catalog templates and profiles.
+- `src/sandboxspec/app.py` — cwd-oriented `sandboxspec` command dispatcher over thin command modules.
+- `src/sandboxspec/commands/` — CLI command modules and confirmation.
+- `src/sandboxspec/data/` — packaged catalog and legacy example projects.
+- `src/sandboxspec/guardrails.py` — enforced/warn modes, mode-sensitive findings and warning rendering.
+- `src/sandboxspec/plan.py` — shared reviewed-plan model and deterministic confirmation digest.
+- `src/sandboxspec/project.py` — project context, provisioning/reconciliation plans, commissioning, receipts.
+- `src/sandboxspec/verify.py` — read-only project verification report.
+- `src/sandboxspec/runner.py` — trusted argv execution, cloud guard, redaction, no shell.
+- `src/sandboxspec/settings.py` — generic native metadata, typed serialization, plan/apply.
+- `src/sandboxspec/environment.py` — explicit native environment layers, workspace-contract and identity checks.
+- `src/sandboxspec/policy.py` — profile composition, native rule IDs, ownership and drift.
+- `src/sandboxspec/security.py` — independent S01–S12 assertions.
+- `src/sandboxspec/guest.py` — generic templates, Debian/ARM64 discovery, bootstrap.
+- `src/sandboxspec/opencode.py` — native JSON composition and guest deployment.
+- `src/sandboxspec/state.py` — locks, atomic receipts and journal.
+- `src/sandboxspec/recovery.py` — safe archives, manifests and restore validation.
 
 ## Authority and drift
 

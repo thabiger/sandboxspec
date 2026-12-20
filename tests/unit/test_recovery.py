@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from lib import recovery
-from lib.errors import BackupError
-from lib.state import BackupIndex, StateStore
+from sandboxspec import recovery
+from sandboxspec.errors import BackupError
+from sandboxspec.state import BackupIndex, StateStore
 
 
 def _tar(path: Path, entries: list[tuple[tarfile.TarInfo, bytes | None]]) -> Path:

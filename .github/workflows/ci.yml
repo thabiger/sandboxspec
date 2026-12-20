@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and development dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]" build twine
+      - name: Lint
+        run: python -m ruff check src tests
+      - name: Test
+        run: python -m pytest
+      - name: Build distributions
+        run: python -m build
+      - name: Check distributions
+        run: python -m twine check dist/*
+      - name: Smoke test wheel in clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke-venv"
+          "$RUNNER_TEMP/smoke-venv/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/smoke-venv/bin/sandboxspec" --help
+          mkdir -p "$RUNNER_TEMP/smoke-project"
+          cd "$RUNNER_TEMP/smoke-project"
+          "$RUNNER_TEMP/smoke-venv/bin/sandboxspec" init --name smoke-project --template base
+          test -f .sandbox/sandbox.yaml
+          test -f .sandbox/smoke-project.sbxenv.yaml
+      - name: Inspect packaged files
+        run: |
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+
+          wheel = next(Path("dist").glob("*.whl"))
+          names = zipfile.ZipFile(wheel).namelist()
+          assert any(name.startswith("sandboxspec/") for name in names)
+          assert any("sandboxspec/data/config/platform.yaml" in name for name in names)
+          assert not any(name.startswith(("lib/", "scripts/", "tests/")) for name in names)
+          assert not any(".archive" in name for name in names)
+          PY

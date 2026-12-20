@@ -7,7 +7,7 @@ make test
 make lint
 ```
 
-`make lint` includes Ruff's pydocstyle rules for `lib/` and `scripts/`; tests are
+`make lint` includes Ruff's pydocstyle rules for `src/sandboxspec/`; tests are
 exempt. The documentation policy is in `AGENTS.md`.
 
 The offline suite uses fake `sbx`/guest responses and isolated temporary state. It
@@ -59,7 +59,7 @@ skipping.
 ## Live Mac acceptance
 
 The live harness is separate and opt-in. It must use a unique disposable
-`ai-workspace-smoke-*` namespace, synthetic credentials and controlled endpoints.
+`sandboxspec-smoke-*` namespace, synthetic credentials and controlled endpoints.
 It must never mutate sandboxes outside that namespace or real secrets. Record
 redacted observations, versions, timestamps, expected/actual, exit status and
 `PASS`/`FAIL`/`SKIP`/`NOT RUN`.
@@ -79,6 +79,7 @@ test blocks a fully verified release claim.
 
 ## Evidence locations
 
-Runtime evidence lives outside Git in `~/ai-workspace-state/evidence/`,
-`~/ai-workspace-state/receipts/`, `~/ai-workspace-state/backups/` and the bounded
-journal. Never store credentials, pairing links or service passwords there.
+Runtime evidence lives outside Git in `~/.local/state/sandboxspec/evidence/`,
+`~/.local/state/sandboxspec/receipts/`, `~/.local/state/sandboxspec/backups/`
+and the bounded journal (override with `SANDBOXSPEC_STATE`). Never store
+credentials, pairing links or service passwords there.

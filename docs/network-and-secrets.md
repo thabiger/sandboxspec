@@ -13,7 +13,8 @@ sbx policy allow network --sandbox demo-api files.pythonhosted.org:443
 sbx policy rm network --sandbox demo-api --id RULE_ID
 ```
 
-Profiles live in `config/profiles/`. Each rule has an exact destination with an
+Profiles ship in the packaged catalog under `config/profiles/` and may be
+extended in user config or a project's `.sandbox/profiles/`. Each rule has an exact destination with an
 explicit port. Managed allow rules may not use broad wildcards or CIDR ranges;
 deny rules may use wildcards. `reason` is local review metadata and is not passed
 to the native command.

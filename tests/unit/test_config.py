@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from lib import config
-from lib.errors import ConfigError, SecurityBlock
+from sandboxspec import config
+from sandboxspec.errors import ConfigError, SecurityBlock
 
 
 def test_duplicate_yaml_key_rejected(tmp_path: Path) -> None:
@@ -73,7 +73,7 @@ def test_native_env_allowed_and_forbidden(tmp_path: Path) -> None:
 
     config_path.write_text(yaml.safe_dump(allowed), encoding="utf-8")
     loaded = config.load_yaml(config_path)
-    from lib import environment
+    from sandboxspec import environment
 
     environment.validate_native_environment(loaded, "allowed.sbxenv.yaml")
 
@@ -101,7 +101,7 @@ def test_native_env_allowed_and_forbidden(tmp_path: Path) -> None:
     ],
 )
 def test_native_env_forbidden_fields(mutation: dict, message: str) -> None:
-    from lib import environment
+    from sandboxspec import environment
 
     data = {"schemaVersion": "1", "agent": "opencode", **mutation}
     with pytest.raises(SecurityBlock, match=message):

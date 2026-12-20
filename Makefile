@@ -1,4 +1,5 @@
 PYTHON ?= .venv/bin/python
+export PYTHONPATH := src
 
 # Pass PROJECT and BACKUP through the environment, not through shell syntax.
 # Recipes never interpolate user-supplied values into a shell command line.
@@ -11,37 +12,37 @@ install:
 	./install.sh
 
 discover:
-	$(PYTHON) scripts/discover.py
+	$(PYTHON) -m sandboxspec discover
 
 plan:
-	$(PYTHON) scripts/plan.py
+	$(PYTHON) -m sandboxspec plan
 
 check:
-	$(PYTHON) scripts/platform.py check
+	$(PYTHON) -m sandboxspec host check
 
 apply:
-	$(PYTHON) scripts/apply.py
+	$(PYTHON) -m sandboxspec apply
 
 provision:
-	$(PYTHON) scripts/provision.py
+	$(PYTHON) -m sandboxspec provision
 
 verify:
-	$(PYTHON) scripts/verify.py
+	$(PYTHON) -m sandboxspec verify
 
 connect:
-	$(PYTHON) scripts/connect.py
+	$(PYTHON) -m sandboxspec connect
 
 backup:
-	$(PYTHON) scripts/backup.py
+	$(PYTHON) -m sandboxspec backup
 
 restore:
-	$(PYTHON) scripts/restore.py
+	$(PYTHON) -m sandboxspec restore
 
 remove:
-	$(PYTHON) scripts/remove.py
+	$(PYTHON) -m sandboxspec remove
 
 test:
 	$(PYTHON) -m pytest
 
 lint:
-	$(PYTHON) -m ruff check lib scripts tests
+	$(PYTHON) -m ruff check src tests

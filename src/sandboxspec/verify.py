@@ -1,0 +1,299 @@
+"""Read-only project verification report. No mutation."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from sandboxspec import environment, guest, opencode, policy, security, settings
+from sandboxspec import project as project_model
+from sandboxspec.runner import redact_text
+
+
+@dataclass
+class Check:
+    """One verification check result."""
+
+    name: str
+    status: str
+    detail: str = ""
+
+
+@dataclass
+class VerifyReport:
+    """Collected read-only verification results for a project."""
+
+    project: str
+    checks: list[Check] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def add(self, name: str, status: str, detail: str = "") -> None:
+        """Append a check result."""
+        self.checks.append(Check(name, status, detail))
+
+    @property
+    def failed(self) -> bool:
+        """Return whether any check failed."""
+        return any(check.status == "FAIL" for check in self.checks)
+
+
+def _read_guest_config(runner, sandbox: str) -> tuple[dict[str, Any] | None, str | None]:
+    result = guest.run_guest(runner, sandbox, ["cat", "/home/agent/.config/opencode/opencode.json"])
+    if result.returncode != 0:
+        return None, "guest config unreadable or sandbox stopped"
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None, "guest config is not valid JSON"
+    if not isinstance(payload, dict):
+        return None, "guest config is not a JSON object"
+    return payload, None
+
+
+def _secret_warnings(runner, project: dict[str, Any]) -> list[str]:
+    if project["inference"]["mode"] != "local-only":
+        return []
+    result = runner.run(["sbx", "secret", "ls", "--json"], check=False)
+    if result.returncode != 0:
+        return ["could not inspect native secret scopes"]
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return ["could not parse native secret metadata"]
+    warnings: list[str] = []
+    for entry in payload.get("custom_secrets", []) if isinstance(payload, dict) else []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("scope") == "global" and "opencode.ai" in (entry.get("targets") or []):
+            warnings.append(
+                "a global opencode.ai custom secret still exists; local-only access relies on "
+                "sandbox-scoped deny rules and should be rescoped with impact review"
+            )
+    return warnings
+
+
+def verify_project(context: project_model.ProjectContext) -> VerifyReport:
+    """Run all read-only project verification checks.
+
+    The report covers native identity and the mountless or host workspace
+    contract, mandatory host settings, policy conflicts/ownership, effective
+    policy decisions, config hashes, and the guest OpenCode managed subset.
+    Extra native OpenCode keys are reported as preserved, not as drift. This
+    function never mutates state.
+
+    Args:
+        context: Fully loaded project context.
+
+    Returns:
+        Verification report with PASS/FAIL/SKIP checks and warnings.
+    """
+    report = VerifyReport(project=context.project["name"])
+    info = environment.find_sandbox(context.runner, context.project["name"])
+    if info is None:
+        report.add("sandbox identity", "FAIL", "sandbox does not exist")
+        return report
+    sandbox = environment.inspect_sandbox(context.runner, context.project["name"])
+    report.add("sandbox identity", "PASS", f"{sandbox.name} ({sandbox.id}), state {sandbox.state}")
+    for finding in context.warnings:
+        report.warnings.append(finding.display())
+    try:
+        inspection_warnings = environment.assert_project_identity(
+            sandbox,
+            context.project,
+            expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+            mode=context.mode,
+        )
+        for finding in inspection_warnings:
+            report.warnings.append(finding.display())
+        mount = context.project["workspace"].get("mount", "none")
+        workspace_directory = context.project["workspace"]["directory"]
+        if mount == "host":
+            report.warnings.append(
+                "host-mounted workspace: the guest agent can modify host project files under "
+                f"{workspace_directory}"
+            )
+            detail = f"host-mounted project root {workspace_directory} matches; loopback ports only"
+        else:
+            detail = "no host/runtime mounts; loopback ports only"
+        if inspection_warnings:
+            detail = f"warn mode accepts {len(inspection_warnings)} inspection finding(s); see warnings"
+        report.add("workspace contract and loopback", "PASS", detail)
+    except Exception as exc:  # noqa: BLE001 - report a security failure as verification output
+        report.add("workspace contract and loopback", "FAIL", redact_text(str(exc)))
+    try:
+        metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
+        issues = security.check_platform_assertions(context.platform, metadata)
+        if issues:
+            report.add(
+                "host baseline",
+                "FAIL",
+                "; ".join(f"[{issue.code}] {issue.message}" for issue in issues),
+            )
+        else:
+            report.add("host baseline", "PASS", "mandatory effective settings satisfied")
+    except Exception as exc:  # noqa: BLE001
+        report.add("host baseline", "FAIL", redact_text(str(exc)))
+    try:
+        native = policy.load_native_rules(context.runner)
+        planned = project_model.policy_plan(context, native)
+        if planned.conflicts:
+            report.add("network policy", "FAIL", "; ".join(planned.conflicts))
+        elif planned.unmanaged:
+            report.add(
+                "network policy",
+                "FAIL",
+                f"{len(planned.unmanaged)} unmanaged sandbox-scoped rule(s) require review",
+            )
+        else:
+            report.add("network policy", "PASS", "no conflicts or managed-rule drift")
+        if planned.inherited:
+            inherited = "; ".join(
+                f"{rule.name or rule.id} [{rule.origin}]: {rule.decision} {', '.join(rule.resources)}"
+                for rule in planned.inherited
+            )
+            report.add(
+                "inherited/kit policy rules",
+                "PASS",
+                f"{len(planned.inherited)} observed (not owned): {inherited}",
+            )
+        else:
+            report.add("inherited/kit policy rules", "PASS", "none observed")
+        violations = policy.verify_policy(context.runner, context.project["name"], context.composed)
+        if violations:
+            report.add(
+                "effective policy decisions",
+                "FAIL",
+                "; ".join(violation.reason for violation in violations),
+            )
+        else:
+            report.add("effective policy decisions", "PASS", "all desired allow/deny decisions match")
+        expected_owned = policy.matching_owned_rule_ids(native, context.composed, context.project["name"])
+        receipt_owned = set((context.receipt or {}).get("policy", {}).get("owned_rule_ids", []))
+        missing_owned = [rule_id for rule_id in expected_owned if rule_id not in receipt_owned]
+        if missing_owned:
+            report.add(
+                "policy ownership",
+                "FAIL",
+                f"{len(missing_owned)} effective managed rule(s) are absent from the receipt",
+            )
+        else:
+            report.add("policy ownership", "PASS", "all effective managed rules are recorded")
+    except Exception as exc:  # noqa: BLE001
+        report.add("network policy", "FAIL", redact_text(str(exc)))
+    if context.receipt is None:
+        report.add("ownership receipt", "FAIL", "no receipt; identity cannot be established")
+    else:
+        recorded_source = context.receipt.get("source")
+        current_source = project_model.project_source(context)
+        if recorded_source is None:
+            report.add("project provenance", "SKIP", "receipt predates project provenance tracking")
+        elif recorded_source != current_source:
+            report.add(
+                "project provenance",
+                "FAIL",
+                f"receipt source {recorded_source!r} differs from current {current_source!r}",
+            )
+        else:
+            report.add(
+                "project provenance",
+                "PASS",
+                f"{current_source['layout']} configuration at {current_source['project_root']}",
+            )
+        receipt_mode = context.receipt.get("security_mode", "enforced")
+        if receipt_mode != context.mode:
+            report.add(
+                "security mode",
+                "FAIL",
+                f"project mode {context.mode} differs from receipt mode {receipt_mode}; review and reconcile",
+            )
+        else:
+            report.add("security mode", "PASS", f"receipt matches guardrail mode {context.mode}")
+        current_workspace = {
+            "mount": context.project["workspace"].get("mount", "none"),
+            "directory": context.project["workspace"]["directory"],
+        }
+        receipt_workspace = context.receipt.get("workspace")
+        if receipt_workspace is None:
+            if current_workspace["mount"] == "host":
+                report.add(
+                    "workspace contract",
+                    "FAIL",
+                    "receipt has no host workspace contract; review and reconcile",
+                )
+            else:
+                report.add("workspace contract", "SKIP", "receipt predates workspace contract tracking")
+        elif receipt_workspace != current_workspace:
+            report.add(
+                "workspace contract",
+                "FAIL",
+                f"receipt workspace {receipt_workspace!r} differs from current {current_workspace!r}",
+            )
+        else:
+            report.add(
+                "workspace contract",
+                "PASS",
+                f"{current_workspace['mount']} workspace at {current_workspace['directory']}",
+            )
+        declared = environment.declared_kits(context.files)
+        receipt_kits = context.receipt.get("kits")
+        if receipt_kits is None:
+            report.add("declared kits", "SKIP", "receipt predates kit tracking; environment file hash still applies")
+        elif receipt_kits != project_model._receipt_safe(declared):
+            report.add("declared kits", "FAIL", "declared kits differ from the receipt")
+        else:
+            rendered = json.dumps(declared, sort_keys=True) if declared else "none"
+            report.add("declared kits", "PASS", redact_text(rendered))
+        hashes = context.receipt.get("config_hashes", {})
+        current_hashes = project_model.config_hashes(context)
+        if hashes.get("project") != current_hashes["project"]:
+            report.add("configuration drift", "FAIL", "project composition file hash changed")
+        elif hashes.get("environment") != current_hashes["environment"]:
+            report.add("configuration drift", "FAIL", "native environment layer hash changed")
+        elif hashes.get("template") not in (None, current_hashes["template"]):
+            report.add("configuration drift", "FAIL", "resolved guest template chain changed")
+        elif hashes.get("network") not in (None, current_hashes["network"]):
+            report.add("configuration drift", "FAIL", "resolved network profile composition changed")
+        else:
+            report.add(
+                "configuration drift",
+                "PASS",
+                "project, environment, template and network hashes match the receipt",
+            )
+        if hashes.get("opencode") != current_hashes["opencode"]:
+            report.add("OpenCode intent", "FAIL", "desired OpenCode config hash changed since commission")
+        else:
+            report.add("OpenCode intent", "PASS", "desired OpenCode config hash matches the receipt")
+    guest_config, guest_config_error = _read_guest_config(context.runner, context.project["name"])
+    if guest_config is None:
+        report.add("guest OpenCode config", "SKIP", guest_config_error or "unreadable")
+    else:
+        mismatches = opencode.managed_config_matches(context.opencode_config, guest_config)
+        if mismatches:
+            report.add(
+                "guest OpenCode config",
+                "FAIL",
+                "managed configuration drift: " + "; ".join(mismatches[:3]),
+            )
+        else:
+            preserved = sorted(set(guest_config) - set(context.opencode_config))
+            detail = "managed keys match"
+            if preserved:
+                detail += "; preserved native keys: " + ", ".join(preserved)
+            report.add("guest OpenCode config", "PASS", detail)
+    report.warnings.extend(_secret_warnings(context.runner, context.project))
+    for issue in context.security_issues:
+        report.add("composition security", "FAIL", f"[{issue.code}] {issue.message}")
+    if not context.security_issues:
+        report.add("composition security", "PASS", "local-only and scope assertions satisfied")
+    return report
+
+
+def format_report(report: VerifyReport) -> str:
+    """Render a verification report."""
+    lines = [f"Verification report for {report.project}:"]
+    for check in report.checks:
+        lines.append(f"  [{check.status}] {check.name}: {check.detail}")
+    for warning in report.warnings:
+        lines.append(f"  WARNING: {redact_text(warning)}")
+    return "\n".join(lines)

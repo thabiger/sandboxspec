@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 import yaml
 
-from lib import app, cli, config, environment, guest, opencode, policy, project, scaffold
-from lib.errors import ConfigError, ConflictError
-from lib.state import StateStore
+from sandboxspec import app, cli, config, environment, guest, opencode, policy, project, scaffold
+from sandboxspec.errors import ConfigError, ConflictError
+from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
 
 
@@ -220,9 +220,9 @@ def test_project_local_opencode_fragment_and_reference_rules(repo_root: Path, tm
 
 
 def test_app_reads_process_argv(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(sys, "argv", ["ai-workspace", "--help"])
+    monkeypatch.setattr(sys, "argv", ["sandboxspec", "--help"])
     assert app.main() == 0
-    assert "usage: ai-workspace" in capsys.readouterr().out
+    assert "usage: sandboxspec" in capsys.readouterr().out
 
 
 def test_scaffold_refuses_overwrite_and_cli_init(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:

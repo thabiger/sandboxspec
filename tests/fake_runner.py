@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from lib.runner import CommandResult
+from sandboxspec.runner import CommandResult
 
 
 class FakeRunner:

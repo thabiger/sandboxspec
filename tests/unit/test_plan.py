@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from lib.plan import Plan, digest_for
+from sandboxspec.plan import Plan, digest_for
 
 
 def test_digest_is_deterministic_and_order_sensitive() -> None:
