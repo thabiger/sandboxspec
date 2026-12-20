@@ -48,6 +48,8 @@ Initialize and run a project-owned sandbox from a project directory:
 ```bash
 cd /path/to/your/project
 sandboxspec init              # scaffold .sandbox/sandbox.yaml from the catalog
+sandboxspec init --list-templates   # show shipped/user/project templates and detection markers
+sandboxspec init --interactive      # guided template, profile, connection and workspace selection
 sandboxspec plan              # review the provisioning plan
 sandboxspec provision         # after reviewing and confirming
 sandboxspec verify
@@ -59,8 +61,12 @@ its native environment layer and optional project-local profiles, templates and
 OpenCode fragments. Legacy `projects/<name>.yaml` compositions remain available
 with `--project` / `PROJECT=`.
 
-User host overrides live outside the package under `~/.config/sandboxspec/`
-(override with `SANDBOXSPEC_CONFIG`). Runtime state defaults to
+User host overrides and a user catalog overlay live outside the package under
+`~/.config/sandboxspec/` (override with `SANDBOXSPEC_CONFIG`; also XDG-aware).
+Add `templates/<name>.yaml`, `profiles/<name>.yaml`,
+`environments/<name>.sbxenv.yaml`, or `opencode/<name>.json` there; same-name
+files replace shipped catalog files entirely, and templates can declare
+`detect.files` for automatic selection during `init`. Runtime state defaults to
 `~/.local/state/sandboxspec` (override with `SANDBOXSPEC_STATE`).
 
 Everyday work stays native:

@@ -200,6 +200,10 @@ recipes:
     reason: Pinned Delve release v1.27.2 for VS Code debugging
 
 recommended_profiles: [python]        # optional advisory strings
+
+detect:                               # optional starter auto-detection metadata
+  files: [pyproject.toml, "*.sln"]    # relative files/globs; non-empty when detect present
+  priority: 10                        # optional non-negative integer, default 0
 ```
 
 **Source:** `src/sandboxspec/config.py` (`load_template`), `src/sandboxspec/guest.py`
@@ -209,6 +213,13 @@ recommended_profiles: [python]        # optional advisory strings
 
 - Closed schema; all blocks except `schema_version` optional and default
   empty.
+- `detect.files` entries are relative POSIX path patterns with no absolute path,
+  empty/`.`/`..` segments, backslashes, or recursive `**`; patterns are
+  de-duplicated. `detect.priority` is an integer in `0..1000`. `detect` applies
+  only to the template file that declares it and is not inherited through
+  `extends`. Auto-detection picks the highest matching priority; a top-priority
+  tie is reported with candidate names instead of guessing, and no match falls
+  back to `base`.
 - `packages.apt` entries match `^[a-z0-9][a-z0-9+.-]+$` — no flags, no
   option-like names.
 - Every `argv` is a non-empty list of strings passed verbatim as one argument
@@ -266,10 +277,13 @@ catalog:
 
 **Contract:**
 
-- Catalog lookup precedence is packaged shipped data < user config
-  (`~/.config/sandboxspec/`, override `SANDBOXSPEC_CONFIG`) < project-local files.
-  The packaged catalog root defaults to package data and can be overridden with
-  `SANDBOXSPEC_CATALOG` for development/tests.
+- Catalog lookup precedence is packaged shipped data < user catalog overlay
+  (`~/.config/sandboxspec/`, override `SANDBOXSPEC_CONFIG`; also XDG-aware) <
+  project-local files. The packaged catalog root defaults to package data and
+  can be overridden with `SANDBOXSPEC_CATALOG` for development/tests. A user file
+  with the same name/relative path replaces the shipped file entirely (no field
+  merge, no fallback to shipped on invalid override); `--list-*` and scaffolding
+  discovery use the same layered catalog view and report provenance.
 - The manifest uses the same closed composition schema as `projects/<name>.yaml`;
   `name` is validated and is the native sandbox name.
 - Project-local references resolve only inside `.sandbox/`; `catalog:` references
@@ -277,8 +291,10 @@ catalog:
   over packaged files). Absolute paths, `..` and symlink escapes are rejected.
 - OpenCode fragments must be `catalog:opencode/<file>.json` or
   `opencode/<file>.json` under `.sandbox/`.
-- Template and profile names resolve project-local first only when no catalog
-  entry has that name; sharing a catalog name is rejected as shadowing.
+- Template and profile names resolve from the shipped catalog with the user
+  catalog overlay replacing same-name shipped entries, and project-local entries
+  only when no catalog or user entry has that name; sharing a catalog/user name
+  from project-local `.sandbox/` is rejected as shadowing.
 - Receipt provenance records layout and project root; a receipt from another
   project root with the same name is rejected. Config hashes include manifest,
   environment layers, OpenCode intent, resolved template chain and composed

@@ -11,3 +11,6 @@ recipes:
     user: agent
     reason: Pinned Delve release v1.27.2 for VS Code debugging
 recommended_profiles: [golang]
+detect:
+  files: [go.mod]
+  priority: 20

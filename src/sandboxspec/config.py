@@ -219,16 +219,53 @@ def user_config_root() -> Path:
     return base / "sandboxspec"
 
 
-def _user_override(
+@dataclass(frozen=True)
+class CatalogLayer:
+    """One ordered catalog source root."""
+
+    source: str
+    root: Path
+
+
+@dataclass(frozen=True)
+class CatalogEntry:
+    """An effective named catalog entry and its provenance."""
+
+    kind: str
+    name: str
+    path: Path
+    source: str
+    replaces: str | None = None
+
+
+def _catalog_layers(
+    repo_root: str | Path,
+    *,
+    project_root: str | Path | None = None,
+    include_project: bool = True,
+) -> list[CatalogLayer]:
+    layers = [
+        CatalogLayer("shipped", Path(repo_root) / "config"),
+        CatalogLayer("user", user_config_root()),
+    ]
+    if include_project and project_root is not None:
+        layers.append(CatalogLayer("project", workspace_config_dir(project_root)))
+    return layers
+
+
+def _layer_file(
+    layer: CatalogLayer,
     relative: str,
     *,
     allowed_suffixes: tuple[str, ...] | None = None,
 ) -> Path | None:
-    root = user_config_root()
-    if not root.exists():
+    root = layer.root
+    if not root.exists() and not root.is_symlink():
         return None
     if not root.is_dir():
-        raise ConfigError(f"user configuration root is not a directory: {root}")
+        if layer.source == "user":
+            raise ConfigError(f"user configuration root is not a directory: {root}")
+        raise ConfigError(f"{layer.source} configuration root is not a directory: {root}")
     candidate = resolve_repo_path(
         root,
         relative,
@@ -239,13 +276,102 @@ def _user_override(
         return candidate
     raw = root / relative
     if raw.exists() or raw.is_symlink():
-        raise ConfigError(f"user configuration path is not a file: {relative}")
+        if layer.source == "user":
+            raise ConfigError(f"user configuration path is not a file: {relative}")
+        raise ConfigError(f"{layer.source} configuration path is not a file: {relative}")
     return None
+
+
+def _effective_catalog_file(
+    repo_root: str | Path,
+    relative: str,
+    *,
+    allowed_suffixes: tuple[str, ...] | None = None,
+) -> Path | None:
+    for layer in reversed(_catalog_layers(repo_root, include_project=False)):
+        found = _layer_file(layer, relative, allowed_suffixes=allowed_suffixes)
+        if found is not None:
+            return found
+    return None
+
+
+def _catalog_reference_path(
+    repo_root: str | Path,
+    relative: str,
+    *,
+    must_exist: bool,
+    allowed_suffixes: tuple[str, ...] | None = None,
+) -> Path:
+    found = _effective_catalog_file(repo_root, relative, allowed_suffixes=allowed_suffixes)
+    if found is not None:
+        return found
+    return resolve_repo_path(
+        Path(repo_root) / "config",
+        relative,
+        must_exist=must_exist,
+        allowed_suffixes=allowed_suffixes,
+    )
+
+
+def catalog_reference_exists(
+    repo_root: str | Path,
+    relative: str,
+    *,
+    allowed_suffixes: tuple[str, ...] | None = None,
+) -> bool:
+    """Return whether a catalog-relative file exists in shipped or user layers."""
+    return _effective_catalog_file(repo_root, relative, allowed_suffixes=allowed_suffixes) is not None
+
+
+def list_named_configs(
+    repo_root: str | Path,
+    kind: str,
+    *,
+    project_root: str | Path | None = None,
+) -> list[CatalogEntry]:
+    """List effective named profiles or templates with layer provenance."""
+    if kind not in NAMED_CONFIG_KINDS:
+        raise ConfigError(f"unsupported named configuration kind: {kind!r}")
+    effective: dict[str, CatalogEntry] = {}
+    for layer in _catalog_layers(repo_root, project_root=project_root, include_project=True):
+        root = layer.root
+        if not root.exists() and not root.is_symlink():
+            continue
+        if not root.is_dir():
+            if layer.source == "user":
+                raise ConfigError(f"user configuration root is not a directory: {root}")
+            raise ConfigError(f"{layer.source} configuration root is not a directory: {root}")
+        directory = root / kind
+        if not directory.exists() and not directory.is_symlink():
+            continue
+        resolved_directory = directory.resolve()
+        if not resolved_directory.is_relative_to(root.resolve()):
+            raise ConfigError(f"{layer.source} {kind} directory escapes the reviewed root: {kind}")
+        if not resolved_directory.is_dir():
+            raise ConfigError(f"{layer.source} {kind} path is not a directory: {kind}")
+        for candidate in sorted(directory.iterdir(), key=lambda item: item.name):
+            if candidate.suffix != ".yaml" or not PROFILE_NAME_RE.fullmatch(candidate.stem):
+                continue
+            if not candidate.is_file() and not candidate.is_symlink():
+                continue
+            resolved = resolve_repo_path(root, f"{kind}/{candidate.name}", allowed_suffixes=(".yaml",))
+            if not resolved.is_file():
+                raise ConfigError(f"{layer.source} configuration path is not a file: {kind}/{candidate.name}")
+            name = candidate.stem
+            previous = effective.get(name)
+            if layer.source == "project":
+                if previous is not None:
+                    continue
+                effective[name] = CatalogEntry(kind, name, resolved, "project", None)
+                continue
+            replaces = previous.source if previous is not None else None
+            effective[name] = CatalogEntry(kind, name, resolved, layer.source, replaces)
+    return [effective[name] for name in sorted(effective)]
 
 
 def platform_config_path(repo_root: str | Path) -> Path:
     """Return the effective platform configuration path."""
-    override = _user_override("platform.yaml", allowed_suffixes=(".yaml", ".yml"))
+    override = _effective_catalog_file(repo_root, "platform.yaml", allowed_suffixes=(".yaml", ".yml"))
     if override is not None:
         return override
     return resolve_repo_path(
@@ -302,11 +428,8 @@ def resolve_config_reference(
     if project_root is not None:
         if isinstance(reference, str) and reference.startswith(CATALOG_PREFIX):
             relative = reference[len(CATALOG_PREFIX) :]
-            override = _user_override(relative, allowed_suffixes=allowed_suffixes)
-            if override is not None:
-                return override
-            return resolve_repo_path(
-                Path(repo_root) / "config",
+            return _catalog_reference_path(
+                repo_root,
                 relative,
                 must_exist=must_exist,
                 allowed_suffixes=allowed_suffixes,
@@ -318,12 +441,12 @@ def resolve_config_reference(
             allowed_suffixes=allowed_suffixes,
         )
     if isinstance(reference, str) and reference.startswith("config/"):
-        override = _user_override(
+        return _catalog_reference_path(
+            repo_root,
             reference[len("config/") :],
+            must_exist=must_exist,
             allowed_suffixes=allowed_suffixes,
         )
-        if override is not None:
-            return override
     return resolve_repo_path(
         repo_root,
         reference,
@@ -350,16 +473,11 @@ def resolve_named_config(
     if not isinstance(name, str) or not PROFILE_NAME_RE.fullmatch(name):
         raise ConfigError(f"invalid {singular} name: {name!r}")
     root = Path(repo_root)
-    catalog_path = resolve_repo_path(
-        root,
-        f"config/{kind}/{name}.yaml",
-        must_exist=False,
-        allowed_suffixes=(".yaml",),
-    )
-    user_path = _user_override(f"{kind}/{name}.yaml", allowed_suffixes=(".yaml",))
-    effective_catalog = (
-        user_path if user_path is not None else catalog_path if catalog_path.is_file() else None
-    )
+    relative = f"{kind}/{name}.yaml"
+    layers = _catalog_layers(root, include_project=False)
+    shipped_path = _layer_file(layers[0], relative, allowed_suffixes=(".yaml",))
+    user_path = _layer_file(layers[1], relative, allowed_suffixes=(".yaml",))
+    effective_catalog = user_path if user_path is not None else shipped_path
     if project_root is None:
         if effective_catalog is None:
             raise ConfigError(f"{singular} not found: {name}")
@@ -698,12 +816,19 @@ def load_profile(repo_root: str | Path, reference: str, *, project_root: str | P
     profile = _mapping(raw, f"profile {reference}", allowed=allowed)
     if profile.get("schema_version") != 1:
         raise ConfigError(f"profile {reference}: schema_version must be 1")
+    description = _str(profile.get("description", ""), f"profile {reference}.description", allow_empty=True)
     extends = _list(profile.get("extends", []), f"profile {reference}.extends")
     for index, item in enumerate(extends):
         _str(item, f"profile {reference}.extends[{index}]")
     sbx = _mapping(profile.get("sbx", {}), f"profile {reference}.sbx", allowed={"policy"})
     policy = _mapping(sbx.get("policy", {}), f"profile {reference}.sbx.policy", allowed={"allow", "deny"})
-    result: dict[str, Any] = {"schema_version": 1, "extends": extends, "allow": [], "deny": []}
+    result: dict[str, Any] = {
+        "schema_version": 1,
+        "description": description,
+        "extends": extends,
+        "allow": [],
+        "deny": [],
+    }
     for decision in ("allow", "deny"):
         block = _mapping(policy.get(decision, {}), f"profile {reference}.sbx.policy.{decision}", allowed={"network"})
         rules = _list(block.get("network", []), f"profile {reference}.sbx.policy.{decision}.network")
@@ -712,6 +837,18 @@ def load_profile(repo_root: str | Path, reference: str, *, project_root: str | P
             for index, rule in enumerate(rules)
         ]
     return result
+
+
+def _validate_detect_pattern(value: Any, where: str) -> str:
+    pattern = _str(value, where)
+    if pattern.startswith("/") or "\\" in pattern:
+        raise ConfigError(f"{where} must be a relative POSIX path pattern")
+    if "**" in pattern:
+        raise ConfigError(f"{where} may not use recursive '**' patterns")
+    parts = pattern.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ConfigError(f"{where} may not contain empty, '.', or '..' path segments")
+    return pattern
 
 
 def load_template(repo_root: str | Path, reference: str, *, project_root: str | Path | None = None) -> dict[str, Any]:
@@ -735,10 +872,31 @@ def load_template(repo_root: str | Path, reference: str, *, project_root: str | 
         "checks",
         "recommended_profiles",
         "recipes",
+        "detect",
     }
     template = _mapping(raw, f"template {reference}", allowed=allowed)
     if template.get("schema_version") != 1:
         raise ConfigError(f"template {reference}: schema_version must be 1")
+    description = _str(template.get("description", ""), f"template {reference}.description", allow_empty=True)
+    detect = None
+    if "detect" in template:
+        block = _mapping(template["detect"], f"template {reference}.detect", allowed={"files", "priority"})
+        files = _list(block.get("files"), f"template {reference}.detect.files")
+        if not files:
+            raise ConfigError(f"template {reference}.detect.files may not be empty")
+        normalized_files = [
+            _validate_detect_pattern(item, f"template {reference}.detect.files[{index}]")
+            for index, item in enumerate(files)
+        ]
+        if len(set(normalized_files)) != len(normalized_files):
+            raise ConfigError(f"template {reference}.detect.files contains duplicates")
+        priority = _int(
+            block.get("priority", 0),
+            f"template {reference}.detect.priority",
+            minimum=0,
+            maximum=1000,
+        )
+        detect = {"files": normalized_files, "priority": priority}
     extends = _list(template.get("extends", []), f"template {reference}.extends")
     for index, item in enumerate(extends):
         _str(item, f"template {reference}.extends[{index}]")
@@ -786,11 +944,13 @@ def load_template(repo_root: str | Path, reference: str, *, project_root: str | 
         )
     return {
         "schema_version": 1,
+        "description": description,
         "extends": extends,
         "packages": {"apt": apt_names},
         "checks": normalized_checks,
         "recommended_profiles": recommended,
         "recipes": normalized_recipes,
+        "detect": detect,
     }
 
 
@@ -1011,7 +1171,7 @@ def load_project(
 def load_secrets_catalog(repo_root: str | Path) -> dict[str, Any]:
     """Load and validate secret catalog metadata without values."""
     root = Path(repo_root)
-    override = _user_override("secrets.example.yaml", allowed_suffixes=(".yaml", ".yml"))
+    override = _effective_catalog_file(root, "secrets.example.yaml", allowed_suffixes=(".yaml", ".yml"))
     if override is not None:
         path = override
     else:

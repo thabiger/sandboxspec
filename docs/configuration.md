@@ -6,9 +6,9 @@ The repository does not duplicate Docker Sandboxes or OpenCode schemas.
 
 The shipped catalog lives inside the package under `src/sandboxspec/data/`
 (`config/` and legacy `projects/` in the source tree; packaged resources in an
-installed wheel). User host overrides live under `~/.config/sandboxspec/`
-(override with `SANDBOXSPEC_CONFIG`), and project configuration lives under
-`.sandbox/` in the project repository.
+installed wheel). The user catalog overlay and host overrides live under
+`~/.config/sandboxspec/` (override with `SANDBOXSPEC_CONFIG` or `XDG_CONFIG_HOME`),
+and project configuration lives under `.sandbox/` in the project repository.
 
 | File | Purpose |
 |---|---|
@@ -21,7 +21,7 @@ installed wheel). User host overrides live under `~/.config/sandboxspec/`
 | `data/projects/<name>.yaml` | legacy/example small composition envelope only |
 | `data/config/secrets.example.yaml` | metadata/references, never secret values |
 
-### User host configuration
+### User catalog and host configuration
 
 Shipped values are safe defaults, including the documentation-only local
 inference endpoint `192.0.2.10`. Seed user overrides before using local inference
@@ -33,13 +33,40 @@ sandboxspec config init --endpoint http://192.0.2.10:1234/v1
 sandboxspec config path
 ```
 
-User files override shipped catalog files of the same relative name. The seeded
-set is `platform.yaml`, `opencode/local.json` and `profiles/local-llm.yaml` so
-the platform endpoint, OpenCode `baseURL` and local-inference policy stay aligned.
-`--endpoint` rewrites all three consistently; review the files before applying the
-host baseline. Precedence is shipped catalog < user config < project `.sandbox/`,
-with the project-local shadowing restriction below still enforced against both
-catalog and user-config entries.
+The user configuration directory is also a catalog overlay with the same kinds
+and relative layout as the shipped catalog:
+
+```text
+~/.config/sandboxspec/
+  platform.yaml
+  secrets.example.yaml
+  profiles/<name>.yaml
+  templates/<name>.yaml
+  environments/<name>.sbxenv.yaml
+  opencode/<name>.json
+```
+
+The seeded host-baseline set is `platform.yaml`, `opencode/local.json` and
+`profiles/local-llm.yaml` so the platform endpoint, OpenCode `baseURL` and
+local-inference policy stay aligned. `--endpoint` rewrites all three consistently;
+review the files before applying the host baseline.
+
+Catalog precedence is shipped catalog < user catalog < project-local files:
+
+- A user catalog file with the same name or relative path replaces the shipped
+  file **entirely** — there is no field merging and no implicit inheritance from
+  the replaced file. If the replacement is invalid, loading fails rather than
+  falling back to the shipped version.
+- To derive from a shipped template or profile, use a distinct name with
+  explicit `extends` (for example `templates/python-custom.yaml` with
+  `extends: [python]`).
+- Project-local `.sandbox/` profiles and templates may extend catalog or user
+  entries under unique names, but a project-local file with the same name as a
+  catalog or user entry is still rejected as silent shadowing.
+- All layers use the same closed-schema validation and path-containment checks
+  (relative paths, allowed suffixes, no `..`, no symlink escapes). Replacing a
+  safety-relevant profile such as `local-only` with weaker rules still fails the
+  project's security checks at plan time.
 
 ## Generic host settings
 
@@ -250,12 +277,39 @@ Initialise from the catalog blueprint:
 
 ```bash
 sandboxspec init --dir /path/to/project [--name NAME] [--template python] [--connection desktop-ssh]
+sandboxspec init --profile git --without-profile vscode
+sandboxspec init --list-templates
+sandboxspec init --list-profiles
+sandboxspec init --interactive
 ```
 
-`init` detects a starter template (`python`, `golang` or `base`), uses its
-`recommended_profiles` plus `local-llm` and `local-only`, creates the minimal
-local-only composition and never overwrites an existing manifest. Review it with
-`sandboxspec plan` from the project directory.
+`init` auto-detects a template from the merged catalog using template `detect`
+metadata (`python`, `golang` and `base` fallback ship by default; user and
+project-local templates can declare their own). It uses the template chain's
+`recommended_profiles`, appends `--profile` selections, omits optional
+recommendations named by `--without-profile`, and always retains `local-llm` and
+`local-only`. It creates the minimal local-only composition and never overwrites
+an existing manifest.
+
+`--list-templates` and `--list-profiles` show effective entries with their
+origin (`shipped`, `user`, or `project`) and create nothing. `--interactive` is
+opt-in and requires a TTY: it shows the detected template, lets you pick another,
+toggle profiles (mandatory profiles stay locked), and confirm connection and
+workspace-mount choices. Explicit flags prefill the interactive defaults.
+
+Template detection metadata is declarative in the template file:
+
+```yaml
+detect:
+  files: [Cargo.toml, "*.sln"]   # project-relative files/globs; any match applies
+  priority: 10                   # optional, default 0; higher wins on multiple matches
+```
+
+`detect` is not inherited through `extends`. If several templates tie at the
+highest priority, non-interactive `init` reports the candidates and asks for
+`--template` or `--interactive`; no match falls back to `base`.
+
+Review the scaffold with `sandboxspec plan` from the project directory.
 
 ### Reference resolution
 
@@ -268,11 +322,14 @@ In a `.sandbox/sandbox.yaml` manifest:
   Project-local entries must end in `.sbxenv.yaml`.
 - `opencode.files` entries are either `catalog:opencode/<file>.json` or
   `opencode/<file>.json` relative to `.sandbox/`.
-- `template` and `network.profiles` are names. A name resolves to the catalog
-  unless a project-local file exists at `.sandbox/templates/<name>.yaml` or
-  `.sandbox/profiles/<name>.yaml`. A project-local file with the same name as a
-  catalog entry is rejected as silent shadowing. Project-local profiles and
-  templates may `extends` catalog entries.
+- `template` and `network.profiles` are names. A name resolves from the user
+  catalog overlay if present (replacing a shipped entry of the same name
+  entirely), otherwise from the shipped catalog. If no catalog or user entry has
+  that name, a project-local file may provide it at
+  `.sandbox/templates/<name>.yaml` or `.sandbox/profiles/<name>.yaml`. A
+  project-local file with the same name as a catalog or user entry is rejected
+  as silent shadowing. Project-local profiles and templates may `extends`
+  catalog or user entries.
 - Absolute paths, `..` traversal and symlink escapes outside the relevant root
   are rejected. Project config cannot change host baseline settings, hard
   security invariants or the secret catalog.

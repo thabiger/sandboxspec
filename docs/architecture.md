@@ -5,7 +5,7 @@
 ```text
 Trusted macOS host
   packaged shipped catalog (profiles, templates, platform.yaml, secret catalog)
-  optional user config (~/.config/sandboxspec host overrides)
+  optional user catalog overlay (~/.config/sandboxspec whole-file overrides + host config)
   reviewed project repository (.sandbox/sandbox.yaml and local config)
                      |
                      v
@@ -28,7 +28,10 @@ are untrusted. No guest-side claim establishes host policy integrity.
 Project-owned configuration is reviewed intent, not an authority expansion: it is
 confined to `.sandbox/`, resolved without path escapes, bound into plan hashes and
 receipts with provenance, and cannot modify the host baseline, hard security
-invariants or secret catalog. Catalog profile/template names cannot be shadowed.
+invariants or secret catalog. User catalog overlay files are validated with the
+same closed schemas and path rules as shipped files and replace same-name shipped
+entries entirely; project-local `.sandbox/` entries cannot shadow catalog or user
+profile/template names.
 The single explicit project-scoped host exception is `workspace.mount: host`,
 which mounts only the resolved project root and is verified against native
 inspection; host-mounted source is host-owned, skipped by backups and never a

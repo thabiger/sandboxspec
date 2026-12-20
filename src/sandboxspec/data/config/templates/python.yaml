@@ -7,3 +7,6 @@ checks:
   - argv: ["python3", "--version"]
   - argv: ["python3", "-m", "venv", "--help"]
 recommended_profiles: [python]
+detect:
+  files: [pyproject.toml, setup.py, requirements.txt]
+  priority: 10

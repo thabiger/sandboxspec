@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +13,9 @@ from typing import Any
 import yaml
 
 from sandboxspec import cli, config, guest
-from sandboxspec.errors import ConfigError, ConflictError
+from sandboxspec.errors import Cancelled, ConfigError, ConflictError
+
+_MANDATORY_PROFILES = ("local-llm", "local-only")
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,26 @@ class ScaffoldResult:
     workspace_mount: str = "none"
 
 
+@dataclass(frozen=True)
+class TemplateMatch:
+    """A template whose detection patterns matched the project."""
+
+    name: str
+    source: str
+    priority: int
+    matched: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _InitSelection:
+    """Selections gathered by the interactive init helper."""
+
+    template: str
+    profiles: tuple[str, ...]
+    connection: str
+    host_workspace: bool
+
+
 def derive_project_name(directory: str | Path) -> str:
     """Derive a valid project name from a directory name."""
     raw = Path(directory).resolve().name.lower()
@@ -41,33 +64,176 @@ def derive_project_name(directory: str | Path) -> str:
         raise ConfigError(f"cannot derive a valid project name from {raw!r}; pass --name") from exc
 
 
+def _pattern_matches(project_root: Path, pattern: str) -> bool:
+    root = project_root.resolve()
+    try:
+        for candidate in root.glob(pattern):
+            if not candidate.is_file():
+                continue
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if resolved.is_relative_to(root):
+                return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def match_templates(project_root: str | Path, catalog_root: str | Path) -> list[TemplateMatch]:
+    """Return catalog templates whose detect patterns match the project."""
+    root = Path(project_root).resolve()
+    catalog = Path(catalog_root)
+    matches: list[TemplateMatch] = []
+    for entry in config.list_named_configs(catalog, "templates", project_root=root):
+        template = config.load_template(catalog, entry.name, project_root=root)
+        detect = template.get("detect")
+        if not detect:
+            continue
+        matched = tuple(pattern for pattern in detect["files"] if _pattern_matches(root, pattern))
+        if matched:
+            matches.append(
+                TemplateMatch(
+                    name=entry.name,
+                    source=entry.source,
+                    priority=int(detect["priority"]),
+                    matched=matched,
+                )
+            )
+    return sorted(matches, key=lambda item: (-item.priority, item.name))
+
+
 def detect_template(project_root: str | Path, catalog_root: str | Path) -> str:
-    """Select a catalog template from common project files."""
+    """Select a catalog template from declarative detect patterns."""
     root = Path(project_root)
-    candidates: list[str] = []
-    if (root / "go.mod").is_file():
-        candidates.append("golang")
-    if any((root / name).is_file() for name in ("pyproject.toml", "setup.py", "requirements.txt")):
-        candidates.append("python")
-    candidates.append("base")
-    for name in candidates:
-        path = Path(catalog_root) / "config" / "templates" / f"{name}.yaml"
-        if path.is_file():
-            return name
-    raise ConfigError(f"catalog has no usable starter template under {Path(catalog_root) / 'config/templates'}")
+    catalog = Path(catalog_root)
+    matches = match_templates(root, catalog)
+    if not matches:
+        entries = config.list_named_configs(catalog, "templates", project_root=root)
+        if not any(entry.name == "base" for entry in entries):
+            raise ConfigError(f"catalog has no usable starter template under {catalog / 'config/templates'}")
+        config.resolve_named_config(catalog, "templates", "base", project_root=root)
+        return "base"
+    top_priority = matches[0].priority
+    top = [item for item in matches if item.priority == top_priority]
+    if len(top) == 1:
+        return top[0].name
+    described = ", ".join(f"{item.name} ({', '.join(item.matched)})" for item in top)
+    raise ConfigError(
+        f"multiple templates match this project: {described}; pass --template NAME or use --interactive"
+    )
 
 
-def starter_profiles(catalog_root: str | Path, template_name: str) -> list[str]:
+def _template_description(catalog: Path, name: str, project_root: Path | None) -> tuple[str, str]:
+    template = config.load_template(catalog, name, project_root=project_root)
+    description = template.get("description", "")
+    detect = template.get("detect")
+    if not detect:
+        return description, ""
+    patterns = ", ".join(detect["files"])
+    return description, f" (detects: {patterns}; priority {detect['priority']})"
+
+
+def format_template_list(catalog_root: str | Path, project_root: str | Path | None = None) -> str:
+    """Render effective templates with provenance and detection metadata."""
+    catalog = Path(catalog_root)
+    root = None if project_root is None else Path(project_root)
+    entries = config.list_named_configs(catalog, "templates", project_root=root)
+    lines = ["Templates:"]
+    if not entries:
+        lines.append("  (none)")
+        return "\n".join(lines)
+    for entry in entries:
+        prefix = f"  {entry.name:<12} [{entry.source}]"
+        if entry.replaces:
+            prefix += f" (replaces {entry.replaces})"
+        try:
+            description, detect_text = _template_description(catalog, entry.name, root)
+        except ConfigError as exc:
+            lines.append(f"{prefix} [invalid: {exc}]")
+            continue
+        text = prefix
+        if description:
+            text += f"  {description}"
+        text += detect_text
+        lines.append(text)
+    return "\n".join(lines)
+
+
+def format_profile_list(catalog_root: str | Path, project_root: str | Path | None = None) -> str:
+    """Render effective profiles with provenance and descriptions."""
+    catalog = Path(catalog_root)
+    root = None if project_root is None else Path(project_root)
+    entries = config.list_named_configs(catalog, "profiles", project_root=root)
+    lines = ["Profiles:"]
+    if not entries:
+        lines.append("  (none)")
+        return "\n".join(lines)
+    for entry in entries:
+        prefix = f"  {entry.name:<12} [{entry.source}]"
+        if entry.replaces:
+            prefix += f" (replaces {entry.replaces})"
+        if entry.name in _MANDATORY_PROFILES:
+            prefix += " (mandatory)"
+        try:
+            description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
+        except ConfigError as exc:
+            lines.append(f"{prefix} [invalid: {exc}]")
+            continue
+        lines.append(f"{prefix}  {description}".rstrip())
+    return "\n".join(lines)
+
+
+def starter_profiles(
+    catalog_root: str | Path,
+    template_name: str,
+    *,
+    project_root: str | Path | None = None,
+    extra_profiles: Sequence[str] = (),
+    excluded_profiles: Sequence[str] = (),
+) -> list[str]:
     """Return the reviewed local-only profile set for a starter template."""
     root = Path(catalog_root)
-    chain = guest.resolve_template(root, template_name)
+    chain = guest.resolve_template(root, template_name, project_root=project_root)
     profiles = list(chain.recommended_profiles)
-    for required in ("local-llm", "local-only"):
+    for name in excluded_profiles:
+        if name in _MANDATORY_PROFILES:
+            raise ConfigError(f"profile {name!r} is mandatory for local-only starter projects")
+        if name not in profiles:
+            raise ConfigError(f"profile {name!r} is not recommended by template {template_name!r}")
+        profiles = [item for item in profiles if item != name]
+    for name in extra_profiles:
+        if name not in profiles:
+            profiles.append(name)
+    for required in _MANDATORY_PROFILES:
         if required not in profiles:
             profiles.append(required)
     for name in profiles:
-        config.resolve_named_config(root, "profiles", name)
+        config.resolve_named_config(root, "profiles", name, project_root=project_root)
     return profiles
+
+
+def validate_starter_profiles(
+    catalog_root: str | Path,
+    profiles: Sequence[str],
+    *,
+    project_root: str | Path | None = None,
+) -> list[str]:
+    """Validate an explicit starter profile selection for local-only projects."""
+    root = Path(catalog_root)
+    ordered: list[str] = []
+    for name in profiles:
+        if name not in ordered:
+            ordered.append(name)
+    if not ordered:
+        raise ConfigError("starter profile selection may not be empty")
+    for required in _MANDATORY_PROFILES:
+        if required not in ordered:
+            raise ConfigError(f"profile {required!r} is mandatory for local-only starter projects")
+    for name in ordered:
+        config.resolve_named_config(root, "profiles", name, project_root=project_root)
+    return ordered
 
 
 def starter_manifest(
@@ -77,15 +243,25 @@ def starter_manifest(
     template: str,
     connection: str = "desktop-ssh",
     host_workspace: bool = False,
+    project_root: str | Path | None = None,
+    profiles: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Build the project-owned composition manifest for a starter."""
     if connection not in {"desktop-ssh", "managed-server"}:
         raise ConfigError("connection must be desktop-ssh or managed-server")
     root = Path(catalog_root)
+    if profiles is None:
+        selected_profiles = starter_profiles(root, template, project_root=project_root)
+    else:
+        selected_profiles = validate_starter_profiles(root, profiles, project_root=project_root)
     environment_files = ["catalog:environments/base.sbxenv.yaml"]
-    template_layer = root / "config" / "environments" / f"{template}.sbxenv.yaml"
-    if template != "base" and template_layer.is_file():
-        environment_files.append(f"catalog:environments/{template}.sbxenv.yaml")
+    template_layer = f"environments/{template}.sbxenv.yaml"
+    if template != "base" and config.catalog_reference_exists(
+        root,
+        template_layer,
+        allowed_suffixes=(".yaml", ".yml"),
+    ):
+        environment_files.append(f"catalog:{template_layer}")
     environment_files.append(f"{name}.sbxenv.yaml")
     workspace = (
         {"mount": "host", "git": {"mode": "existing"}}
@@ -101,7 +277,7 @@ def starter_manifest(
         "environment": {"files": environment_files},
         "template": template,
         "network": {
-            "profiles": starter_profiles(root, template),
+            "profiles": selected_profiles,
             "additional_profiles": [],
             "allow": [],
             "deny": [],
@@ -132,6 +308,9 @@ def scaffold_project(
     template: str | None = None,
     connection: str = "desktop-ssh",
     host_workspace: bool = False,
+    extra_profiles: Sequence[str] = (),
+    excluded_profiles: Sequence[str] = (),
+    profiles: Sequence[str] | None = None,
 ) -> ScaffoldResult:
     """Create reviewed project-owned sandbox configuration without overwriting.
 
@@ -141,6 +320,8 @@ def scaffold_project(
     workspace contract for the resolved project root instead of the default
     mountless guest workspace.
     """
+    if profiles is not None and (extra_profiles or excluded_profiles):
+        raise ConfigError("profiles may not be combined with extra_profiles or excluded_profiles")
     root = Path(project_root).expanduser().resolve()
     catalog = Path(catalog_root).resolve()
     if not root.is_dir():
@@ -154,13 +335,25 @@ def scaffold_project(
     template_name = template if template is not None else detect_template(root, catalog)
     if not config.PROFILE_NAME_RE.fullmatch(template_name):
         raise ConfigError(f"invalid template name: {template_name!r}")
-    guest.resolve_template(catalog, template_name)
+    guest.resolve_template(catalog, template_name, project_root=root)
+    if profiles is not None:
+        final_profiles = validate_starter_profiles(catalog, profiles, project_root=root)
+    else:
+        final_profiles = starter_profiles(
+            catalog,
+            template_name,
+            project_root=root,
+            extra_profiles=extra_profiles,
+            excluded_profiles=excluded_profiles,
+        )
     manifest = starter_manifest(
         catalog,
         name=project_name,
         template=template_name,
         connection=connection,
         host_workspace=host_workspace,
+        project_root=root,
+        profiles=final_profiles,
     )
     environment_path = config.workspace_config_dir(root) / f"{project_name}.sbxenv.yaml"
     if environment_path.exists():
@@ -213,12 +406,201 @@ def format_scaffold(result: ScaffoldResult) -> str:
     return "\n".join(lines)
 
 
+def _interactive_available() -> bool:
+    return sys.stdin.isatty()
+
+
+def _read_prompt(prompt: str) -> str:
+    try:
+        return input(prompt).strip()
+    except EOFError as exc:
+        raise Cancelled("interactive input ended before selection completed") from exc
+
+
+def _prompt_choice(label: str, choices: Sequence[str], default: str) -> str:
+    while True:
+        answer = _read_prompt(f"{label} ({'/'.join(choices)}) [default: {default}]: ")
+        if not answer:
+            return default
+        if answer in choices:
+            return answer
+        print(f"Choose one of: {', '.join(choices)}")
+
+
+def _interactive_selection(
+    project_root: Path,
+    catalog_root: Path,
+    *,
+    template: str | None,
+    extra_profiles: Sequence[str],
+    excluded_profiles: Sequence[str],
+    connection: str,
+    host_workspace: bool,
+) -> _InitSelection:
+    root = Path(project_root).expanduser().resolve()
+    catalog = Path(catalog_root).resolve()
+    if not root.is_dir():
+        raise ConfigError(f"project directory does not exist: {root}")
+    if template is not None:
+        guest.resolve_template(catalog, template, project_root=root)
+    entries = config.list_named_configs(catalog, "templates", project_root=root)
+    if not entries:
+        raise ConfigError(f"catalog has no usable starter template under {catalog / 'config/templates'}")
+    matches = match_templates(root, catalog)
+    top_matches: list[TemplateMatch] = []
+    if matches:
+        top_priority = matches[0].priority
+        top_matches = [item for item in matches if item.priority == top_priority]
+    if template is not None:
+        default_template: str | None = template
+    elif len(top_matches) == 1:
+        default_template = top_matches[0].name
+    elif not matches and any(entry.name == "base" for entry in entries):
+        default_template = "base"
+    else:
+        default_template = None
+    if len(top_matches) == 1:
+        item = top_matches[0]
+        print(f"Detected template: {item.name} (matched: {', '.join(item.matched)})")
+    elif top_matches:
+        described = ", ".join(f"{item.name} ({', '.join(item.matched)})" for item in top_matches)
+        print(f"Multiple templates match this project: {described}")
+    elif not matches:
+        print("No template detection pattern matched this project.")
+    print("Available templates:")
+    for index, entry in enumerate(entries, start=1):
+        try:
+            description, detect_text = _template_description(catalog, entry.name, root)
+        except ConfigError as exc:
+            print(f"  {index}. {entry.name} [{entry.source}] [invalid: {exc}]")
+            continue
+        line = f"  {index}. {entry.name} [{entry.source}]"
+        if description:
+            line += f" {description}"
+        line += detect_text
+        print(line)
+    while True:
+        prompt = f"Select template [1-{len(entries)} or name]"
+        if default_template is not None:
+            prompt += f" [default: {default_template}]"
+        answer = _read_prompt(prompt + ": ")
+        if not answer:
+            if default_template is None:
+                print("Select a template explicitly.")
+                continue
+            chosen_template = default_template
+            break
+        if answer.isdigit():
+            index = int(answer)
+            if 1 <= index <= len(entries):
+                chosen_template = entries[index - 1].name
+                break
+            print(f"Choose a number between 1 and {len(entries)}.")
+            continue
+        if any(entry.name == answer for entry in entries):
+            chosen_template = answer
+            break
+        print(f"Unknown template: {answer}")
+    guest.resolve_template(catalog, chosen_template, project_root=root)
+
+    chain = guest.resolve_template(catalog, chosen_template, project_root=root)
+    recommended = set(chain.recommended_profiles)
+    selected = starter_profiles(
+        catalog,
+        chosen_template,
+        project_root=root,
+        extra_profiles=extra_profiles,
+        excluded_profiles=excluded_profiles,
+    )
+    profile_entries = config.list_named_configs(catalog, "profiles", project_root=root)
+    print("Available profiles:")
+    for index, entry in enumerate(profile_entries, start=1):
+        try:
+            description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
+        except ConfigError as exc:
+            description = f"[invalid: {exc}]"
+        tags: list[str] = []
+        if entry.name in selected:
+            tags.append("selected")
+        if entry.name in recommended:
+            tags.append("recommended")
+        if entry.name in _MANDATORY_PROFILES:
+            tags.append("mandatory")
+        tag_text = f" [{', '.join(tags)}]" if tags else ""
+        line = f"  {index}. {entry.name} [{entry.source}]{tag_text}"
+        if description:
+            line += f" {description}"
+        print(line)
+    while True:
+        answer = _read_prompt("Toggle profiles by name/number (comma-separated, blank to continue): ")
+        if not answer:
+            break
+        tokens = [token.strip() for token in answer.split(",") if token.strip()]
+        if not tokens:
+            break
+        for token in tokens:
+            if token.isdigit():
+                index = int(token)
+                if not 1 <= index <= len(profile_entries):
+                    print(f"Choose a number between 1 and {len(profile_entries)}.")
+                    continue
+                profile_name = profile_entries[index - 1].name
+            else:
+                profile_name = token
+                if not any(entry.name == profile_name for entry in profile_entries):
+                    print(f"Unknown profile: {profile_name}")
+                    continue
+            if profile_name in selected:
+                if profile_name in _MANDATORY_PROFILES:
+                    print(f"{profile_name} is mandatory and stays selected.")
+                    continue
+                selected.remove(profile_name)
+                print(f"Removed {profile_name}.")
+            else:
+                config.resolve_named_config(catalog, "profiles", profile_name, project_root=root)
+                selected.append(profile_name)
+                print(f"Added {profile_name}.")
+    final_profiles = validate_starter_profiles(catalog, selected, project_root=root)
+
+    selected_connection = _prompt_choice("Connection", ("desktop-ssh", "managed-server"), connection)
+    mount_default = "host" if host_workspace else "none"
+    mount = _prompt_choice("Workspace mount", ("none", "host"), mount_default)
+    print("Selected init configuration:")
+    print(f"  template: {chosen_template}")
+    print(f"  profiles: {', '.join(final_profiles)}")
+    print(f"  connection: {selected_connection}")
+    print(f"  workspace mount: {mount}")
+    return _InitSelection(
+        template=chosen_template,
+        profiles=tuple(final_profiles),
+        connection=selected_connection,
+        host_workspace=mount == "host",
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse scaffold arguments, write project-owned config and print next steps."""
     parser = argparse.ArgumentParser(prog="init.py")
     parser.add_argument("--dir", default=".", help="project directory to initialize")
     parser.add_argument("--name", help="project and sandbox name (default: directory name)")
     parser.add_argument("--template", help="catalog template name (default: auto-detect)")
+    parser.add_argument(
+        "--profile",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="additional network profile to select (repeatable)",
+    )
+    parser.add_argument(
+        "--without-profile",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="omit an optional template-recommended profile (repeatable)",
+    )
+    parser.add_argument("--list-templates", action="store_true", help="list available templates and exit")
+    parser.add_argument("--list-profiles", action="store_true", help="list available profiles and exit")
+    parser.add_argument("--interactive", "-i", action="store_true", help="choose template and profiles interactively")
     parser.add_argument("--connection", choices=["desktop-ssh", "managed-server"], default="desktop-ssh")
     parser.add_argument(
         "--host-workspace",
@@ -226,14 +608,49 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="declare an explicit host-mounted workspace contract for this project root",
     )
     args = parser.parse_args(argv)
-    result = scaffold_project(
-        args.dir,
-        catalog_root=cli.catalog_root(),
-        name=args.name,
-        template=args.template,
-        connection=args.connection,
-        host_workspace=args.host_workspace,
-    )
+    catalog = cli.catalog_root()
+    if args.list_templates or args.list_profiles:
+        listing_root = Path(args.dir).expanduser().resolve()
+        project_context = listing_root if listing_root.is_dir() else None
+        sections: list[str] = []
+        if args.list_templates:
+            sections.append(format_template_list(catalog, project_context))
+        if args.list_profiles:
+            sections.append(format_profile_list(catalog, project_context))
+        print("\n\n".join(sections))
+        return 0
+    if args.interactive:
+        if not _interactive_available():
+            raise Cancelled("interactive mode requires a TTY; pass --template/--profile flags instead")
+        selection = _interactive_selection(
+            Path(args.dir),
+            catalog,
+            template=args.template,
+            extra_profiles=args.profile,
+            excluded_profiles=args.without_profile,
+            connection=args.connection,
+            host_workspace=args.host_workspace,
+        )
+        result = scaffold_project(
+            args.dir,
+            catalog_root=catalog,
+            name=args.name,
+            template=selection.template,
+            connection=selection.connection,
+            host_workspace=selection.host_workspace,
+            profiles=selection.profiles,
+        )
+    else:
+        result = scaffold_project(
+            args.dir,
+            catalog_root=catalog,
+            name=args.name,
+            template=args.template,
+            connection=args.connection,
+            host_workspace=args.host_workspace,
+            extra_profiles=args.profile,
+            excluded_profiles=args.without_profile,
+        )
     print(format_scaffold(result))
     return 0
 

@@ -53,10 +53,12 @@ sandboxspec config path
 ```
 
 This creates/updates files under `~/.config/sandboxspec/` (override the location
-with `SANDBOXSPEC_CONFIG` or `XDG_CONFIG_HOME`). User files override shipped
-catalog files of the same name; project `.sandbox/` files remain confined to the
-project. Runtime state defaults to `~/.local/state/sandboxspec` and can be
-overridden with `SANDBOXSPEC_STATE`.
+with `SANDBOXSPEC_CONFIG` or `XDG_CONFIG_HOME`). The directory is also a user
+catalog overlay for custom templates, profiles, environment layers and OpenCode
+fragments; a user file with the same name replaces the shipped file entirely,
+while project `.sandbox/` files remain confined to the project. Runtime state
+defaults to `~/.local/state/sandboxspec` and can be overridden with
+`SANDBOXSPEC_STATE`.
 
 ## Quick start
 
