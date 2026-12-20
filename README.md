@@ -49,7 +49,7 @@ Initialize and run a project-owned sandbox from a project directory:
 cd /path/to/your/project
 sandboxspec init              # scaffold .sandbox/sandbox.yaml from the catalog
 sandboxspec init --list-templates   # show shipped/user/project templates and detection markers
-sandboxspec init --interactive      # guided template, profile, connection and workspace selection
+sandboxspec init --interactive      # arrow-key picker for template, profiles, connection and workspace
 sandboxspec plan              # review the provisioning plan
 sandboxspec provision         # after reviewing and confirming
 sandboxspec verify

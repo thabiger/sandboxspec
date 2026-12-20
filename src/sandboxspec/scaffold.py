@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-from sandboxspec import cli, config, guest
+from sandboxspec import cli, config, guest, tui
 from sandboxspec.errors import Cancelled, ConfigError, ConflictError
 
 _MANDATORY_PROFILES = ("local-llm", "local-only")
@@ -427,6 +427,82 @@ def _prompt_choice(label: str, choices: Sequence[str], default: str) -> str:
         print(f"Choose one of: {', '.join(choices)}")
 
 
+def _select_choice(label: str, options: Sequence[tui.Option], default: str) -> str:
+    if tui.raw_mode_supported():
+        return tui.select_one(label, options, default=default)
+    choices = tuple(option.value for option in options)
+    return _prompt_choice(label, choices, default)
+
+
+def _template_options(catalog: Path, entries: Sequence[config.CatalogEntry], root: Path) -> list[tui.Option]:
+    options: list[tui.Option] = []
+    for entry in entries:
+        hint = f"[{entry.source}]"
+        try:
+            description, detect_text = _template_description(catalog, entry.name, root)
+        except ConfigError as exc:
+            options.append(
+                tui.Option(
+                    value=entry.name,
+                    label=entry.name,
+                    hint=hint,
+                    description=f"[invalid: {exc}]",
+                    disabled=True,
+                )
+            )
+            continue
+        options.append(
+            tui.Option(
+                value=entry.name,
+                label=entry.name,
+                hint=hint,
+                description=description,
+                detail=detect_text.strip(),
+            )
+        )
+    return options
+
+
+def _profile_options(
+    catalog: Path,
+    entries: Sequence[config.CatalogEntry],
+    root: Path,
+    recommended: set[str],
+) -> list[tui.Option]:
+    options: list[tui.Option] = []
+    for entry in entries:
+        hint = f"[{entry.source}]"
+        try:
+            description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
+        except ConfigError as exc:
+            options.append(
+                tui.Option(
+                    value=entry.name,
+                    label=entry.name,
+                    hint=hint,
+                    description=f"[invalid: {exc}]",
+                    disabled=True,
+                )
+            )
+            continue
+        tags: list[str] = []
+        if entry.name in _MANDATORY_PROFILES:
+            tags.append("(mandatory)")
+        elif entry.name in recommended:
+            tags.append("(recommended)")
+        text = " ".join([*tags, description]).strip()
+        options.append(
+            tui.Option(
+                value=entry.name,
+                label=entry.name,
+                hint=hint,
+                description=text,
+                locked=entry.name in _MANDATORY_PROFILES,
+            )
+        )
+    return options
+
+
 def _interactive_selection(
     project_root: Path,
     catalog_root: Path,
@@ -467,40 +543,47 @@ def _interactive_selection(
         print(f"Multiple templates match this project: {described}")
     elif not matches:
         print("No template detection pattern matched this project.")
-    print("Available templates:")
-    for index, entry in enumerate(entries, start=1):
-        try:
-            description, detect_text = _template_description(catalog, entry.name, root)
-        except ConfigError as exc:
-            print(f"  {index}. {entry.name} [{entry.source}] [invalid: {exc}]")
-            continue
-        line = f"  {index}. {entry.name} [{entry.source}]"
-        if description:
-            line += f" {description}"
-        line += detect_text
-        print(line)
-    while True:
-        prompt = f"Select template [1-{len(entries)} or name]"
-        if default_template is not None:
-            prompt += f" [default: {default_template}]"
-        answer = _read_prompt(prompt + ": ")
-        if not answer:
-            if default_template is None:
-                print("Select a template explicitly.")
+    if tui.raw_mode_supported():
+        chosen_template = tui.select_one(
+            "Select a template",
+            _template_options(catalog, entries, root),
+            default=default_template,
+        )
+    else:
+        print("Available templates:")
+        for index, entry in enumerate(entries, start=1):
+            try:
+                description, detect_text = _template_description(catalog, entry.name, root)
+            except ConfigError as exc:
+                print(f"  {index}. {entry.name} [{entry.source}] [invalid: {exc}]")
                 continue
-            chosen_template = default_template
-            break
-        if answer.isdigit():
-            index = int(answer)
-            if 1 <= index <= len(entries):
-                chosen_template = entries[index - 1].name
+            line = f"  {index}. {entry.name} [{entry.source}]"
+            if description:
+                line += f" {description}"
+            line += detect_text
+            print(line)
+        while True:
+            prompt = f"Select template [1-{len(entries)} or name]"
+            if default_template is not None:
+                prompt += f" [default: {default_template}]"
+            answer = _read_prompt(prompt + ": ")
+            if not answer:
+                if default_template is None:
+                    print("Select a template explicitly.")
+                    continue
+                chosen_template = default_template
                 break
-            print(f"Choose a number between 1 and {len(entries)}.")
-            continue
-        if any(entry.name == answer for entry in entries):
-            chosen_template = answer
-            break
-        print(f"Unknown template: {answer}")
+            if answer.isdigit():
+                index = int(answer)
+                if 1 <= index <= len(entries):
+                    chosen_template = entries[index - 1].name
+                    break
+                print(f"Choose a number between 1 and {len(entries)}.")
+                continue
+            if any(entry.name == answer for entry in entries):
+                chosen_template = answer
+                break
+            print(f"Unknown template: {answer}")
     guest.resolve_template(catalog, chosen_template, project_root=root)
 
     chain = guest.resolve_template(catalog, chosen_template, project_root=root)
@@ -513,58 +596,81 @@ def _interactive_selection(
         excluded_profiles=excluded_profiles,
     )
     profile_entries = config.list_named_configs(catalog, "profiles", project_root=root)
-    print("Available profiles:")
-    for index, entry in enumerate(profile_entries, start=1):
-        try:
-            description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
-        except ConfigError as exc:
-            description = f"[invalid: {exc}]"
-        tags: list[str] = []
-        if entry.name in selected:
-            tags.append("selected")
-        if entry.name in recommended:
-            tags.append("recommended")
-        if entry.name in _MANDATORY_PROFILES:
-            tags.append("mandatory")
-        tag_text = f" [{', '.join(tags)}]" if tags else ""
-        line = f"  {index}. {entry.name} [{entry.source}]{tag_text}"
-        if description:
-            line += f" {description}"
-        print(line)
-    while True:
-        answer = _read_prompt("Toggle profiles by name/number (comma-separated, blank to continue): ")
-        if not answer:
-            break
-        tokens = [token.strip() for token in answer.split(",") if token.strip()]
-        if not tokens:
-            break
-        for token in tokens:
-            if token.isdigit():
-                index = int(token)
-                if not 1 <= index <= len(profile_entries):
-                    print(f"Choose a number between 1 and {len(profile_entries)}.")
-                    continue
-                profile_name = profile_entries[index - 1].name
-            else:
-                profile_name = token
-                if not any(entry.name == profile_name for entry in profile_entries):
-                    print(f"Unknown profile: {profile_name}")
-                    continue
-            if profile_name in selected:
-                if profile_name in _MANDATORY_PROFILES:
-                    print(f"{profile_name} is mandatory and stays selected.")
-                    continue
-                selected.remove(profile_name)
-                print(f"Removed {profile_name}.")
-            else:
-                config.resolve_named_config(catalog, "profiles", profile_name, project_root=root)
-                selected.append(profile_name)
-                print(f"Added {profile_name}.")
-    final_profiles = validate_starter_profiles(catalog, selected, project_root=root)
+    if tui.raw_mode_supported():
+        final_profiles = tui.select_many(
+            "Select network profiles",
+            _profile_options(catalog, profile_entries, root, recommended),
+            selected=selected,
+            locked=_MANDATORY_PROFILES,
+        )
+    else:
+        print("Available profiles:")
+        for index, entry in enumerate(profile_entries, start=1):
+            try:
+                description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
+            except ConfigError as exc:
+                description = f"[invalid: {exc}]"
+            tags: list[str] = []
+            if entry.name in selected:
+                tags.append("selected")
+            if entry.name in recommended:
+                tags.append("recommended")
+            if entry.name in _MANDATORY_PROFILES:
+                tags.append("mandatory")
+            tag_text = f" [{', '.join(tags)}]" if tags else ""
+            line = f"  {index}. {entry.name} [{entry.source}]{tag_text}"
+            if description:
+                line += f" {description}"
+            print(line)
+        while True:
+            answer = _read_prompt("Toggle profiles by name/number (comma-separated, blank to continue): ")
+            if not answer:
+                break
+            tokens = [token.strip() for token in answer.split(",") if token.strip()]
+            if not tokens:
+                break
+            for token in tokens:
+                if token.isdigit():
+                    index = int(token)
+                    if not 1 <= index <= len(profile_entries):
+                        print(f"Choose a number between 1 and {len(profile_entries)}.")
+                        continue
+                    profile_name = profile_entries[index - 1].name
+                else:
+                    profile_name = token
+                    if not any(entry.name == profile_name for entry in profile_entries):
+                        print(f"Unknown profile: {profile_name}")
+                        continue
+                if profile_name in selected:
+                    if profile_name in _MANDATORY_PROFILES:
+                        print(f"{profile_name} is mandatory and stays selected.")
+                        continue
+                    selected.remove(profile_name)
+                    print(f"Removed {profile_name}.")
+                else:
+                    config.resolve_named_config(catalog, "profiles", profile_name, project_root=root)
+                    selected.append(profile_name)
+                    print(f"Added {profile_name}.")
+        final_profiles = selected
+    final_profiles = validate_starter_profiles(catalog, final_profiles, project_root=root)
 
-    selected_connection = _prompt_choice("Connection", ("desktop-ssh", "managed-server"), connection)
+    selected_connection = _select_choice(
+        "Connection",
+        [
+            tui.Option("desktop-ssh", "desktop-ssh", description="native Desktop SSH to the sandbox"),
+            tui.Option("managed-server", "managed-server", description="managed OpenCode service on loopback"),
+        ],
+        connection,
+    )
     mount_default = "host" if host_workspace else "none"
-    mount = _prompt_choice("Workspace mount", ("none", "host"), mount_default)
+    mount = _select_choice(
+        "Workspace mount",
+        [
+            tui.Option("none", "none", description="mountless guest workspace"),
+            tui.Option("host", "host", description="mount the resolved project root"),
+        ],
+        mount_default,
+    )
     print("Selected init configuration:")
     print(f"  template: {chosen_template}")
     print(f"  profiles: {', '.join(final_profiles)}")

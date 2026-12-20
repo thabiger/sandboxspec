@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -286,6 +287,86 @@ def test_interactive_prefills_from_flags(repo_root: Path, tmp_path: Path, monkey
         "local-llm",
         "local-only",
     ]
+    assert loaded["opencode"]["connection"] == "managed-server"
+    assert loaded["workspace"]["mount"] == "host"
+
+
+def _patch_raw_picker(monkeypatch, rounds: list[list[str]]) -> None:
+    sessions = iter(rounds)
+
+    @contextmanager
+    def session():
+        keys = iter(next(sessions))
+        yield lambda: next(keys, "cancel")
+
+    monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
+    monkeypatch.setattr(scaffold.tui, "raw_mode_supported", lambda: True)
+    monkeypatch.setattr(scaffold.tui, "_raw_session", session)
+
+
+def test_interactive_tui_selects_template_and_toggles_profiles(
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    project = _project(tmp_path, marker=None, name="interactive-tui")
+    _patch_raw_picker(
+        monkeypatch,
+        [
+            ["enter"],
+            ["down", "space", "enter"],
+            ["enter"],
+            ["enter"],
+        ],
+    )
+    assert app.main(["init", "--dir", str(project), "--interactive"]) == 0
+    loaded = config.load_project(repo_root, None, project_root=project)
+    assert loaded["template"] == "base"
+    assert "containers" in loaded["network"]["profiles"]
+    assert loaded["opencode"]["connection"] == "desktop-ssh"
+    assert loaded["workspace"].get("mount", "none") == "none"
+    output = capsys.readouterr().out
+    assert "Select a template" in output
+    assert "Select network profiles" in output
+
+
+def test_interactive_tui_cancel_writes_nothing(
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    project = _project(tmp_path, marker=None, name="interactive-tui-cancel")
+    _patch_raw_picker(monkeypatch, [["enter"], ["q"]])
+    assert app.main(["init", "--dir", str(project), "--interactive"]) == int(ExitCode.CANCELLED)
+    assert not (project / ".sandbox").exists()
+
+
+def test_interactive_tui_uses_flag_defaults(
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    project = _project(tmp_path, marker=None, name="interactive-tui-prefill")
+    _patch_raw_picker(monkeypatch, [["enter"], ["enter"], ["enter"], ["enter"]])
+    assert (
+        app.main(
+            [
+                "init",
+                "--dir",
+                str(project),
+                "--interactive",
+                "--template",
+                "base",
+                "--connection",
+                "managed-server",
+                "--host-workspace",
+            ]
+        )
+        == 0
+    )
+    loaded = config.load_project(repo_root, None, project_root=project)
+    assert loaded["template"] == "base"
     assert loaded["opencode"]["connection"] == "managed-server"
     assert loaded["workspace"]["mount"] == "host"
 

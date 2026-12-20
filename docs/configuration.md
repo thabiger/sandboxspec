@@ -293,9 +293,11 @@ an existing manifest.
 
 `--list-templates` and `--list-profiles` show effective entries with their
 origin (`shipped`, `user`, or `project`) and create nothing. `--interactive` is
-opt-in and requires a TTY: it shows the detected template, lets you pick another,
-toggle profiles (mandatory profiles stay locked), and confirm connection and
-workspace-mount choices. Explicit flags prefill the interactive defaults.
+opt-in and requires a TTY: it opens arrow-key pickers (`↑`/`↓` or `j`/`k` move,
+`space` toggles profiles, `enter` confirms, `q`/`esc` cancels) for the detected
+template, profiles, connection and workspace mount; mandatory profiles stay
+locked. Terminals without raw-mode support (for example `TERM=dumb`) fall back
+to numbered line prompts. Explicit flags prefill the interactive defaults.
 
 Template detection metadata is declarative in the template file:
 

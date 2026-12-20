@@ -188,6 +188,7 @@ Use these boundaries when placing new code:
 
 - `src/sandboxspec/config.py` — safe loading, owned-schema validation and catalog/project resolution.
 - `src/sandboxspec/scaffold.py` — project-owned `.sandbox` scaffolding from the catalog blueprint.
+- `src/sandboxspec/tui.py` — interactive terminal pickers for CLI selections.
 - `src/sandboxspec/guardrails.py` — enforced/warn mode findings and warning formatting.
 - `src/sandboxspec/plan.py` — reviewed plans and digests.
 - `src/sandboxspec/project.py` — project context, plans, provisioning, reconciliation, receipts.
