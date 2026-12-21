@@ -19,6 +19,7 @@ from sandboxspec.errors import ConfigError, ConflictError, SecurityBlock
 from sandboxspec.guardrails import GuardrailFinding
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import StateStore, utc_now
+from sandboxspec.variables import ResolvedValue
 
 
 @dataclass
@@ -41,7 +42,7 @@ class ProjectContext:
     mode: str = "enforced"
     warnings: list[GuardrailFinding] = field(default_factory=list)
     variables: dict[str, str] = field(default_factory=dict)
-    variable_resolutions: dict[str, variables.ResolvedValue] = field(default_factory=dict)
+    variable_resolutions: dict[str, ResolvedValue] = field(default_factory=dict)
     local_endpoint: str | None = None
 
 
@@ -100,7 +101,7 @@ def load_context(
     warnings = [finding for env in files for finding in env.warnings]
     template = guest.resolve_template(root, project["template"], project_root=project_root)
     project_variables = environment.collect_variables(files)
-    variable_resolutions: dict[str, variables.ResolvedValue] = {}
+    variable_resolutions: dict[str, ResolvedValue] = {}
     local_endpoint: str | None = None
     local_inference = project["inference"].get("local")
     resolved_variables = dict(project_variables)

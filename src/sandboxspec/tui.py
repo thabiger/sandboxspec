@@ -13,7 +13,7 @@ import shutil
 import sys
 import termios
 import tty
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TextIO
@@ -52,7 +52,7 @@ def raw_mode_supported() -> bool:
 
 
 @contextmanager
-def _raw_session() -> Iterator[Callable[[], str]]:
+def _raw_session() -> Generator[Callable[[], str], None, None]:
     input_fd = sys.stdin.fileno()
     output = sys.stdout
     original = termios.tcgetattr(input_fd)

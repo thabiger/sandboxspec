@@ -48,7 +48,7 @@ _COMMANDS = {
 }
 
 
-def _dispatch(argv: Sequence[str]) -> int:
+def _dispatch(argv: Sequence[str] | None = None) -> int:
     if not argv or argv[0] in {"-h", "--help"}:
         print(USAGE.rstrip())
         return 0

@@ -8,7 +8,7 @@ from typing import Any
 
 from sandboxspec import environment, guest, opencode, policy, security, settings
 from sandboxspec import project as project_model
-from sandboxspec.runner import redact_text
+from sandboxspec.runner import Runner, redact_text
 
 
 @dataclass
@@ -38,7 +38,7 @@ class VerifyReport:
         return any(check.status == "FAIL" for check in self.checks)
 
 
-def _read_guest_config(runner, sandbox: str) -> tuple[dict[str, Any] | None, str | None]:
+def _read_guest_config(runner: Runner, sandbox: str) -> tuple[dict[str, Any] | None, str | None]:
     result = guest.run_guest(runner, sandbox, ["cat", "/home/agent/.config/opencode/opencode.json"])
     if result.returncode != 0:
         return None, "guest config unreadable or sandbox stopped"
@@ -51,7 +51,7 @@ def _read_guest_config(runner, sandbox: str) -> tuple[dict[str, Any] | None, str
     return payload, None
 
 
-def _secret_warnings(runner, project: dict[str, Any]) -> list[str]:
+def _secret_warnings(runner: Runner, project: dict[str, Any]) -> list[str]:
     if project["inference"]["mode"] != "local-only":
         return []
     result = runner.run(["sbx", "secret", "ls", "--json"], check=False)

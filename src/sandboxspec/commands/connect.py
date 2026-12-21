@@ -9,11 +9,11 @@ from sandboxspec import cli, environment, guest, security, settings
 from sandboxspec.errors import ConflictError
 
 
-def _check_ssh(name: str, runner) -> list[str]:
+def _check_ssh(name: str, runner: cli.Runner) -> list[str]:
     result = runner.run(["ssh", "-G", f"{name}.sbx"], check=False)
     if result.returncode != 0:
         return ["`ssh -G` failed; run `sbx setup ssh` and retry"]
-    values = {}
+    values: dict[str, str] = {}
     for line in result.stdout.splitlines():
         if " " in line:
             key, value = line.split(None, 1)

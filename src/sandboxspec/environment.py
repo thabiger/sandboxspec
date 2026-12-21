@@ -480,7 +480,7 @@ def load_composition(
         )
         for reference in project["environment"]["files"]
     ]
-    names = {env.data.get("name") for env in files if isinstance(env.data.get("name"), str)}
+    names = {env_name for env in files if isinstance(env_name := env.data.get("name"), str)}
     if any(name != project["name"] for name in names):
         raise SecurityBlock(
             f"native environment name must match the project name; found {sorted(names)} "

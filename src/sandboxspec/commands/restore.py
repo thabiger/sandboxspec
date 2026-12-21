@@ -5,15 +5,16 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from sandboxspec import cli, config, environment, guest, policy, recovery
 from sandboxspec import plan as plan_model
 from sandboxspec import project as project_model
 from sandboxspec.errors import Cancelled, ConflictError, SecurityBlock
-from sandboxspec.state import utc_now
+from sandboxspec.state import StateStore, utc_now
 
 
-def _backup_entry(state, backup_id: str) -> dict:
+def _backup_entry(state: StateStore, backup_id: str) -> dict[str, Any]:
     entries = recovery.BackupIndex(state).load()
     for entry in entries:
         if entry.get("backup_id") == backup_id:
@@ -22,7 +23,7 @@ def _backup_entry(state, backup_id: str) -> dict:
 
 
 def _extract_restore(
-    runner,
+    runner: cli.Runner,
     project_name: str,
     workspace: str,
     archive: Path,

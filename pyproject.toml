@@ -185,9 +185,6 @@ exclude = [
 paths = ["src"]
 max-complexity-allowed = 10
 
-[tool.ty]
-baseline = "ty-baseline.json"
-
 [tool.importlinter]
 root_package = "sandboxspec"
 include_external_packages = true

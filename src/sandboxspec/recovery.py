@@ -101,7 +101,8 @@ def plan_backup(
 ) -> BackupPlan:
     """Inspect a project and build a read-only backup plan."""
     info = inspect_sandbox(runner, project["name"])
-    security = project.get("security") if isinstance(project.get("security"), dict) else {}
+    raw_security = project.get("security")
+    security: Mapping[str, Any] = raw_security if isinstance(raw_security, dict) else {}
     mode = security.get("mode", "enforced")
     findings = assert_workspace_contract(info, project["workspace"], mode=mode)
     host_mounted = project["workspace"].get("mount") == "host"

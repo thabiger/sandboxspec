@@ -14,7 +14,7 @@ import os
 import re
 import tempfile
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,7 +36,7 @@ def default_state_root() -> Path:
 
 
 @contextlib.contextmanager
-def secure_umask() -> Iterator[None]:
+def secure_umask() -> Generator[None, None, None]:
     """Temporarily set a private process umask."""
     previous = os.umask(0o077)
     try:
@@ -194,7 +194,7 @@ class StateStore:
             os.fsync(handle.fileno())
 
     @contextlib.contextmanager
-    def lock(self, name: str, *, blocking: bool = True) -> Iterator[None]:
+    def lock(self, name: str, *, blocking: bool = True) -> Generator[None, None, None]:
         """Hold an exclusive advisory lock for a named operation."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,100}", name):
             raise ConfigError(f"invalid lock name: {name!r}")
