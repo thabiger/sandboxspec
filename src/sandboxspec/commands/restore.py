@@ -7,15 +7,17 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from sandboxspec import cli, guest, recovery
+from sandboxspec import cli, recovery
 from sandboxspec import project as project_model
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.state_store import BackupIndex, StateStore
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.environment import assert_project_identity
 from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
 from sandboxspec.domain.project import BackupIndexEntry, Receipt
+from sandboxspec.services.guest_bootstrap import GuestBootstrapService
 from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
 
 logger = logging.getLogger(__name__)
@@ -33,30 +35,13 @@ def _extract_restore(
     archive: Path,
     session_dir: Path | None,
 ) -> None:
-    runner = context.runner
+    gateway = SbxGuestGateway(context.runner)
     project_name = context.project.name
     workspace = context.project.workspace.directory
-    guest.run_guest(runner, project_name, ["mkdir", "-p", workspace])
     guest_archive = f"/tmp/sandboxspec-restore-{context.state.now().replace(':', '')}.tar.gz"
-    copy = runner.run(["sbx", "cp", str(archive), f"{project_name}:{guest_archive}"], check=False)
-    if copy.returncode != 0:
-        raise ConflictError("native archive transfer failed")
-    guest.run_guest(runner, project_name, ["tar", "-xzf", guest_archive, "-C", workspace])
-    guest.run_guest(runner, project_name, ["rm", "-f", guest_archive])
+    gateway.extract_archive(project_name, workspace, archive, guest_archive)
     if session_dir and session_dir.is_dir():
-        for session_file in sorted(session_dir.glob("session-*.json")):
-            remote = f"/tmp/{session_file.name}"
-            copy = runner.run(
-                ["sbx", "cp", str(session_file), f"{project_name}:{remote}"], check=False
-            )
-            if copy.returncode != 0:
-                raise ConflictError(f"native session transfer failed: {session_file.name}")
-            guest.run_guest(
-                runner,
-                project_name,
-                ["opencode", "session", "import", remote],
-            )
-            guest.run_guest(runner, project_name, ["rm", "-f", remote])
+        gateway.import_sessions(project_name, session_dir)
 
 
 @cli.settings_bound
@@ -166,8 +151,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         PolicyReconciliationService(SbxPolicyGateway(target_context.runner)).apply_policy(
             planned_policy
         )
-        guest.bootstrap_guest(
-            target_context.runner, target_project_name, target_context.template, confirmed=True
+        GuestBootstrapService(SbxGuestGateway(target_context.runner)).bootstrap_guest(
+            target_project_name, target_context.template
         )
         project_model.deploy_config(target_context)
         _extract_restore(

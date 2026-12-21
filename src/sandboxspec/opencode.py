@@ -3,20 +3,19 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sandboxspec import config
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.domain import variables as variable_resolver
-from sandboxspec.domain.errors import CapabilityError, ConflictError, SecurityBlock
-from sandboxspec.domain.secrets import contains_token_shape, redact_text
-from sandboxspec.guest import GuestCommandResult, run_guest
-
-logger = logging.getLogger(__name__)
+from sandboxspec.domain.errors import SecurityBlock
+from sandboxspec.domain.opencode import merge_json
+from sandboxspec.domain.secrets import contains_token_shape
+from sandboxspec.domain.templates import GuestCommandResult
 
 
 def _scan_for_secrets(text: str, where: str) -> None:
@@ -24,19 +23,6 @@ def _scan_for_secrets(text: str, where: str) -> None:
     # only and omits private-key markers (see domain.secrets.contains_token_shape).
     if contains_token_shape(text):
         raise SecurityBlock(f"credential-shaped value in native OpenCode config: {where}")
-
-
-def merge_json(base: Any, override: Any) -> Any:
-    """Recursively merge JSON objects while arrays and scalars replace."""
-    if isinstance(base, dict) and isinstance(override, dict):
-        merged = dict(base)
-        for key, value in override.items():
-            if key in merged:
-                merged[key] = merge_json(merged[key], value)
-            else:
-                merged[key] = value
-        return merged
-    return override
 
 
 def managed_config_matches(desired: Any, actual: Any) -> list[str]:
@@ -134,7 +120,7 @@ def compose_config(
         document = config_files.load_json(path)
         if not isinstance(document, dict):
             raise SecurityBlock(f"OpenCode config must be a JSON object: {reference}")
-        composed = merge_json(composed, document)
+        composed = cast("dict[str, Any]", merge_json(composed, document))
     if not isinstance(composed, dict):
         raise SecurityBlock("composed OpenCode config is not an object")
     providers = composed.get("providers")
@@ -188,77 +174,12 @@ def deploy_config(
     """Merge, deploy and ownership-normalize guest OpenCode JSON."""
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before deploying OpenCode config")
-    guest_path = "/home/agent/.config/opencode/opencode.json"
-    backup_path = guest_path + ".sandboxspec.bak"
-    run_guest(runner, sandbox, ["mkdir", "-p", "/home/agent/.config/opencode"])
-    run_guest(runner, sandbox, ["cp", "-p", guest_path, backup_path])
-    desired = json.loads(Path(composed_path).read_text(encoding="utf-8"))
-    existing = run_guest(runner, sandbox, ["cat", guest_path])
-    source_path = Path(composed_path)
-    if existing.returncode == 0 and existing.stdout.strip():
-        _scan_for_secrets(existing.stdout, f"{sandbox}:{guest_path}")
-        try:
-            current = json.loads(existing.stdout)
-        except json.JSONDecodeError as exc:
-            raise SecurityBlock(
-                "existing guest OpenCode config is not valid JSON; refusing to overwrite it"
-            ) from exc
-        if not isinstance(current, dict):
-            raise SecurityBlock("existing guest OpenCode config is not a JSON object")
-        merged = merge_json(current, desired)
-        source_path = Path(composed_path).with_name("opencode-merged.json")
-        source_path.write_text(
-            json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        source_path.chmod(0o600)
-    copy_result = runner.run(["sbx", "cp", str(source_path), f"{sandbox}:{guest_path}"])
-    if copy_result.returncode != 0:
-        raise ConflictError(f"native file copy failed: {redact_text(copy_result.stderr)}")
-    # `sbx cp` can preserve a host-side owner that is not the guest agent user.
-    # Normalize ownership and mode before reading back as the agent user.
-    run_guest(runner, sandbox, ["chown", "agent:agent", guest_path], user="root")
-    run_guest(runner, sandbox, ["chmod", "600", guest_path], user="root")
-    read_back = run_guest(runner, sandbox, ["cat", guest_path])
-    if read_back.returncode != 0:
-        raise ConflictError("could not read back deployed OpenCode config")
-    return read_back
-
-
-def _session_ids(payload: Any) -> list[str]:
-    if not isinstance(payload, list):
-        raise CapabilityError("unexpected OpenCode session list payload")
-    ids: list[str] = []
-    for item in payload:
-        if isinstance(item, dict):
-            value = item.get("id") or item.get("sessionID") or item.get("session_id")
-            if isinstance(value, str):
-                ids.append(value)
-    return ids
+    return SbxGuestGateway(runner).deploy_opencode_config(sandbox, composed_path)
 
 
 def list_sessions(runner: Runner, sandbox: str, directory: str) -> list[str]:
     """List native OpenCode session IDs for a workspace."""
-    result = runner.run(
-        [
-            "sbx",
-            "exec",
-            "--no-progress",
-            "-w",
-            directory,
-            sandbox,
-            "--",
-            "opencode",
-            "session",
-            "list",
-            "--format",
-            "json",
-        ]
-    )
-    try:
-        payload = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise CapabilityError("could not parse OpenCode session list JSON") from exc
-    return _session_ids(payload)
+    return SbxGuestGateway(runner).list_sessions(sandbox, directory)
 
 
 def export_sessions(
@@ -268,28 +189,4 @@ def export_sessions(
     destination: str | Path,
 ) -> list[str]:
     """Export native OpenCode sessions into a private directory."""
-    target = Path(destination)
-    target.mkdir(parents=True, exist_ok=True, mode=0o700)
-    exported: list[str] = []
-    for session_id in list_sessions(runner, sandbox, directory):
-        result = runner.run(
-            [
-                "sbx",
-                "exec",
-                "--no-progress",
-                "-w",
-                directory,
-                sandbox,
-                "--",
-                "opencode",
-                "session",
-                "export",
-                session_id,
-            ]
-        )
-        path = target / f"session-{session_id}.json"
-        path.write_text(result.stdout, encoding="utf-8")
-        path.chmod(0o600)
-        exported.append(session_id)
-    logger.info("exported OpenCode sessions: sandbox=%s count=%d", sandbox, len(exported))
-    return exported
+    return SbxGuestGateway(runner).export_sessions(sandbox, directory, destination)

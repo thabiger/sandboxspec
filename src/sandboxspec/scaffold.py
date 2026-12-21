@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from sandboxspec import cli, config, guest, tui
+from sandboxspec import cli, config, tui
 from sandboxspec.adapters.catalog_repository import (
     CatalogRepository,
     workspace_config_dir,
@@ -22,6 +22,7 @@ from sandboxspec.adapters.catalog_repository import (
 from sandboxspec.domain import values, variables
 from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import Cancelled, ConfigError, ConflictError
+from sandboxspec.domain.templates import load_template_chain
 
 _LOCAL_DEFAULT_PROFILES = ("local-llm", "local-only")
 DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1"
@@ -219,7 +220,7 @@ def starter_profiles(
     root = Path(catalog_root)
     if inference_mode not in {"local-only", "hosted"}:
         raise ConfigError("inference mode must be local-only or hosted")
-    chain = guest.resolve_template(root, template_name, project_root=project_root)
+    chain = load_template_chain(_repository(root), template_name, project_root=project_root)
     profiles = list(chain.recommended_profiles)
     excluded = set(excluded_profiles)
     for name in excluded_profiles:
@@ -416,7 +417,7 @@ def scaffold_project(
     template_name = template if template is not None else detect_template(root, catalog)
     if not values.PROFILE_NAME_RE.fullmatch(template_name):
         raise ConfigError(f"invalid template name: {template_name!r}")
-    guest.resolve_template(catalog, template_name, project_root=root)
+    load_template_chain(_repository(catalog), template_name, project_root=root)
     if profiles is not None:
         final_profiles = validate_starter_profiles(
             catalog,
@@ -617,7 +618,7 @@ def _interactive_selection(
     if not root.is_dir():
         raise ConfigError(f"project directory does not exist: {root}")
     if template is not None:
-        guest.resolve_template(catalog, template, project_root=root)
+        load_template_chain(_repository(catalog), template, project_root=root)
     entries = repository.list_named("templates", project_root=root)
     if not entries:
         raise ConfigError(
@@ -685,7 +686,7 @@ def _interactive_selection(
                 chosen_template = answer
                 break
             print(f"Unknown template: {answer}")
-    guest.resolve_template(catalog, chosen_template, project_root=root)
+    load_template_chain(_repository(catalog), chosen_template, project_root=root)
 
     default_inference = "hosted" if inference_mode == "hosted" else "local"
     chosen_inference = _select_choice(
@@ -700,7 +701,7 @@ def _interactive_selection(
     )
     chosen_inference_mode = "hosted" if chosen_inference == "hosted" else "local-only"
 
-    chain = guest.resolve_template(catalog, chosen_template, project_root=root)
+    chain = load_template_chain(_repository(catalog), chosen_template, project_root=root)
     recommended = set(chain.recommended_profiles)
     selected = starter_profiles(
         catalog,

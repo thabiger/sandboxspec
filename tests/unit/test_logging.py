@@ -12,8 +12,9 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import app, cli, config, opencode, recovery
+from sandboxspec import app, cli, config, recovery
 from sandboxspec.adapters.native_runner import CommandResult, Runner
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.commands import discover as discover_command
 from sandboxspec.errors import AppError, CapabilityError
 from sandboxspec.state import StateStore
@@ -146,7 +147,7 @@ def test_handled_failure_log_redacts_secret_and_keeps_stdout(
     def fail_sessions(*_args: object, **_kwargs: object) -> list[str]:
         raise AppError(f"session listing failed with {_SAMPLE_VALUE}")
 
-    monkeypatch.setattr(opencode, "list_sessions", fail_sessions)
+    monkeypatch.setattr(SbxGuestGateway, "list_sessions", fail_sessions)
     capsys.readouterr()
     plan = recovery.plan_backup(FakeRunner(_inspect_handler), state=state, project=project_data)
     assert plan.project == "demo-api"

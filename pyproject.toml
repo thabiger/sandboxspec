@@ -147,7 +147,6 @@ ban-relative-imports = "all"
 "src/sandboxspec/config.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR0915"]
 "src/sandboxspec/environment.py" = ["ANN401", "C901", "PLR0912", "PLR0913", "PLR0915"]
 "src/sandboxspec/errors.py" = ["N818"]
-"src/sandboxspec/guest.py" = ["PLR0915"]
 "src/sandboxspec/opencode.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR0913"]
 "src/sandboxspec/policy.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]
 "src/sandboxspec/project.py" = ["ANN401", "PLR0913", "PLR0915", "TRY301"]
@@ -204,7 +203,6 @@ ignore_imports = [
   "sandboxspec.commands.backup -> sandboxspec.cli",
   "sandboxspec.commands.backup -> sandboxspec.recovery",
   "sandboxspec.commands.config -> sandboxspec.config",
-  "sandboxspec.commands.connect -> sandboxspec.guest",
   "sandboxspec.commands.init -> sandboxspec.scaffold",
   "sandboxspec.commands.platform -> sandboxspec.bootstrap",
   "sandboxspec.commands.provision -> sandboxspec.project",
@@ -216,10 +214,8 @@ ignore_imports = [
   "sandboxspec.policy -> sandboxspec.config",
   "sandboxspec.project -> sandboxspec.config",
   "sandboxspec.recovery -> sandboxspec.config",
-  "sandboxspec.recovery -> sandboxspec.opencode",
   "sandboxspec.scaffold -> sandboxspec.cli",
   "sandboxspec.scaffold -> sandboxspec.config",
-  "sandboxspec.scaffold -> sandboxspec.guest",
   "sandboxspec.scaffold -> yaml",
 ]
 
@@ -244,15 +240,10 @@ ignore_imports = [
   "sandboxspec.config -> sandboxspec.adapters.catalog_repository",
   "sandboxspec.guest -> sandboxspec.config",
   "sandboxspec.opencode -> sandboxspec.config",
-  "sandboxspec.opencode -> sandboxspec.guest",
   "sandboxspec.policy -> sandboxspec.config",
   "sandboxspec.project -> sandboxspec.config",
-  "sandboxspec.project -> sandboxspec.guest",
   "sandboxspec.project -> sandboxspec.opencode",
   "sandboxspec.recovery -> sandboxspec.config",
-  "sandboxspec.recovery -> sandboxspec.guest",
-  "sandboxspec.recovery -> sandboxspec.opencode",
-  "sandboxspec.verify -> sandboxspec.guest",
   "sandboxspec.verify -> sandboxspec.opencode",
   "sandboxspec.verify -> sandboxspec.project",
 ]

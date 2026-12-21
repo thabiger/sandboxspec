@@ -12,10 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sandboxspec import config, opencode
+from sandboxspec import config
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.state_store import (
     BackupIndex,
     StateStore,
@@ -32,7 +33,6 @@ from sandboxspec.domain.environment import (
 from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
 from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.guest import run_guest
 from sandboxspec.services.ports import Clock
 
 BACKUP_SCHEMA = 1
@@ -116,7 +116,7 @@ def plan_backup(
     if project.backup.sessions:
         try:
             sessions = len(
-                opencode.list_sessions(runner, project.name, project.workspace.directory)
+                SbxGuestGateway(runner).list_sessions(project.name, project.workspace.directory)
             )
         except AppError as exc:
             logger.warning(
@@ -235,75 +235,6 @@ def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tar
     return members
 
 
-def _guest_tar(runner: Runner, sandbox: str, workspace: str, archive_path: str) -> None:
-    argv = ["tar", "-czf", archive_path, "-C", workspace]
-    argv.extend(f"--exclude={exclude}" for exclude in EXCLUDES)
-    argv.append(".")
-    completed = runner.run(
-        ["sbx", "exec", "--no-progress", sandbox, "--", *argv],
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise BackupError(f"guest tar failed: {redact_text(completed.stderr)}")
-
-
-def _git_state(runner: Runner, sandbox: str, workspace: str) -> dict[str, Any]:
-    result: dict[str, Any] = {"branch": None, "head": None, "dirty": None}
-    branch = runner.run(
-        [
-            "sbx",
-            "exec",
-            "--no-progress",
-            "-w",
-            workspace,
-            sandbox,
-            "--",
-            "git",
-            "rev-parse",
-            "--abbrev-ref",
-            "HEAD",
-        ],
-        check=False,
-    )
-    if branch.returncode == 0:
-        result["branch"] = branch.stdout.strip()
-    head = runner.run(
-        [
-            "sbx",
-            "exec",
-            "--no-progress",
-            "-w",
-            workspace,
-            sandbox,
-            "--",
-            "git",
-            "rev-parse",
-            "HEAD",
-        ],
-        check=False,
-    )
-    if head.returncode == 0:
-        result["head"] = head.stdout.strip()
-    status = runner.run(
-        [
-            "sbx",
-            "exec",
-            "--no-progress",
-            "-w",
-            workspace,
-            sandbox,
-            "--",
-            "git",
-            "status",
-            "--porcelain",
-        ],
-        check=False,
-    )
-    if status.returncode == 0:
-        result["dirty"] = bool(status.stdout.strip())
-    return result
-
-
 def create_backup(
     runner: Runner,
     *,
@@ -348,6 +279,7 @@ def create_backup(
         raise SecurityBlock("explicit confirmation is required before creating a backup")
     plan = plan_backup(runner, state=state, project=project)
     host_mounted = project.workspace.mount == "host"
+    gateway = SbxGuestGateway(runner)
     backup_id = plan.backup_id
     logger.info(
         "creating backup: backup_id=%s project=%s",
@@ -365,7 +297,9 @@ def create_backup(
         archive_members: int | None = None
         if not host_mounted:
             guest_archive = f"/tmp/sandboxspec-{backup_id}.tar.gz"
-            _guest_tar(runner, project.name, project.workspace.directory, guest_archive)
+            gateway.archive_workspace(
+                project.name, project.workspace.directory, guest_archive, EXCLUDES
+            )
             archive = staging / "backup.tar.gz"
             copy = runner.run(
                 ["sbx", "cp", f"{project.name}:{guest_archive}", str(archive)],
@@ -373,7 +307,7 @@ def create_backup(
             )
             if copy.returncode != 0:
                 raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
-            run_guest(runner, project.name, ["rm", "-f", guest_archive])
+            gateway.run(project.name, ["rm", "-f", guest_archive])
             members = validate_archive(
                 archive, max_uncompressed_gib=int(platform.backup.max_archive_gib)
             )
@@ -383,14 +317,13 @@ def create_backup(
         session_ids: list[str] = []
         session_dir = staging / "sessions"
         if project.backup.sessions:
-            session_ids = opencode.export_sessions(
-                runner,
+            session_ids = gateway.export_sessions(
                 project.name,
                 project.workspace.directory,
                 session_dir,
             )
         git_state = (
-            None if host_mounted else _git_state(runner, project.name, project.workspace.directory)
+            None if host_mounted else gateway.git_state(project.name, project.workspace.directory)
         )
         root = Path(repo_root)
         if project_root is not None:

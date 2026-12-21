@@ -6,8 +6,9 @@ import argparse
 import logging
 from collections.abc import Sequence
 
-from sandboxspec import cli, guest
+from sandboxspec import cli
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.environment import assert_project_identity
@@ -93,13 +94,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             typed_value=name,
         )
         service_port = str(context.platform.connection.guest_port)
-        guest.run_guest(
-            context.runner, name, ["opencode", "service", "set", "hostname", "127.0.0.1"]
-        )
-        guest.run_guest(context.runner, name, ["opencode", "service", "set", "port", service_port])
-        guest.run_guest(context.runner, name, ["opencode", "service", "set", "remote", "false"])
-        guest.run_guest(context.runner, name, ["opencode", "service", "start"])
-        status = guest.run_guest(context.runner, name, ["opencode", "service", "status"])
+        status = SbxGuestGateway(context.runner).configure_opencode_service(name, service_port)
         logger.info("configured managed OpenCode service: sandbox=%s", name)
         print(status.stdout.strip() or status.stderr.strip())
         print(

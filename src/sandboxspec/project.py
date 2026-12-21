@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from sandboxspec import config, guest, opencode
+from sandboxspec import config, opencode
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
@@ -35,9 +36,15 @@ from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
 from sandboxspec.domain.guardrails import GuardrailFinding
 from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.templates import (
+    BootstrapResult,
+    TemplateChain,
+    load_template_chain,
+)
 from sandboxspec.domain.variables import ResolvedValue
 from sandboxspec.entrypoints.presentation import format_policy_plan
 from sandboxspec.services import policy_reconciliation
+from sandboxspec.services.guest_bootstrap import GuestBootstrapService
 
 MIN_FREE_DISK_GIB = 5
 logger = logging.getLogger(__name__)
@@ -53,7 +60,7 @@ class ProjectContext:
     state: StateStore
     runner: Runner
     files: list[environment_domain.NativeEnvFile]
-    template: guest.TemplateChain
+    template: TemplateChain
     composed: network_domain.ComposedRules
     secrets_catalog: SecretCatalog
     opencode_config: dict[str, Any]
@@ -73,7 +80,7 @@ class ProvisionResult:
 
     sandbox_id: str
     policy_result: network_domain.PolicyApplyResult | None
-    bootstrap: guest.BootstrapResult
+    bootstrap: BootstrapResult
     adopted_rule_ids: list[str] = field(default_factory=list)
     status: str = "commissioned"
     warnings: list[GuardrailFinding] = field(default_factory=list)
@@ -86,7 +93,7 @@ class ReconcileResult:
 
     sandbox_id: str
     policy_result: network_domain.PolicyApplyResult | None
-    bootstrap: guest.BootstrapResult
+    bootstrap: BootstrapResult
     adopted_rule_ids: list[str] = field(default_factory=list)
     status: str = "reconciled"
     warnings: list[GuardrailFinding] = field(default_factory=list)
@@ -123,7 +130,7 @@ def load_context(
         project, project_root=project_root
     )
     warnings = [finding for env in files for finding in env.warnings]
-    template = guest.resolve_template(root, project.template, project_root=project_root)
+    template = load_template_chain(repository, project.template, project_root=project_root)
     project_variables = environment_domain.collect_variables(files)
     variable_resolutions: dict[str, ResolvedValue] = {}
     local_endpoint: str | None = None
@@ -666,18 +673,17 @@ def _init_workspace(context: ProjectContext) -> None:
         return
     workspace = workspace_spec.directory
     git = workspace_spec.git
-    guest.run_guest(context.runner, project.name, ["mkdir", "-p", workspace])
+    gateway = SbxGuestGateway(context.runner)
+    gateway.run(project.name, ["mkdir", "-p", workspace])
     if git.mode == "init":
-        guest.run_guest(
-            context.runner,
+        gateway.run(
             project.name,
             ["git", "-C", workspace, "init", "-b", git.branch],
         )
     elif git.mode == "clone":
         if not git.remote:
             raise ConfigError("git clone mode requires workspace.git.remote")
-        guest.run_guest(
-            context.runner,
+        gateway.run(
             project.name,
             ["git", "clone", "--branch", git.branch, git.remote, workspace],
         )
@@ -687,7 +693,7 @@ def deploy_config(context: ProjectContext) -> None:
     """Write and deploy the reviewed OpenCode config to the project guest."""
     path = context.state.path("evidence", f"opencode-{context.project.name}.json")
     opencode.write_composed_config(path, context.opencode_config)
-    opencode.deploy_config(context.runner, context.project.name, path, confirmed=True)
+    SbxGuestGateway(context.runner).deploy_opencode_config(context.project.name, path)
     logger.info("deployed OpenCode config for project %s", context.project.name)
 
 
@@ -696,7 +702,7 @@ def write_receipt(
     *,
     sandbox_id: str,
     policy_result: network_domain.PolicyApplyResult | None,
-    bootstrap: guest.BootstrapResult | None,
+    bootstrap: BootstrapResult | None,
     status: str,
     adopted_rule_ids: tuple[str, ...] = (),
     warnings: list[GuardrailFinding] | None = None,
@@ -843,8 +849,8 @@ def provision(
                 policy_result.native_rules if policy_result else policy_service.load_native_rules()
             )
             adopted = _adopted_rule_ids(context, native_after, only_without_receipt=True)
-            bootstrap = guest.bootstrap_guest(
-                context.runner, context.project.name, context.template, confirmed=True
+            bootstrap = GuestBootstrapService(SbxGuestGateway(context.runner)).bootstrap_guest(
+                context.project.name, context.template
             )
             _init_workspace(context)
             deploy_config(context)
@@ -934,8 +940,8 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
         policy_result = (
             policy_service.apply_policy(planned_policy) if planned_policy.operations else None
         )
-        bootstrap = guest.bootstrap_guest(
-            context.runner, context.project.name, context.template, confirmed=True
+        bootstrap = GuestBootstrapService(SbxGuestGateway(context.runner)).bootstrap_guest(
+            context.project.name, context.template
         )
         deploy_config(context)
         violations = policy_service.verify_policy(context.project.name, context.composed)

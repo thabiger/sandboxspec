@@ -432,6 +432,7 @@ def test_ports_and_state_adapter_purity() -> None:
         "sandboxspec.domain.network",
         "sandboxspec.domain.project",
         "sandboxspec.domain.settings",
+        "sandboxspec.domain.templates",
     }
     for module in port_imports - {
         "sandboxspec.domain.catalog",
@@ -439,6 +440,7 @@ def test_ports_and_state_adapter_purity() -> None:
         "sandboxspec.domain.network",
         "sandboxspec.domain.project",
         "sandboxspec.domain.settings",
+        "sandboxspec.domain.templates",
     }:
         assert module.split(".")[0] in sys.stdlib_module_names
 

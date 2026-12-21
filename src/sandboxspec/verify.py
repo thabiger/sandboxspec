@@ -8,10 +8,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from sandboxspec import guest, opencode
+from sandboxspec import opencode
 from sandboxspec import project as project_model
 from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.domain import environment as environment_domain
@@ -73,7 +74,7 @@ class VerifyReport:
 
 
 def _read_guest_config(runner: Runner, sandbox: str) -> tuple[dict[str, Any] | None, str | None]:
-    result = guest.run_guest(runner, sandbox, ["cat", "/home/agent/.config/opencode/opencode.json"])
+    result = SbxGuestGateway(runner).read_opencode_config(sandbox)
     if result.returncode != 0:
         return None, "guest config unreadable or sandbox stopped"
     try:

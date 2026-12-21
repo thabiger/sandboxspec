@@ -16,6 +16,7 @@ from sandboxspec.domain.network import PolicyAction, PolicyOperation, PolicyPlan
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.settings import SettingChange
+from sandboxspec.domain.templates import BootstrapPlan
 
 
 class HostIssueView(Protocol):
@@ -164,6 +165,28 @@ def format_policy_plan(plan: PolicyPlan) -> str:
         _policy_override_lines(plan),
     ]
     return "\n".join(line for section in sections for line in section)
+
+
+def format_bootstrap_plan(plan: BootstrapPlan) -> str:
+    """Render a human-readable guest bootstrap plan."""
+    lines = [
+        f"Guest bootstrap plan for {plan.sandbox}:",
+        f"  OS: {plan.guest.os_pretty} ({plan.guest.os_id} "
+        f"{plan.guest.os_version}, {plan.guest.arch})",
+        f"  User: {plan.guest.user} ({plan.guest.uid}), home {plan.guest.home}",
+    ]
+    if plan.packages:
+        lines.append("  Packages: " + ", ".join(plan.packages))
+    if plan.checks:
+        lines.append("  Checks:")
+        lines.extend("    " + " ".join(check.argv) for check in plan.checks)
+    if plan.recipes:
+        lines.append("  Reviewed guest recipes:")
+        lines.extend(f"    [{recipe.user}] " + " ".join(recipe.argv) for recipe in plan.recipes)
+    if plan.commands:
+        lines.append("  Native commands:")
+        lines.extend("    " + _display_argv(command) for command in plan.commands)
+    return "\n".join(lines)
 
 
 def format_plan(title: str, body: str, *, digest: str | None = None) -> str:

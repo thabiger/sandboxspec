@@ -24,6 +24,12 @@ from sandboxspec.domain.project import (
     WorkspaceContract,
 )
 from sandboxspec.domain.settings import SettingChange, SettingMeta
+from sandboxspec.domain.templates import (
+    BootstrapPlan,
+    BootstrapResult,
+    GuestCommandResult,
+    GuestInfo,
+)
 
 Clock = Callable[[], datetime]
 
@@ -191,6 +197,65 @@ class NativeEnvironmentGateway(_EnvironmentCreator, Protocol):
         self, project: ProjectSpec, *, project_root: str | Path | None = None
     ) -> builtins.list[NativeEnvFile]:
         """Load ordered project environment layers."""
+
+
+@runtime_checkable
+class GuestGateway(Protocol):
+    """Native guest probing, command execution, OpenCode, session and archive gateway."""
+
+    def probe(self, sandbox: str) -> GuestInfo:
+        """Probe guest identity, OS, architecture and common tools."""
+
+    def argv(self, sandbox: str, argv: Sequence[str], *, user: str = "agent") -> list[str]:
+        """Build a native argv vector for executing a guest command."""
+
+    def run(self, sandbox: str, argv: Sequence[str], *, user: str = "agent") -> GuestCommandResult:
+        """Run one argv command in the guest as the requested user."""
+
+    def run_bootstrap(self, sandbox: str, plan: BootstrapPlan) -> BootstrapResult:
+        """Execute reviewed bootstrap commands and guest checks."""
+
+    def deploy_opencode_config(self, sandbox: str, composed_path: str | Path) -> GuestCommandResult:
+        """Merge, deploy and ownership-normalize guest OpenCode JSON."""
+
+    def read_opencode_config(self, sandbox: str) -> GuestCommandResult:
+        """Read the guest agent OpenCode JSON config."""
+
+    def list_sessions(self, sandbox: str, directory: str) -> list[str]:
+        """List native OpenCode session IDs for a workspace."""
+
+    def export_sessions(self, sandbox: str, directory: str, destination: str | Path) -> list[str]:
+        """Export native OpenCode sessions into a private directory."""
+
+    def import_sessions(self, sandbox: str, session_dir: str | Path) -> None:
+        """Import exported OpenCode session files into the guest."""
+
+    def archive_workspace(
+        self,
+        sandbox: str,
+        workspace: str,
+        archive_path: str,
+        excludes: Sequence[str],
+    ) -> None:
+        """Create a guest workspace tar archive with reviewed exclusions."""
+
+    def extract_archive(
+        self,
+        sandbox: str,
+        workspace: str,
+        archive: str | Path,
+        guest_archive: str,
+    ) -> None:
+        """Copy a validated host archive into the guest and extract it."""
+
+    def git_state(self, sandbox: str, workspace: str) -> dict[str, Any]:
+        """Read guest Git branch, head and dirty state."""
+
+    def diagnose_vim(self, sandbox: str) -> dict[str, str]:
+        """Collect read-only Vim, PATH and alternatives diagnostics."""
+
+    def configure_opencode_service(self, sandbox: str, port: str) -> GuestCommandResult:
+        """Configure and start the guest OpenCode managed service on loopback."""
 
 
 @runtime_checkable
