@@ -117,9 +117,15 @@ docs/                       architecture, installation, configuration, workflows
 
 ```bash
 ./install.sh          # local .venv, requirements, editable package install
-make test
-make lint
+./check.sh            # format, lint, types, architecture, complexity and tests
+./check.sh --fix      # format and apply safe Ruff autofixes, then run all gates
+make check            # same gates through make
 ```
+
+`make test` and `make lint` remain available for single checks. `./check.sh`
+uses the local `.venv` tools and runs every gate even when an earlier one
+fails; checked-in baselines only grandfather existing debt, not skip gates. See
+`docs/testing.md` for gate and baseline details.
 
 See `docs/architecture.md` for the design, `docs/configuration.md` and
 `docs/contracts.md` for the configuration contract, and `docs/testing.md` for

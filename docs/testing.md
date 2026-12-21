@@ -1,14 +1,36 @@
 # Testing
 
-## Offline suite
+## Quality gates
+
+Run every quality gate with one command from any working directory:
 
 ```bash
-make test
-make lint
+./check.sh
+make check
 ```
 
-`make lint` includes Ruff's pydocstyle rules for `src/sandboxspec/`; tests are
-exempt. The documentation policy is in `AGENTS.md`.
+The script resolves the repository root, uses the local `.venv` tools installed
+by `./install.sh`, and runs each gate separately, reporting `PASS`/`FAIL` and
+exiting non-zero if any gate fails:
+
+- `ruff format --check .`
+- `ruff check .`
+- `ty check src`
+- `lint-imports`
+- `complexipy` (snapshot mode)
+- `.venv/bin/python -m pytest -q`
+
+`./check.sh --fix` applies `ruff check --fix .` (safe fixes only) and
+`ruff format .` before running the same gates. It never bypasses or weakens a
+gate.
+
+
+The existing `make test` and `make lint` targets run only the test suite and
+Ruff lint; individual gates can also be run with `.venv/bin/...`. `make lint`
+includes Ruff's pydocstyle rules for `src/sandboxspec/`; tests are exempt. The
+documentation policy is in `AGENTS.md`.
+
+## Offline suite
 
 The offline suite uses fake `sbx`/guest responses and isolated temporary state. It
 never touches host Docker, the real daemon, keychain, personal config or the

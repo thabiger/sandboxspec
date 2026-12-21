@@ -6,7 +6,7 @@ export PYTHONPATH := src
 export PROJECT
 export BACKUP
 
-.PHONY: install discover plan check apply provision verify connect backup restore remove test lint
+.PHONY: install discover plan check host-check apply provision verify connect backup restore remove test lint
 
 install:
 	./install.sh
@@ -18,6 +18,9 @@ plan:
 	$(PYTHON) -m sandboxspec plan
 
 check:
+	./check.sh
+
+host-check:
 	$(PYTHON) -m sandboxspec host check
 
 apply:
