@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from sandboxspec import config, opencode
+from sandboxspec import config
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.opencode_store import OpenCodeStore, write_composed_config
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
@@ -168,8 +169,7 @@ def load_context(
         )
     )
     secrets_catalog = repository.secrets_catalog()
-    opencode_config = opencode.compose_config(
-        root,
+    opencode_config = OpenCodeStore(repository).compose_config(
         project.opencode.files,
         local_endpoint=local_endpoint,
         inference_mode=project.inference.mode,
@@ -692,7 +692,7 @@ def _init_workspace(context: ProjectContext) -> None:
 def deploy_config(context: ProjectContext) -> None:
     """Write and deploy the reviewed OpenCode config to the project guest."""
     path = context.state.path("evidence", f"opencode-{context.project.name}.json")
-    opencode.write_composed_config(path, context.opencode_config)
+    write_composed_config(path, context.opencode_config)
     SbxGuestGateway(context.runner).deploy_opencode_config(context.project.name, path)
     logger.info("deployed OpenCode config for project %s", context.project.name)
 

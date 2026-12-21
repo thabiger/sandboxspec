@@ -20,24 +20,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/opencode.py",
-    "file_name": "opencode.py",
-    "functions": [
-      {
-        "name": "_find_local_provider_base_urls",
-        "complexity": 11
-      },
-      {
-        "name": "managed_config_matches",
-        "complexity": 22
-      },
-      {
-        "name": "compose_config",
-        "complexity": 26
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/project.py",
     "file_name": "project.py",
     "functions": [

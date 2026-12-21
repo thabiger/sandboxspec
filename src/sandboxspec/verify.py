@@ -8,7 +8,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from sandboxspec import opencode
 from sandboxspec import project as project_model
 from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
@@ -20,6 +19,7 @@ from sandboxspec.domain import network as network_domain
 from sandboxspec.domain import security as security_domain
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.errors import AppError
+from sandboxspec.domain.opencode import managed_config_matches
 from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
@@ -351,7 +351,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     if guest_config is None:
         report.add("guest OpenCode config", "SKIP", guest_config_error or "unreadable")
     else:
-        mismatches = opencode.managed_config_matches(context.opencode_config, guest_config)
+        mismatches = managed_config_matches(context.opencode_config, guest_config)
         if mismatches:
             report.add(
                 "guest OpenCode config",

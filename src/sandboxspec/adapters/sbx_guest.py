@@ -20,8 +20,8 @@ from sandboxspec.domain.errors import (
     ConflictError,
     SecurityBlock,
 )
-from sandboxspec.domain.opencode import merge_json
-from sandboxspec.domain.secrets import contains_token_shape, redact_text
+from sandboxspec.domain.opencode import merge_json, scan_for_secrets
+from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.templates import (
     BootstrapPlan,
     BootstrapResult,
@@ -81,11 +81,6 @@ def _parse_probe(sandbox: str, stdout: str) -> GuestInfo:
     )
 
 
-def _scan_for_secrets(text: str, where: str) -> None:
-    if contains_token_shape(text):
-        raise SecurityBlock(f"credential-shaped value in native OpenCode config: {where}")
-
-
 def _session_ids(payload: object) -> list[str]:
     if not isinstance(payload, list):
         raise CapabilityError("unexpected OpenCode session list payload")
@@ -108,7 +103,7 @@ def _merge_existing_config(
 ) -> Path:
     if existing.returncode != 0 or not existing.stdout.strip():
         return source_path
-    _scan_for_secrets(existing.stdout, f"{sandbox}:{guest_path}")
+    scan_for_secrets(existing.stdout, f"{sandbox}:{guest_path}")
     try:
         current: object = json.loads(existing.stdout)
     except json.JSONDecodeError as exc:

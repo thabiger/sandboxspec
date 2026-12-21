@@ -132,6 +132,25 @@ class CatalogReferenceResolver(Protocol):
 
 
 @runtime_checkable
+class OpenCodeStore(Protocol):
+    """Read, compose, validate and privately write OpenCode JSON files."""
+
+    def compose_config(
+        self,
+        files: Sequence[str],
+        *,
+        local_endpoint: str | None = None,
+        inference_mode: str,
+        project_root: str | Path | None = None,
+        variables: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Compose and validate native OpenCode JSON files."""
+
+    def write_composed_config(self, path: str | Path, composed: Mapping[str, Any]) -> Path:
+        """Write a private composed OpenCode JSON file."""
+
+
+@runtime_checkable
 class _EnvironmentCreator(Protocol):
     """Shared creation contract for the native environment gateway ports."""
 

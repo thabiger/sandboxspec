@@ -188,10 +188,27 @@ def test_domain_modules_are_pure() -> None:
         "yaml",
     }
     opencode_imports = _imports(_ROOT / "domain/opencode.py")
-    assert {name for name in opencode_imports if name.startswith("sandboxspec.")} == set()
+    opencode_sandbox = {name for name in opencode_imports if name.startswith("sandboxspec.")}
+    assert all(name.startswith("sandboxspec.domain") for name in opencode_sandbox)
+    assert not opencode_imports & {
+        "sandboxspec.config",
+        "sandboxspec.adapters",
+        "sandboxspec.services",
+        "sandboxspec.entrypoints",
+        "sandboxspec.opencode",
+        "json",
+        "logging",
+        "os",
+        "pathlib",
+        "shutil",
+        "subprocess",
+        "tarfile",
+        "yaml",
+    }
+    external_imports = opencode_imports - opencode_sandbox
     assert all(
         name == "__future__" or name.split(".")[0] in sys.stdlib_module_names
-        for name in opencode_imports
+        for name in external_imports
     )
 
 

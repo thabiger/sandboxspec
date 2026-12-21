@@ -147,7 +147,7 @@ ban-relative-imports = "all"
 "src/sandboxspec/config.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR0915"]
 "src/sandboxspec/environment.py" = ["ANN401", "C901", "PLR0912", "PLR0913", "PLR0915"]
 "src/sandboxspec/errors.py" = ["N818"]
-"src/sandboxspec/opencode.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR0913"]
+"src/sandboxspec/opencode.py" = ["PLR0913"]
 "src/sandboxspec/policy.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]
 "src/sandboxspec/project.py" = ["ANN401", "PLR0913", "PLR0915", "TRY301"]
 "src/sandboxspec/recovery.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "S108", "TRY301"]
@@ -210,7 +210,6 @@ ignore_imports = [
   "sandboxspec.commands.verify -> sandboxspec.verify",
   "sandboxspec.environment -> sandboxspec.config",
   "sandboxspec.guest -> sandboxspec.config",
-  "sandboxspec.opencode -> sandboxspec.config",
   "sandboxspec.policy -> sandboxspec.config",
   "sandboxspec.project -> sandboxspec.config",
   "sandboxspec.recovery -> sandboxspec.config",
@@ -242,9 +241,7 @@ ignore_imports = [
   "sandboxspec.opencode -> sandboxspec.config",
   "sandboxspec.policy -> sandboxspec.config",
   "sandboxspec.project -> sandboxspec.config",
-  "sandboxspec.project -> sandboxspec.opencode",
   "sandboxspec.recovery -> sandboxspec.config",
-  "sandboxspec.verify -> sandboxspec.opencode",
   "sandboxspec.verify -> sandboxspec.project",
 ]
 
