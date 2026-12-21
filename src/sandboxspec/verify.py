@@ -8,14 +8,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from sandboxspec import environment, guest, opencode, policy, security
+from sandboxspec import environment, guest, opencode
 from sandboxspec import project as project_model
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.domain import network as network_domain
+from sandboxspec.domain import security as security_domain
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.errors import AppError
 from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
+from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +168,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         metadata = SbxSettingsGateway(context.runner).load_metadata(
             settings_domain.platform_keys(context.platform)
         )
-        issues = security.check_platform_assertions(context.platform, metadata)
+        issues = security_domain.check_platform_assertions(context.platform, metadata)
         if issues:
             report.add(
                 "host baseline",
@@ -182,7 +186,8 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         )
         report.add("host baseline", "FAIL", detail)
     try:
-        native = policy.load_native_rules(context.runner)
+        policy_service = PolicyReconciliationService(SbxPolicyGateway(context.runner))
+        native = policy_service.load_native_rules()
         planned = project_model.policy_plan(context, native)
         if planned.conflicts:
             report.add("network policy", "FAIL", "; ".join(planned.conflicts))
@@ -207,7 +212,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("inherited/kit policy rules", "PASS", "none observed")
-        violations = policy.verify_policy(context.runner, context.project.name, context.composed)
+        violations = policy_service.verify_policy(context.project.name, context.composed)
         if violations:
             report.add(
                 "effective policy decisions",
@@ -218,7 +223,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             report.add(
                 "effective policy decisions", "PASS", "all desired allow/deny decisions match"
             )
-        expected_owned = policy.matching_owned_rule_ids(
+        expected_owned = network_domain.matching_owned_rule_ids(
             native, context.composed, context.project.name
         )
         receipt_owned = set(project_model.receipt_owned_rule_ids(context.receipt))

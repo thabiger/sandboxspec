@@ -14,7 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from sandboxspec.domain.catalog import PlatformSpec
+from sandboxspec.domain.catalog import PlatformSpec, ProfileSpec
+from sandboxspec.domain.network import NativeRule, PolicyCheck, PolicyOperation
 from sandboxspec.domain.project import BackupIndexEntry, Receipt
 from sandboxspec.domain.settings import SettingChange, SettingMeta
 
@@ -93,6 +94,28 @@ class NativeSettingsGateway(Protocol):
 
     def execute(self, change: SettingChange) -> None:
         """Execute one reviewed native setting set or unset command."""
+
+
+@runtime_checkable
+class ProfileCatalog(Protocol):
+    """Profile lookup used to compose network policy rules."""
+
+    def profile(self, reference: str, project_root: str | Path | None = None) -> ProfileSpec:
+        """Load and validate a network profile by name or reference."""
+
+
+@runtime_checkable
+class NativePolicyGateway(Protocol):
+    """Native network policy listing, execution and decision check gateway."""
+
+    def list_rules(self) -> builtins.list[NativeRule]:
+        """Load parsed native network policy rules."""
+
+    def execute(self, operation: PolicyOperation) -> None:
+        """Execute one reviewed native policy add or revoke operation."""
+
+    def check(self, sandbox: str, target: str, *, protocol: str = "tcp") -> PolicyCheck:
+        """Evaluate one target against effective native policy decisions."""
 
 
 @runtime_checkable

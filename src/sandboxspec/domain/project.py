@@ -51,6 +51,14 @@ def _validate_git_mode(mode: object, choices: set[str]) -> str:
     return values._enum(mode, "project.workspace.git.mode", choices)
 
 
+def inference_endpoint_destination(
+    endpoint: str,
+    where: str = "inference endpoint",
+) -> str:
+    """Return the exact ``host:port`` destination for a local inference endpoint."""
+    return values.inference_endpoint_destination(endpoint, where, parse_url=urlparse)
+
+
 @dataclass(frozen=True)
 class WorkspaceGitSpec:
     """Validated Git bootstrap contract for a project workspace."""

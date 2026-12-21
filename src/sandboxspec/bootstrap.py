@@ -11,14 +11,16 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from sandboxspec import config, policy, security
+from sandboxspec import config
 from sandboxspec.adapters.catalog_repository import CatalogRepository
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError
 from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.security import SecurityIssue, check_platform_assertions
 from sandboxspec.domain.settings import SettingMeta
 from sandboxspec.services.host_baseline import HostBaselineService
 from sandboxspec.services.ports import (
@@ -132,14 +134,14 @@ class _PlatformCatalogAdapter:
 
 def _host_policy_issues(runner: Runner) -> list[HostBaselineIssue]:
     try:
-        rules = policy.load_native_rules(runner)
+        rules = SbxPolicyGateway(runner).list_rules()
     except AppError as exc:
         logger.warning(
             "could not inspect native policy for host baseline: error=%s",
             redact_text(str(exc)),
         )
         issues: list[HostBaselineIssue] = []
-        issues.append(security.SecurityIssue("S04", f"could not inspect native policy: {exc}"))
+        issues.append(SecurityIssue("S04", f"could not inspect native policy: {exc}"))
         return issues
     for rule in rules:
         if (
@@ -151,7 +153,7 @@ def _host_policy_issues(runner: Runner) -> list[HostBaselineIssue]:
             return []
     issues: list[HostBaselineIssue] = []
     issues.append(
-        security.SecurityIssue(
+        SecurityIssue(
             "S04",
             "no active global network deny fallback was observed; inspect `sbx policy ls --wide`",
         )
@@ -176,7 +178,7 @@ def _setting_assertion_issues(
     metadata: Mapping[str, SettingMeta],
 ) -> list[HostBaselineIssue]:
     issues: list[HostBaselineIssue] = []
-    issues.extend(security.check_platform_assertions(platform, metadata))
+    issues.extend(check_platform_assertions(platform, metadata))
     return issues
 
 

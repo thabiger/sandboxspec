@@ -251,19 +251,14 @@ ignore_imports = [
   "sandboxspec.project -> sandboxspec.environment",
   "sandboxspec.project -> sandboxspec.guest",
   "sandboxspec.project -> sandboxspec.opencode",
-  "sandboxspec.project -> sandboxspec.policy",
-  "sandboxspec.project -> sandboxspec.security",
   "sandboxspec.recovery -> sandboxspec.config",
   "sandboxspec.recovery -> sandboxspec.environment",
   "sandboxspec.recovery -> sandboxspec.guest",
   "sandboxspec.recovery -> sandboxspec.opencode",
-  "sandboxspec.security -> sandboxspec.policy",
   "sandboxspec.verify -> sandboxspec.environment",
   "sandboxspec.verify -> sandboxspec.guest",
   "sandboxspec.verify -> sandboxspec.opencode",
-  "sandboxspec.verify -> sandboxspec.policy",
   "sandboxspec.verify -> sandboxspec.project",
-  "sandboxspec.verify -> sandboxspec.security",
 ]
 
 [[tool.importlinter.contracts]]

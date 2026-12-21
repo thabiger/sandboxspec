@@ -17,12 +17,15 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from sandboxspec import config, environment, guest, opencode, policy, security
+from sandboxspec import config, environment, guest, opencode
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain import network as network_domain
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain import security as security_domain
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain import values, variables
 from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
@@ -31,6 +34,8 @@ from sandboxspec.domain.guardrails import GuardrailFinding
 from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.variables import ResolvedValue
+from sandboxspec.entrypoints.presentation import format_policy_plan
+from sandboxspec.services import policy_reconciliation
 
 MIN_FREE_DISK_GIB = 5
 logger = logging.getLogger(__name__)
@@ -47,10 +52,10 @@ class ProjectContext:
     runner: Runner
     files: list[environment.NativeEnvFile]
     template: guest.TemplateChain
-    composed: policy.ComposedRules
+    composed: network_domain.ComposedRules
     secrets_catalog: SecretCatalog
     opencode_config: dict[str, Any]
-    security_issues: list[security.SecurityIssue]
+    security_issues: list[security_domain.SecurityIssue]
     receipt: Receipt | None
     project_root: Path | None = None
     mode: str = "enforced"
@@ -65,7 +70,7 @@ class ProvisionResult:
     """Result of a successful project provision and commission."""
 
     sandbox_id: str
-    policy_result: policy.PolicyApplyResult | None
+    policy_result: network_domain.PolicyApplyResult | None
     bootstrap: guest.BootstrapResult
     adopted_rule_ids: list[str] = field(default_factory=list)
     status: str = "commissioned"
@@ -78,7 +83,7 @@ class ReconcileResult:
     """Result of a successful mutable project reconciliation."""
 
     sandbox_id: str
-    policy_result: policy.PolicyApplyResult | None
+    policy_result: network_domain.PolicyApplyResult | None
     bootstrap: guest.BootstrapResult
     adopted_rule_ids: list[str] = field(default_factory=list)
     status: str = "reconciled"
@@ -141,13 +146,15 @@ def load_context(
             variable_resolutions["project.inference.local.endpoint"] = endpoint_info
         resolved_variables[variables.LOCAL_ENDPOINT_VAR] = local_endpoint
         resolved_variables[variables.LOCAL_DESTINATION_VAR] = destination
-    composed = policy.compose_profiles(
-        root,
-        project.network.profiles,
-        project.network.allow,
-        project.network.deny,
-        project_root=project_root,
-        variables=resolved_variables,
+    composed = policy_reconciliation.compose_profiles(
+        policy_reconciliation.ProfileCompositionRequest(
+            profiles=repository,
+            profile_names=project.network.profiles,
+            project_allow=project.network.allow,
+            project_deny=project.network.deny,
+            project_root=project_root,
+            variables=resolved_variables,
+        )
     )
     secrets_catalog = repository.secrets_catalog()
     opencode_config = opencode.compose_config(
@@ -158,7 +165,9 @@ def load_context(
         project_root=project_root,
         variables=resolved_variables,
     )
-    issues = security.check_composition_security(project, composed, secrets_catalog=secrets_catalog)
+    issues = security_domain.check_composition_security(
+        project, composed, secrets_catalog=secrets_catalog
+    )
     receipt = state.read_receipt(project.name)
     source = _source_for(root, project_root)
     recorded = receipt.source if receipt is not None else None
@@ -209,7 +218,7 @@ def opencode_json(context: ProjectContext) -> str:
     return json.dumps(context.opencode_config, indent=2, sort_keys=True)
 
 
-def _network_fingerprint(composed: policy.ComposedRules) -> str:
+def _network_fingerprint(composed: network_domain.ComposedRules) -> str:
     payload = {
         "allows": [list(rule.identity()) for rule in composed.allows],
         "denies": [list(rule.identity()) for rule in composed.denies],
@@ -238,19 +247,19 @@ def native_plan(context: ProjectContext) -> tuple[list[str], str]:
     return environment.plan_environment(context.runner, context.files, context.project.name)
 
 
-def native_rules(context: ProjectContext) -> list[policy.NativeRule]:
+def native_rules(context: ProjectContext) -> list[network_domain.NativeRule]:
     """Load native network rules for policy planning."""
-    return policy.load_native_rules(context.runner)
+    return SbxPolicyGateway(context.runner).list_rules()
 
 
 def policy_plan(
     context: ProjectContext,
-    native: list[policy.NativeRule] | None = None,
-) -> policy.PolicyPlan:
+    native: list[network_domain.NativeRule] | None = None,
+) -> network_domain.PolicyPlan:
     """Build a policy plan using optional preloaded native rules."""
     rules = native if native is not None else native_rules(context)
     owned = receipt_owned_rule_ids(context.receipt)
-    return policy.plan_policy(
+    return network_domain.plan_policy(
         sandbox=context.project.name,
         desired=context.composed,
         native_rules=rules,
@@ -414,7 +423,7 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
             else []
         ),
         "",
-        policy.format_policy_plan(planned_policy),
+        format_policy_plan(planned_policy),
         "",
         f"OpenCode files: {', '.join(context.project.opencode.files)}",
         f"OpenCode composed JSON sha256={config_files.file_sha256_str(composed)}",
@@ -473,7 +482,7 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         config_files.file_sha256(project_file),
         *(env.sha256 for env in context.files),
         native_output,
-        policy.format_policy_plan(planned_policy),
+        format_policy_plan(planned_policy),
         composed,
         _template_fingerprint(context),
         "".join(f"{issue.code}:{issue.message}" for issue in context.security_issues),
@@ -571,7 +580,7 @@ def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]
             else ["No recreation-required difference detected for supported mutable changes."]
         ),
         "",
-        policy.format_policy_plan(planned_policy),
+        format_policy_plan(planned_policy),
         "",
         f"OpenCode composed JSON sha256={config_files.file_sha256_str(composed)}",
         "Guest template packages: " + (", ".join(context.template.packages) or "(none)"),
@@ -583,7 +592,7 @@ def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]
         lines,
         config_files.file_sha256(project_path(context)),
         *(env.sha256 for env in context.files),
-        policy.format_policy_plan(planned_policy),
+        format_policy_plan(planned_policy),
         composed,
         _template_fingerprint(context),
         "".join(reasons),
@@ -604,7 +613,9 @@ def _preflight_baseline(context: ProjectContext) -> None:
     metadata = SbxSettingsGateway(context.runner).load_metadata(
         settings_domain.platform_keys(context.platform)
     )
-    security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
+    security_domain.raise_for_issues(
+        security_domain.check_platform_assertions(context.platform, metadata)
+    )
 
 
 def _disk_preflight(context: ProjectContext) -> None:
@@ -634,7 +645,7 @@ def _workspace_preflight(context: ProjectContext) -> None:
 def preflight(context: ProjectContext) -> None:
     """Run security, workspace, host baseline and disk preflight checks."""
     if context.security_issues:
-        security.raise_for_issues(context.security_issues)
+        security_domain.raise_for_issues(context.security_issues)
     _workspace_preflight(context)
     _preflight_baseline(context)
     _disk_preflight(context)
@@ -678,7 +689,7 @@ def write_receipt(
     context: ProjectContext,
     *,
     sandbox_id: str,
-    policy_result: policy.PolicyApplyResult | None,
+    policy_result: network_domain.PolicyApplyResult | None,
     bootstrap: guest.BootstrapResult | None,
     status: str,
     adopted_rule_ids: tuple[str, ...] = (),
@@ -740,13 +751,15 @@ def write_receipt(
 
 def _adopted_rule_ids(
     context: ProjectContext,
-    native_after: list[policy.NativeRule],
+    native_after: list[network_domain.NativeRule],
     *,
     only_without_receipt: bool,
 ) -> list[str]:
     if only_without_receipt and context.receipt is not None:
         return []
-    return policy.matching_owned_rule_ids(native_after, context.composed, context.project.name)
+    return network_domain.matching_owned_rule_ids(
+        native_after, context.composed, context.project.name
+    )
 
 
 def provision(
@@ -810,19 +823,18 @@ def provision(
                 info, context.project, mode=context.mode
             )
             warnings = [*context.warnings, *creation_warnings, *inspection_warnings]
+            policy_service = policy_reconciliation.PolicyReconciliationService(
+                SbxPolicyGateway(context.runner)
+            )
             planned_policy = policy_plan(context)
             if planned_policy.conflicts:
                 raise ConflictError("; ".join(planned_policy.conflicts))
             inherited_rule_ids = [rule.id for rule in planned_policy.inherited]
             policy_result = (
-                policy.apply_policy(context.runner, planned_policy, confirmed=True)
-                if planned_policy.operations
-                else None
+                policy_service.apply_policy(planned_policy) if planned_policy.operations else None
             )
             native_after = (
-                policy_result.native_rules
-                if policy_result
-                else policy.load_native_rules(context.runner)
+                policy_result.native_rules if policy_result else policy_service.load_native_rules()
             )
             adopted = _adopted_rule_ids(context, native_after, only_without_receipt=True)
             bootstrap = guest.bootstrap_guest(
@@ -830,9 +842,7 @@ def provision(
             )
             _init_workspace(context)
             deploy_config(context)
-            violations = policy.verify_policy(
-                context.runner, context.project.name, context.composed
-            )
+            violations = policy_service.verify_policy(context.project.name, context.composed)
             if violations:
                 raise SecurityBlock(
                     "effective policy verification failed:\n"
@@ -907,31 +917,30 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
             mode=context.mode,
         )
         warnings = [*context.warnings, *inspection_warnings]
+        policy_service = policy_reconciliation.PolicyReconciliationService(
+            SbxPolicyGateway(context.runner)
+        )
         planned_policy = policy_plan(context)
         if planned_policy.conflicts:
             raise ConflictError("; ".join(planned_policy.conflicts))
         inherited_rule_ids = [rule.id for rule in planned_policy.inherited]
         policy_result = (
-            policy.apply_policy(context.runner, planned_policy, confirmed=True)
-            if planned_policy.operations
-            else None
+            policy_service.apply_policy(planned_policy) if planned_policy.operations else None
         )
         bootstrap = guest.bootstrap_guest(
             context.runner, context.project.name, context.template, confirmed=True
         )
         deploy_config(context)
-        violations = policy.verify_policy(context.runner, context.project.name, context.composed)
+        violations = policy_service.verify_policy(context.project.name, context.composed)
         if violations:
             raise ConflictError(
                 "effective policy verification failed:\n"
                 + "\n".join(violation.reason for violation in violations)
             )
         native_after = (
-            policy_result.native_rules
-            if policy_result
-            else policy.load_native_rules(context.runner)
+            policy_result.native_rules if policy_result else policy_service.load_native_rules()
         )
-        adopted = policy.matching_owned_rule_ids(
+        adopted = network_domain.matching_owned_rule_ids(
             native_after, context.composed, context.project.name
         )
         base_receipt = context.receipt if context.receipt is not None else Receipt.from_dict({})

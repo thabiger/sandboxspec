@@ -6,10 +6,11 @@ import argparse
 import logging
 from collections.abc import Sequence
 
-from sandboxspec import cli, environment, guest, security
+from sandboxspec import cli, environment, guest
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.errors import ConflictError
+from sandboxspec.domain.security import check_platform_assertions, raise_for_issues
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     metadata = SbxSettingsGateway(context.runner).load_metadata(
         settings_domain.platform_keys(context.platform)
     )
-    security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
+    raise_for_issues(check_platform_assertions(context.platform, metadata))
     print(f"Sandbox {info.name} ({info.id}) is {info.state}.")
     print(f"Canonical workspace: {context.project.workspace.directory}")
     if context.project.workspace.mount == "host":

@@ -72,36 +72,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/policy.py",
-    "file_name": "policy.py",
-    "functions": [
-      {
-        "name": "NativeRule::matches",
-        "complexity": 11
-      },
-      {
-        "name": "format_policy_plan",
-        "complexity": 15
-      },
-      {
-        "name": "apply_policy",
-        "complexity": 22
-      },
-      {
-        "name": "load_native_rules",
-        "complexity": 23
-      },
-      {
-        "name": "compose_profiles",
-        "complexity": 24
-      },
-      {
-        "name": "plan_policy",
-        "complexity": 26
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/project.py",
     "file_name": "project.py",
     "functions": [
@@ -152,20 +122,6 @@
       {
         "name": "_interactive_selection",
         "complexity": 100
-      }
-    ]
-  },
-  {
-    "path": "src/sandboxspec/security.py",
-    "file_name": "security.py",
-    "functions": [
-      {
-        "name": "_deny_covers",
-        "complexity": 17
-      },
-      {
-        "name": "check_local_only",
-        "complexity": 28
       }
     ]
   },

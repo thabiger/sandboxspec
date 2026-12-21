@@ -7,12 +7,14 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from sandboxspec import cli, environment, guest, policy, recovery
+from sandboxspec import cli, environment, guest, recovery
 from sandboxspec import project as project_model
+from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.state_store import BackupIndex, StateStore
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
 from sandboxspec.domain.project import BackupIndexEntry, Receipt
+from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +161,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         planned_policy = project_model.policy_plan(target_context, native)
         if planned_policy.conflicts:
             raise ConflictError("; ".join(planned_policy.conflicts))
-        policy.apply_policy(target_context.runner, planned_policy, confirmed=True)
+        PolicyReconciliationService(SbxPolicyGateway(target_context.runner)).apply_policy(
+            planned_policy
+        )
         guest.bootstrap_guest(
             target_context.runner, target_project_name, target_context.template, confirmed=True
         )

@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from sandboxspec.domain.errors import Cancelled
+from sandboxspec.domain.network import PolicyAction, PolicyOperation, PolicyPlan
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.settings import SettingChange
@@ -76,6 +77,93 @@ def format_setting_plan(changes: Sequence[SettingChange]) -> str:
             lines.append("      requires daemon restart after apply")
         lines.append(f"      {_display_argv(change.argv)}")
     return "\n".join(lines)
+
+
+def _format_policy_operation(operation: PolicyOperation) -> list[str]:
+    if operation.action == PolicyAction.ADD and operation.rule is not None:
+        summary = f"  + {operation.rule.display()}  ({operation.reason})"
+    else:
+        summary = f"  - revoke {operation.native_rule_id}  ({redact_text(operation.reason)})"
+    return [summary, f"      {_display_argv(operation.argv)}"]
+
+
+def _policy_operation_lines(plan: PolicyPlan) -> list[str]:
+    lines: list[str] = []
+    if not plan.operations:
+        lines.append("  No managed policy changes.")
+    for operation in plan.operations:
+        lines.extend(_format_policy_operation(operation))
+    return lines
+
+
+def _policy_satisfied_lines(plan: PolicyPlan) -> list[str]:
+    if not plan.satisfied:
+        return []
+    return ["  Already effective:", *(f"    = {rule.display()}" for rule in plan.satisfied)]
+
+
+def _policy_suppressed_lines(plan: PolicyPlan) -> list[str]:
+    if not plan.suppressed_allows:
+        return []
+    return [
+        "  Allowed by a profile but suppressed by an explicit deny:",
+        *(f"    ! {rule.display()}" for rule in plan.suppressed_allows),
+    ]
+
+
+def _policy_unmanaged_lines(plan: PolicyPlan) -> list[str]:
+    if not plan.unmanaged:
+        return []
+    return [
+        "  Unmanaged sandbox-scoped rules (drift, not auto-adopted or deleted):",
+        *(
+            f"    ? {rule.id} {rule.decision} {', '.join(rule.resources)}"
+            for rule in plan.unmanaged
+        ),
+    ]
+
+
+def _policy_inherited_lines(plan: PolicyPlan) -> list[str]:
+    if not plan.inherited:
+        return []
+    lines = ["  Inherited/kit rules observed (not owned by this automation):"]
+    for rule in plan.inherited:
+        resources = ", ".join(rule.resources)
+        lines.append(f"    i {rule.name or rule.id} [{rule.origin}]: {rule.decision} {resources}")
+    return lines
+
+
+def _policy_conflict_lines(plan: PolicyPlan) -> list[str]:
+    if not plan.conflicts:
+        return []
+    return [
+        "  Conflicts requiring review:",
+        *(f"    ! {redact_text(conflict)}" for conflict in plan.conflicts),
+    ]
+
+
+def _policy_override_lines(plan: PolicyPlan) -> list[str]:
+    if not plan.overrides:
+        return []
+    return [
+        "  Explicit denies that supersede inherited/kit allows:",
+        *(f"    > {redact_text(override)}" for override in plan.overrides),
+    ]
+
+
+def format_policy_plan(plan: PolicyPlan) -> str:
+    """Render a policy plan with operations, drift and overrides."""
+    sections = [
+        [f"Network policy plan for sandbox {plan.sandbox}:"],
+        _policy_operation_lines(plan),
+        _policy_satisfied_lines(plan),
+        _policy_suppressed_lines(plan),
+        _policy_unmanaged_lines(plan),
+        _policy_inherited_lines(plan),
+        _policy_conflict_lines(plan),
+        _policy_override_lines(plan),
+    ]
+    return "\n".join(line for section in sections for line in section)
 
 
 def format_plan(title: str, body: str, *, digest: str | None = None) -> str:
