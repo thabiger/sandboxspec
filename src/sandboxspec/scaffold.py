@@ -12,8 +12,9 @@ from typing import Any
 
 import yaml
 
-from sandboxspec import cli, config, guest, tui, variables
-from sandboxspec.errors import Cancelled, ConfigError, ConflictError
+from sandboxspec import cli, config, guest, tui
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import Cancelled, ConfigError, ConflictError
 
 _LOCAL_DEFAULT_PROFILES = ("local-llm", "local-only")
 DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1"

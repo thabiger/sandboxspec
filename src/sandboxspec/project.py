@@ -14,13 +14,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sandboxspec import config, environment, guest, opencode, policy, security, settings, variables
-from sandboxspec import plan as plan_model
-from sandboxspec.errors import ConfigError, ConflictError, SecurityBlock
+from sandboxspec import config, environment, guest, opencode, policy, security, settings
+from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
+from sandboxspec.domain.variables import ResolvedValue
 from sandboxspec.guardrails import GuardrailFinding
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import StateStore
-from sandboxspec.variables import ResolvedValue
 
 MIN_FREE_DISK_GIB = 5
 logger = logging.getLogger(__name__)

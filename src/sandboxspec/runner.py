@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from sandboxspec.errors import CapabilityError, RuntimeFailure, SecurityBlock
+from sandboxspec.domain.errors import CapabilityError, RuntimeFailure, SecurityBlock
 
 _SECRET_PATTERNS = (
     re.compile(r"sbx-cs-[A-Za-z0-9_-]{8,}"),

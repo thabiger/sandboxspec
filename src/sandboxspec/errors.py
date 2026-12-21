@@ -1,54 +1,36 @@
-"""Domain error hierarchy for expected application failures."""
+"""Compatibility shim re-exporting the domain error hierarchy.
+
+The implementation lives in :mod:`sandboxspec.domain.errors`; this module keeps
+legacy imports working and lazily resolves the CLI ``ExitCode``
+alias without putting UI exit codes into the domain layer.
+"""
 
 from __future__ import annotations
 
 from enum import IntEnum
 from importlib import import_module
 
+from sandboxspec.domain.errors import (
+    AppError,
+    BackupError,
+    Cancelled,
+    CapabilityError,
+    ConfigError,
+    ConflictError,
+    RuntimeFailure,
+    SecurityBlock,
+)
 
-class AppError(Exception):
-    """Base error for expected application failures."""
-
-    def __init__(self, message: str, *, exit_code: int | None = None) -> None:
-        """Initialize an application error.
-
-        Args:
-            message: Human-readable error message.
-            exit_code: Compatibility override for the CLI contract; canonical
-                mapping lives in ``sandboxspec.cli`` and is stored only when
-                supplied.
-        """
-        super().__init__(message)
-        if exit_code is not None:
-            self._exit_code_override = exit_code
-
-
-class ConfigError(AppError):
-    """Invalid trusted configuration or schema."""
-
-
-class CapabilityError(AppError):
-    """A required native capability or executable is unavailable."""
-
-
-class SecurityBlock(AppError):
-    """A security invariant or approval gate blocked the operation."""
-
-
-class ConflictError(AppError):
-    """Native state conflicts with declared intent or has drifted."""
-
-
-class RuntimeFailure(AppError):
-    """A native or orchestration command failed at runtime."""
-
-
-class BackupError(AppError):
-    """Backup creation or validation failed."""
-
-
-class Cancelled(AppError):
-    """The operator cancelled or confirmation was unavailable."""
+__all__ = [
+    "AppError",
+    "BackupError",
+    "Cancelled",
+    "CapabilityError",
+    "ConfigError",
+    "ConflictError",
+    "RuntimeFailure",
+    "SecurityBlock",
+]
 
 
 def __getattr__(name: str) -> type[IntEnum]:

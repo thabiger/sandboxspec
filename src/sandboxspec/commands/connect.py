@@ -7,7 +7,7 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, environment, guest, security, settings
-from sandboxspec.errors import ConflictError
+from sandboxspec.domain.errors import ConflictError
 
 logger = logging.getLogger(__name__)
 

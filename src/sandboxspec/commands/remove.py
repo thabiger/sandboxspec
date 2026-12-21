@@ -7,8 +7,8 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, environment, recovery
-from sandboxspec import plan as plan_model
-from sandboxspec.errors import BackupError, ConflictError, SecurityBlock
+from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.errors import BackupError, ConflictError, SecurityBlock
 from sandboxspec.state import utc_now
 
 logger = logging.getLogger(__name__)

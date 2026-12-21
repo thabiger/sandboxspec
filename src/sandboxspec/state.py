@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
-from sandboxspec.errors import ConfigError, RuntimeFailure
+from sandboxspec.domain.errors import ConfigError, RuntimeFailure
 
 BACKUP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 RECEIPT_SCHEMA = 1

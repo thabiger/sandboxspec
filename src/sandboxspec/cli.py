@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
-from sandboxspec import plan as plan_model
 from sandboxspec import project as project_model
-from sandboxspec.errors import (
+from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.errors import (
     AppError,
     BackupError,
     Cancelled,

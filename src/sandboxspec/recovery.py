@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config, opencode
+from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
 from sandboxspec.environment import (
     NativeEnvFile,
     SandboxInfo,
     assert_workspace_contract,
     inspect_sandbox,
 )
-from sandboxspec.errors import AppError, BackupError, ConflictError, SecurityBlock
 from sandboxspec.guest import run_guest
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import (

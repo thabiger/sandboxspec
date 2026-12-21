@@ -25,8 +25,8 @@ from urllib.parse import urlparse
 import yaml
 import yaml.resolver
 
-from sandboxspec import variables
-from sandboxspec.errors import ConfigError
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import ConfigError
 from sandboxspec.guardrails import validate_mode
 
 MAX_CONFIG_BYTES = 1_000_000

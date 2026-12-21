@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sandboxspec import config, policy
-from sandboxspec.errors import SecurityBlock
+from sandboxspec.domain.errors import SecurityBlock
 from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.settings import SettingMeta, check_assertions

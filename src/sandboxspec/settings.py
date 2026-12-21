@@ -13,7 +13,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sandboxspec.errors import AppError, CapabilityError, ConfigError, ConflictError, SecurityBlock
+from sandboxspec.domain.errors import (
+    AppError,
+    CapabilityError,
+    ConfigError,
+    ConflictError,
+    SecurityBlock,
+)
 from sandboxspec.runner import Runner, display_argv, redact_text
 
 TRUE_TEXT = "true"

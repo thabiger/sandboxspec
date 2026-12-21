@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from sandboxspec import cli
 from sandboxspec import project as project_model
-from sandboxspec.errors import Cancelled
+from sandboxspec.domain.errors import Cancelled
 
 logger = logging.getLogger(__name__)
 

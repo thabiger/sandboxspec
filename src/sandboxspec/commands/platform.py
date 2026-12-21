@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from sandboxspec import cli, config, policy, security, settings
-from sandboxspec import plan as plan_model
-from sandboxspec.errors import AppError
+from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.errors import AppError
 from sandboxspec.runner import Runner
 from sandboxspec.state import StateStore
 

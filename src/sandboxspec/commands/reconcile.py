@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from sandboxspec import cli
 from sandboxspec import project as project_model
-from sandboxspec.errors import ConflictError
+from sandboxspec.domain.errors import ConflictError
 
 logger = logging.getLogger(__name__)
 

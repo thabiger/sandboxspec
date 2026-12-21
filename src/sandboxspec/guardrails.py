@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sandboxspec.errors import ConfigError, SecurityBlock
+from sandboxspec.domain.errors import ConfigError, SecurityBlock
 from sandboxspec.runner import redact_text
 
 DEFAULT_MODE = "enforced"

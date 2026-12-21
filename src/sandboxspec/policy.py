@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
-from sandboxspec import variables as variable_resolver
-from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
+from sandboxspec.domain import variables as variable_resolver
+from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.runner import Runner, display_argv, redact_text
 
 logger = logging.getLogger(__name__)

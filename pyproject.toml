@@ -311,3 +311,53 @@ ignore_imports = [
   "sandboxspec.verify -> sandboxspec.security",
   "sandboxspec.verify -> sandboxspec.settings",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Layers: entrypoints -> bootstrap -> adapters -> services -> domain"
+type = "layers"
+layers = [
+    "sandboxspec.entrypoints",
+    "sandboxspec.bootstrap",
+    "sandboxspec.adapters",
+    "sandboxspec.services",
+    "sandboxspec.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain and services are free of frameworks, I/O libraries, config and outer layers"
+type = "forbidden"
+source_modules = ["sandboxspec.domain", "sandboxspec.services"]
+forbidden_modules = [
+    "sandboxspec.config",
+    "sandboxspec.bootstrap",
+    "sandboxspec.adapters",
+    "sandboxspec.entrypoints",
+    "yaml",
+    "subprocess",
+    "socket",
+    "http",
+    # import-linter only permits top-level external forbidden modules; this also covers urllib.request.
+    "urllib",
+    "tarfile",
+    "fcntl",
+    "tempfile",
+    "shutil",
+    "os",
+]
+
+[[tool.importlinter.contracts]]
+name = "Entry points call services and bootstrap, never adapters or config directly"
+type = "forbidden"
+source_modules = ["sandboxspec.entrypoints"]
+forbidden_modules = ["sandboxspec.adapters", "sandboxspec.config"]
+
+[[tool.importlinter.contracts]]
+name = "Only bootstrap imports Settings/config"
+type = "forbidden"
+source_modules = [
+    "sandboxspec.domain",
+    "sandboxspec.services",
+    "sandboxspec.adapters",
+    "sandboxspec.entrypoints",
+]
+forbidden_modules = ["sandboxspec.config"]

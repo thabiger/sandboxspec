@@ -9,7 +9,7 @@ from typing import Any
 
 from sandboxspec import environment, guest, opencode, policy, security, settings
 from sandboxspec import project as project_model
-from sandboxspec.errors import AppError
+from sandboxspec.domain.errors import AppError
 from sandboxspec.runner import Runner, redact_text
 
 logger = logging.getLogger(__name__)

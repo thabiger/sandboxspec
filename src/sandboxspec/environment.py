@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sandboxspec import config, variables
-from sandboxspec.errors import (
+from sandboxspec import config
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import (
     CapabilityError,
     ConfigError,
     ConflictError,

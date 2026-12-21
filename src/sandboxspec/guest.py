@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
-from sandboxspec.errors import CapabilityError, ConfigError, SecurityBlock
+from sandboxspec.domain.errors import CapabilityError, ConfigError, SecurityBlock
 from sandboxspec.runner import Runner, display_argv, redact_text
 
 logger = logging.getLogger(__name__)

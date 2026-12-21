@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from sandboxspec import cli
-from sandboxspec.errors import CapabilityError
+from sandboxspec.domain.errors import CapabilityError
 from sandboxspec.runner import CommandResult, Runner, display_argv, redact_text
 from sandboxspec.state import StateStore, utc_now
 

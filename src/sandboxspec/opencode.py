@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
-from sandboxspec import variables as variable_resolver
-from sandboxspec.errors import CapabilityError, ConflictError, SecurityBlock
+from sandboxspec.domain import variables as variable_resolver
+from sandboxspec.domain.errors import CapabilityError, ConflictError, SecurityBlock
 from sandboxspec.guest import GuestCommandResult, run_guest
 from sandboxspec.runner import Runner, redact_text
 

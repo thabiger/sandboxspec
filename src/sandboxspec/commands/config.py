@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from sandboxspec import cli, config
-from sandboxspec.errors import ConfigError, ConflictError
+from sandboxspec.domain.errors import ConfigError, ConflictError
 
 _USER_FILES = ("platform.yaml",)
 

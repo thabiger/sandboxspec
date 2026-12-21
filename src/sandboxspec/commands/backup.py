@@ -7,7 +7,7 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, recovery
-from sandboxspec import plan as plan_model
+from sandboxspec.domain import plan as plan_model
 
 logger = logging.getLogger(__name__)
 

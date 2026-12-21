@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import cli, config, environment, guest, policy, recovery
-from sandboxspec import plan as plan_model
 from sandboxspec import project as project_model
-from sandboxspec.errors import AppError, Cancelled, ConflictError, SecurityBlock
+from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
 from sandboxspec.state import StateStore
 
 logger = logging.getLogger(__name__)
