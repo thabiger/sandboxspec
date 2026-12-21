@@ -70,7 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     state = cli.build_state()
     entry = _backup_entry(state, args.backup)
     manifest = recovery.validate_backup(
-        entry["path"], max_uncompressed_gib=int(platform["backup"]["max_archive_gib"])
+        entry["path"], max_uncompressed_gib=int(platform.backup.max_archive_gib)
     )
     if manifest.get("workspace_backup") == "host-skipped":
         raise SecurityBlock(

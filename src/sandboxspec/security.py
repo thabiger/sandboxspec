@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sandboxspec import config, policy
+from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import SecurityBlock
 from sandboxspec.domain.secrets import contains_secret_shape, redact_text
 from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
@@ -98,12 +99,12 @@ def check_mandatory_settings(metadata: Mapping[str, SettingMeta]) -> list[Securi
 
 
 def check_platform_assertions(
-    platform: Mapping[str, Any],
+    platform: PlatformSpec,
     metadata: Mapping[str, SettingMeta],
 ) -> list[SecurityIssue]:
     """Check platform assertions and mandatory S01-S12 controls."""
     issues = check_mandatory_settings(metadata)
-    assertions = platform["security"]["assertions"]["sbx"]["settings"]
+    assertions = platform.security.assertions.sbx.settings
     for violation in check_assertions(metadata, assertions):
         issues.append(
             SecurityIssue(
@@ -115,7 +116,7 @@ def check_platform_assertions(
     # The platform baseline stays mountless in both guardrail modes. A
     # host-mounted workspace is a project-scoped contract validated independently
     # against the resolved project root and native inspection.
-    sandbox_assertions = platform["security"]["assertions"]["sandbox"]
+    sandbox_assertions = platform.security.assertions.sandbox
     for key, mandatory in _MANDATORY_SANDBOX_ASSERTIONS.items():
         observed = sandbox_assertions.get(key, mandatory)
         if observed != mandatory:
@@ -176,7 +177,7 @@ def check_local_only(
     project: Mapping[str, Any],
     composed: ComposedRules,
     *,
-    secrets_catalog: Mapping[str, Any] | None = None,
+    secrets_catalog: SecretCatalog | None = None,
 ) -> list[SecurityIssue]:
     """Check local-only inference consent, denies and secret scope."""
     issues: list[SecurityIssue] = []
@@ -222,7 +223,7 @@ def check_local_only(
                     entry = secrets_catalog.get(name)
                     if entry is None:
                         issues.append(SecurityIssue("S11", f"unknown secret catalog entry: {name}"))
-                    elif entry.get("service") != "local-inference":
+                    elif entry.service != "local-inference":
                         issues.append(
                             SecurityIssue(
                                 "S11",
@@ -236,7 +237,7 @@ def check_composition_security(
     project: Mapping[str, Any],
     composed: ComposedRules,
     *,
-    secrets_catalog: Mapping[str, Any] | None = None,
+    secrets_catalog: SecretCatalog | None = None,
 ) -> list[SecurityIssue]:
     """Check project composition security assertions."""
     return check_local_only(project, composed, secrets_catalog=secrets_catalog)

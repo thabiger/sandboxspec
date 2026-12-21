@@ -40,9 +40,9 @@ def test_config_path_escape_rejected(tmp_path: Path) -> None:
 
 def test_platform_loads_actual_repo(repo_root: Path) -> None:
     platform = config.load_platform(repo_root)
-    assert platform["sbx"]["settings"]["set"]["feature.ssh"]["enabled"] is True
-    assert platform["sbx"]["settings"]["set"]["skills.defaultMode"] == "off"
-    assert platform["security"]["assertions"]["sandbox"]["mountless"] is True
+    assert platform.sbx.settings.set["feature.ssh"]["enabled"] is True
+    assert platform.sbx.settings.set["skills.defaultMode"] == "off"
+    assert platform.security.assertions.sandbox["mountless"] is True
 
 
 def test_project_loads_actual_repo(repo_root: Path) -> None:

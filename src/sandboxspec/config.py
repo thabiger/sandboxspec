@@ -1,8 +1,12 @@
-"""Safe loading and validation for the trusted management configuration.
+"""Application settings and compatibility wrappers for trusted configuration.
 
-Only this repository's small orchestration envelope is parsed strictly. Native
-Docker Sandboxes and OpenCode files are passed through to their vendors; their
-security-relevant fields are inspected explicitly in other modules.
+Catalog loading and validation live in ``adapters.catalog_repository`` and
+``domain.catalog``; safe file I/O lives in ``adapters.config_files``. This
+module keeps the immutable settings snapshot, settings context binding, legacy
+loader/resolution wrappers and project manifest loading until the next migration
+step. Only this repository's small orchestration envelope is parsed strictly;
+native Docker Sandboxes and OpenCode files are passed through to their vendors
+and inspected explicitly by other modules.
 """
 
 from __future__ import annotations
@@ -19,15 +23,22 @@ from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from sandboxspec.adapters import config_files
-from sandboxspec.adapters.config_files import resolve_repo_path
+from sandboxspec.adapters import catalog_repository
+from sandboxspec.adapters.catalog_repository import CatalogRepository
+from sandboxspec.domain import catalog as catalog_domain
 from sandboxspec.domain import values, variables
+from sandboxspec.domain.catalog import (
+    CatalogEntry,
+    PlatformSpec,
+    ProfileSpec,
+    SecretCatalog,
+    TemplateSpec,
+)
 from sandboxspec.domain.errors import ConfigError
 from sandboxspec.domain.guardrails import validate_mode
 from sandboxspec.domain.values import (
     _bool,
     _enum,
-    _int,
     _list,
     _mapping,
     _str,
@@ -35,10 +46,11 @@ from sandboxspec.domain.values import (
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_CATALOG_ROOT = PACKAGE_ROOT / "data"
-WORKSPACE_DIR = ".sandbox"
-WORKSPACE_MANIFEST = "sandbox.yaml"
-CATALOG_PREFIX = "catalog:"
-NAMED_CONFIG_KINDS = ("profiles", "templates")
+WORKSPACE_DIR = values.WORKSPACE_DIR
+WORKSPACE_MANIFEST = values.WORKSPACE_MANIFEST
+CATALOG_PREFIX = values.CATALOG_PREFIX
+NAMED_CONFIG_KINDS = values.NAMED_CONFIG_KINDS
+CatalogLayer = catalog_domain.CatalogLayer
 
 MAX_CONFIG_BYTES = values.MAX_CONFIG_BYTES
 MAX_DEPTH = values.MAX_DEPTH
@@ -54,8 +66,13 @@ PACKAGE_RE = values.PACKAGE_RE
 GUEST_PATH_RE = values.GUEST_PATH_RE
 RESERVED_PROJECT_NAMES = values.RESERVED_PROJECT_NAMES
 
+# Compatibility wrappers reach the file adapter through the catalog adapter so
+# config keeps one ignored adapter edge while the layers migrate.
+config_files = catalog_repository.config_files
+
 file_sha256 = config_files.file_sha256
 file_sha256_str = config_files.file_sha256_str
+resolve_repo_path = config_files.resolve_repo_path
 
 Clock = Callable[[], datetime]
 
@@ -265,106 +282,11 @@ def user_config_root(settings: AppSettings | None = None) -> Path:
     return resolved.user_config_root()
 
 
-@dataclass(frozen=True)
-class CatalogLayer:
-    """One ordered catalog source root."""
-
-    source: str
-    root: Path
-
-
-@dataclass(frozen=True)
-class CatalogEntry:
-    """An effective named catalog entry and its provenance."""
-
-    kind: str
-    name: str
-    path: Path
-    source: str
-    replaces: str | None = None
-
-
-def _catalog_layers(
-    repo_root: str | Path,
-    *,
-    project_root: str | Path | None = None,
-    include_project: bool = True,
-    settings: AppSettings | None = None,
-) -> list[CatalogLayer]:
-    layers = [
-        CatalogLayer("shipped", Path(repo_root) / "config"),
-        CatalogLayer("user", user_config_root(settings)),
-    ]
-    if include_project and project_root is not None:
-        layers.append(CatalogLayer("project", workspace_config_dir(project_root)))
-    return layers
-
-
-def _layer_file(
-    layer: CatalogLayer,
-    relative: str,
-    *,
-    allowed_suffixes: tuple[str, ...] | None = None,
-) -> Path | None:
-    root = layer.root
-    if not root.exists() and not root.is_symlink():
-        return None
-    if not root.is_dir():
-        if layer.source == "user":
-            raise ConfigError(f"user configuration root is not a directory: {root}")
-        raise ConfigError(f"{layer.source} configuration root is not a directory: {root}")
-    candidate = resolve_repo_path(
-        root,
-        relative,
-        must_exist=False,
-        allowed_suffixes=allowed_suffixes,
-    )
-    if candidate.is_file():
-        return candidate
-    raw = root / relative
-    if raw.exists() or raw.is_symlink():
-        if layer.source == "user":
-            raise ConfigError(f"user configuration path is not a file: {relative}")
-        raise ConfigError(f"{layer.source} configuration path is not a file: {relative}")
-    return None
-
-
-def _effective_catalog_file(
-    repo_root: str | Path,
-    relative: str,
-    *,
-    allowed_suffixes: tuple[str, ...] | None = None,
-    settings: AppSettings | None = None,
-) -> Path | None:
-    for layer in reversed(_catalog_layers(repo_root, include_project=False, settings=settings)):
-        found = _layer_file(layer, relative, allowed_suffixes=allowed_suffixes)
-        if found is not None:
-            return found
-    return None
-
-
-def _catalog_reference_path(
-    repo_root: str | Path,
-    relative: str,
-    *,
-    must_exist: bool,
-    allowed_suffixes: tuple[str, ...] | None = None,
-    settings: AppSettings | None = None,
-) -> Path:
-    found = _effective_catalog_file(
-        repo_root,
-        relative,
-        allowed_suffixes=allowed_suffixes,
-        settings=settings,
-    )
-    if found is not None:
-        return found
-    return resolve_repo_path(
-        Path(repo_root) / "config",
-        relative,
-        must_exist=must_exist,
-        allowed_suffixes=allowed_suffixes,
-    )
+def _catalog_repository(
+    repo_root: str | Path, settings: AppSettings | None = None
+) -> CatalogRepository:
+    resolved = settings if settings is not None else current_settings()
+    return CatalogRepository(repo_root, settings=resolved)
 
 
 def catalog_reference_exists(
@@ -375,14 +297,8 @@ def catalog_reference_exists(
     settings: AppSettings | None = None,
 ) -> bool:
     """Return whether a catalog-relative file exists in shipped or user layers."""
-    return (
-        _effective_catalog_file(
-            repo_root,
-            relative,
-            allowed_suffixes=allowed_suffixes,
-            settings=settings,
-        )
-        is not None
+    return _catalog_repository(repo_root, settings).catalog_reference_exists(
+        relative, allowed_suffixes=allowed_suffixes
     )
 
 
@@ -394,66 +310,12 @@ def list_named_configs(
     settings: AppSettings | None = None,
 ) -> list[CatalogEntry]:
     """List effective named profiles or templates with layer provenance."""
-    if kind not in NAMED_CONFIG_KINDS:
-        raise ConfigError(f"unsupported named configuration kind: {kind!r}")
-    effective: dict[str, CatalogEntry] = {}
-    for layer in _catalog_layers(
-        repo_root, project_root=project_root, include_project=True, settings=settings
-    ):
-        root = layer.root
-        if not root.exists() and not root.is_symlink():
-            continue
-        if not root.is_dir():
-            if layer.source == "user":
-                raise ConfigError(f"user configuration root is not a directory: {root}")
-            raise ConfigError(f"{layer.source} configuration root is not a directory: {root}")
-        directory = root / kind
-        if not directory.exists() and not directory.is_symlink():
-            continue
-        resolved_directory = directory.resolve()
-        if not resolved_directory.is_relative_to(root.resolve()):
-            raise ConfigError(f"{layer.source} {kind} directory escapes the reviewed root: {kind}")
-        if not resolved_directory.is_dir():
-            raise ConfigError(f"{layer.source} {kind} path is not a directory: {kind}")
-        for candidate in sorted(directory.iterdir(), key=lambda item: item.name):
-            if candidate.suffix != ".yaml" or not PROFILE_NAME_RE.fullmatch(candidate.stem):
-                continue
-            if not candidate.is_file() and not candidate.is_symlink():
-                continue
-            resolved = resolve_repo_path(
-                root, f"{kind}/{candidate.name}", allowed_suffixes=(".yaml",)
-            )
-            if not resolved.is_file():
-                raise ConfigError(
-                    f"{layer.source} configuration path is not a file: {kind}/{candidate.name}"
-                )
-            name = candidate.stem
-            previous = effective.get(name)
-            if layer.source == "project":
-                if previous is not None:
-                    continue
-                effective[name] = CatalogEntry(kind, name, resolved, "project", None)
-                continue
-            replaces = previous.source if previous is not None else None
-            effective[name] = CatalogEntry(kind, name, resolved, layer.source, replaces)
-    return [effective[name] for name in sorted(effective)]
+    return _catalog_repository(repo_root, settings).list_named(kind, project_root)
 
 
 def platform_config_path(repo_root: str | Path, *, settings: AppSettings | None = None) -> Path:
     """Return the effective platform configuration path."""
-    override = _effective_catalog_file(
-        repo_root,
-        "platform.yaml",
-        allowed_suffixes=(".yaml", ".yml"),
-        settings=settings,
-    )
-    if override is not None:
-        return override
-    return resolve_repo_path(
-        Path(repo_root) / "config",
-        "platform.yaml",
-        allowed_suffixes=(".yaml", ".yml"),
-    )
+    return _catalog_repository(repo_root, settings).platform_config_path()
 
 
 @dataclass(frozen=True)
@@ -466,12 +328,12 @@ class WorkspaceLocation:
 
 def workspace_config_dir(project_root: str | Path) -> Path:
     """Return the project-owned sandbox configuration directory."""
-    return Path(project_root) / WORKSPACE_DIR
+    return values.workspace_config_dir(project_root)
 
 
 def workspace_manifest_path(project_root: str | Path) -> Path:
     """Return the project-owned workspace manifest path."""
-    return workspace_config_dir(project_root) / WORKSPACE_MANIFEST
+    return values.workspace_manifest_path(project_root)
 
 
 def discover_workspace_project(start: str | Path) -> WorkspaceLocation | None:
@@ -504,31 +366,9 @@ def resolve_config_reference(
     ``<catalog_root>/config`` and all other references under the project's
     ``.sandbox`` directory.
     """
-    if project_root is not None:
-        if isinstance(reference, str) and reference.startswith(CATALOG_PREFIX):
-            relative = reference[len(CATALOG_PREFIX) :]
-            return _catalog_reference_path(
-                repo_root,
-                relative,
-                must_exist=must_exist,
-                allowed_suffixes=allowed_suffixes,
-            )
-        return resolve_repo_path(
-            workspace_config_dir(project_root),
-            reference,
-            must_exist=must_exist,
-            allowed_suffixes=allowed_suffixes,
-        )
-    if isinstance(reference, str) and reference.startswith("config/"):
-        return _catalog_reference_path(
-            repo_root,
-            reference[len("config/") :],
-            must_exist=must_exist,
-            allowed_suffixes=allowed_suffixes,
-        )
-    return resolve_repo_path(
-        repo_root,
+    return _catalog_repository(repo_root).resolve_reference(
         reference,
+        project_root=project_root,
         must_exist=must_exist,
         allowed_suffixes=allowed_suffixes,
     )
@@ -547,34 +387,9 @@ def resolve_named_config(
     Project-local entries extend the catalog but may not silently shadow a
     catalog name with the same value.
     """
-    if kind not in NAMED_CONFIG_KINDS:
-        raise ConfigError(f"unsupported named configuration kind: {kind!r}")
-    singular = kind[:-1]
-    if not isinstance(name, str) or not PROFILE_NAME_RE.fullmatch(name):
-        raise ConfigError(f"invalid {singular} name: {name!r}")
-    root = Path(repo_root)
-    relative = f"{kind}/{name}.yaml"
-    layers = _catalog_layers(root, include_project=False, settings=settings)
-    shipped_path = _layer_file(layers[0], relative, allowed_suffixes=(".yaml",))
-    user_path = _layer_file(layers[1], relative, allowed_suffixes=(".yaml",))
-    effective_catalog = user_path if user_path is not None else shipped_path
-    if project_root is None:
-        if effective_catalog is None:
-            raise ConfigError(f"{singular} not found: {name}")
-        return effective_catalog
-    local_root = workspace_config_dir(project_root)
-    local_ref = f"{kind}/{name}.yaml"
-    local_candidate = local_root / local_ref
-    if local_candidate.exists() or local_candidate.is_symlink():
-        local_path = resolve_repo_path(local_root, local_ref, allowed_suffixes=(".yaml",))
-        if effective_catalog is not None:
-            raise ConfigError(
-                f"project-local {singular} {name!r} shadows catalog {singular} {name!r}"
-            )
-        return local_path
-    if effective_catalog is None:
-        raise ConfigError(f"{singular} not found: {name}")
-    return effective_catalog
+    return _catalog_repository(repo_root, settings).resolve_named_config(
+        kind, name, project_root=project_root
+    )
 
 
 def validate_setting_key(key: str, where: str = "setting") -> str:
@@ -626,119 +441,9 @@ def validate_rule(
     return cast("dict[str, Any]", rule)
 
 
-def load_platform(repo_root: str | Path, *, settings: AppSettings | None = None) -> dict[str, Any]:
+def load_platform(repo_root: str | Path, *, settings: AppSettings | None = None) -> PlatformSpec:
     """Load and validate the platform baseline envelope."""
-    raw = load_yaml(platform_config_path(repo_root, settings=settings))
-    if isinstance(raw, dict) and "inference" in raw:
-        raise ConfigError(
-            "platform.inference was removed; declare inference.local.endpoint in "
-            ".sandbox/sandbox.yaml and re-seed the host config with "
-            "`sandboxspec config init --force`"
-        )
-    allowed = {
-        "schema_version",
-        "sbx",
-        "security",
-        "connection",
-        "backup",
-    }
-    platform = _mapping(raw, "platform", allowed=allowed)
-    if platform.get("schema_version") != 1:
-        raise ConfigError("platform.schema_version must be 1")
-    sbx = _mapping(platform.get("sbx"), "platform.sbx", allowed={"settings", "policy"})
-    sbx_settings = _mapping(sbx.get("settings"), "platform.sbx.settings", allowed={"set", "unset"})
-    set_values = _mapping(sbx_settings.get("set", {}), "platform.sbx.settings.set")
-    normalized_set: dict[str, Any] = {}
-    for key, value in set_values.items():
-        normalized_set[validate_setting_key(key, "platform.sbx.settings.set key")] = value
-        validate_native_value(value, f"platform.sbx.settings.set.{key}")
-    unset_values = _list(sbx_settings.get("unset", []), "platform.sbx.settings.unset")
-    normalized_unset: list[str] = []
-    for index, key in enumerate(unset_values):
-        normalized_unset.append(
-            validate_setting_key(cast("str", key), f"platform.sbx.settings.unset[{index}]")
-        )
-    if len(set(normalized_unset)) != len(normalized_unset):
-        raise ConfigError("platform.sbx.settings.unset contains duplicates")
-    both = sorted(set(normalized_set) & set(normalized_unset))
-    if both:
-        raise ConfigError(f"settings may not be both set and unset: {', '.join(both)}")
-    policy = _mapping(sbx.get("policy", {}), "platform.sbx.policy", allowed={"preset"})
-    if "preset" in policy:
-        _enum(policy["preset"], "platform.sbx.policy.preset", {"deny-all", "balanced", "allow-all"})
-
-    security = _mapping(platform.get("security"), "platform.security", allowed={"assertions"})
-    assertions = _mapping(
-        security.get("assertions"), "platform.security.assertions", allowed={"sbx", "sandbox"}
-    )
-    sbx_assertions = _mapping(
-        assertions.get("sbx", {}), "platform.security.assertions.sbx", allowed={"settings"}
-    )
-    setting_assertions = _mapping(
-        sbx_assertions.get("settings", {}),
-        "platform.security.assertions.sbx.settings",
-    )
-    for key, value in setting_assertions.items():
-        validate_setting_key(key, "assertion setting key")
-        validate_native_value(value, f"assertion.{key}")
-    sandbox_assertions = _mapping(
-        assertions.get("sandbox", {}),
-        "platform.security.assertions.sandbox",
-    )
-    for key, value in sandbox_assertions.items():
-        _bool(value, f"platform.security.assertions.sandbox.{key}")
-
-    connection = _mapping(
-        platform.get("connection"),
-        "platform.connection",
-        allowed={"strategy", "guest_port", "host_port_range"},
-    )
-    _enum(
-        connection.get("strategy"),
-        "platform.connection.strategy",
-        {"managed-server", "desktop-ssh"},
-    )
-    _int(
-        connection.get("guest_port"), "platform.connection.guest_port", minimum=1024, maximum=65535
-    )
-    port_range = _list(connection.get("host_port_range"), "platform.connection.host_port_range")
-    if len(port_range) != HOST_PORT_RANGE_SIZE:
-        raise ConfigError("platform.connection.host_port_range must contain two ports")
-    low = validate_host_port(port_range[0], "platform.connection.host_port_range[0]")
-    high = validate_host_port(port_range[1], "platform.connection.host_port_range[1]")
-    if low > high:
-        raise ConfigError("platform.connection.host_port_range is reversed")
-
-    backup = _mapping(
-        platform.get("backup"),
-        "platform.backup",
-        allowed={"retention_count", "max_archive_gib"},
-    )
-    _int(backup.get("retention_count"), "platform.backup.retention_count", minimum=1, maximum=50)
-    _int(backup.get("max_archive_gib"), "platform.backup.max_archive_gib", minimum=1, maximum=100)
-
-    return {
-        "schema_version": 1,
-        "sbx": {
-            "settings": {"set": normalized_set, "unset": normalized_unset},
-            "policy": {"preset": policy.get("preset", "deny-all")},
-        },
-        "security": {
-            "assertions": {
-                "sbx": {"settings": setting_assertions},
-                "sandbox": sandbox_assertions,
-            }
-        },
-        "connection": {
-            "strategy": connection["strategy"],
-            "guest_port": connection["guest_port"],
-            "host_port_range": [low, high],
-        },
-        "backup": {
-            "retention_count": backup["retention_count"],
-            "max_archive_gib": backup["max_archive_gib"],
-        },
-    }
+    return _catalog_repository(repo_root, settings).platform()
 
 
 def load_profile(
@@ -747,74 +452,9 @@ def load_profile(
     *,
     project_root: str | Path | None = None,
     settings: AppSettings | None = None,
-) -> dict[str, Any]:
+) -> ProfileSpec:
     """Load and validate a network profile by name or configuration reference."""
-    root = Path(repo_root)
-    if reference.endswith((".yaml", ".yml")) or "/" in reference:
-        with _settings_override(settings):
-            path = resolve_config_reference(
-                root,
-                reference,
-                project_root=project_root,
-                allowed_suffixes=(".yaml", ".yml"),
-            )
-    else:
-        path = resolve_named_config(
-            root, "profiles", reference, project_root=project_root, settings=settings
-        )
-    raw = load_yaml(path)
-    allowed = {"schema_version", "description", "extends", "sbx"}
-    profile = _mapping(raw, f"profile {reference}", allowed=allowed)
-    if profile.get("schema_version") != 1:
-        raise ConfigError(f"profile {reference}: schema_version must be 1")
-    description = _str(
-        profile.get("description", ""), f"profile {reference}.description", allow_empty=True
-    )
-    extends = _list(profile.get("extends", []), f"profile {reference}.extends")
-    for index, item in enumerate(extends):
-        _str(item, f"profile {reference}.extends[{index}]")
-    sbx = _mapping(profile.get("sbx", {}), f"profile {reference}.sbx", allowed={"policy"})
-    policy = _mapping(
-        sbx.get("policy", {}), f"profile {reference}.sbx.policy", allowed={"allow", "deny"}
-    )
-    result: dict[str, Any] = {
-        "schema_version": 1,
-        "description": description,
-        "extends": extends,
-        "allow": [],
-        "deny": [],
-    }
-    for decision in ("allow", "deny"):
-        block = _mapping(
-            policy.get(decision, {}),
-            f"profile {reference}.sbx.policy.{decision}",
-            allowed={"network"},
-        )
-        rules = _list(
-            block.get("network", []), f"profile {reference}.sbx.policy.{decision}.network"
-        )
-        result[decision] = [
-            validate_rule(
-                rule,
-                f"profile {reference}.{decision}[{index}]",
-                decision=decision,
-                allow_template=True,
-            )
-            for index, rule in enumerate(rules)
-        ]
-    return result
-
-
-def _validate_detect_pattern(value: Any, where: str) -> str:
-    pattern = _str(value, where)
-    if pattern.startswith("/") or "\\" in pattern:
-        raise ConfigError(f"{where} must be a relative POSIX path pattern")
-    if "**" in pattern:
-        raise ConfigError(f"{where} may not use recursive '**' patterns")
-    parts = pattern.split("/")
-    if any(part in {"", ".", ".."} for part in parts):
-        raise ConfigError(f"{where} may not contain empty, '.', or '..' path segments")
-    return pattern
+    return _catalog_repository(repo_root, settings).profile(reference, project_root=project_root)
 
 
 def load_template(
@@ -823,128 +463,9 @@ def load_template(
     *,
     project_root: str | Path | None = None,
     settings: AppSettings | None = None,
-) -> dict[str, Any]:
+) -> TemplateSpec:
     """Load and validate a guest template manifest by name or configuration reference."""
-    root = Path(repo_root)
-    if reference.endswith((".yaml", ".yml")) or "/" in reference:
-        with _settings_override(settings):
-            path = resolve_config_reference(
-                root,
-                reference,
-                project_root=project_root,
-                allowed_suffixes=(".yaml", ".yml"),
-            )
-    else:
-        path = resolve_named_config(
-            root, "templates", reference, project_root=project_root, settings=settings
-        )
-    raw = load_yaml(path)
-    allowed = {
-        "schema_version",
-        "description",
-        "extends",
-        "packages",
-        "checks",
-        "recommended_profiles",
-        "recipes",
-        "detect",
-    }
-    template = _mapping(raw, f"template {reference}", allowed=allowed)
-    if template.get("schema_version") != 1:
-        raise ConfigError(f"template {reference}: schema_version must be 1")
-    description = _str(
-        template.get("description", ""), f"template {reference}.description", allow_empty=True
-    )
-    detect = None
-    if "detect" in template:
-        block = _mapping(
-            template["detect"], f"template {reference}.detect", allowed={"files", "priority"}
-        )
-        files = _list(block.get("files"), f"template {reference}.detect.files")
-        if not files:
-            raise ConfigError(f"template {reference}.detect.files may not be empty")
-        normalized_files = [
-            _validate_detect_pattern(item, f"template {reference}.detect.files[{index}]")
-            for index, item in enumerate(files)
-        ]
-        if len(set(normalized_files)) != len(normalized_files):
-            raise ConfigError(f"template {reference}.detect.files contains duplicates")
-        priority = _int(
-            block.get("priority", 0),
-            f"template {reference}.detect.priority",
-            minimum=0,
-            maximum=1000,
-        )
-        detect = {"files": normalized_files, "priority": priority}
-    extends = _list(template.get("extends", []), f"template {reference}.extends")
-    for index, item in enumerate(extends):
-        _str(item, f"template {reference}.extends[{index}]")
-    packages = _mapping(
-        template.get("packages", {}), f"template {reference}.packages", allowed={"apt"}
-    )
-    apt = _list(packages.get("apt", []), f"template {reference}.packages.apt")
-    apt_names: list[str] = []
-    for index, package in enumerate(apt):
-        name = _str(package, f"template {reference}.packages.apt[{index}]")
-        if not PACKAGE_RE.fullmatch(name) or name.startswith("-"):
-            raise ConfigError(f"invalid apt package name in {reference}: {name!r}")
-        apt_names.append(name)
-    checks = _list(template.get("checks", []), f"template {reference}.checks")
-    normalized_checks: list[dict[str, Any]] = []
-    for index, check in enumerate(checks):
-        item = _mapping(check, f"template {reference}.checks[{index}]", allowed={"argv", "echo"})
-        argv = _list(item.get("argv"), f"template {reference}.checks[{index}].argv")
-        if not argv:
-            raise ConfigError(f"template {reference}.checks[{index}].argv may not be empty")
-        normalized = [
-            _str(arg, f"template {reference}.checks[{index}].argv[{j}]")
-            for j, arg in enumerate(argv)
-        ]
-        normalized_checks.append({"argv": normalized, "echo": bool(item.get("echo", True))})
-    recommended = _list(
-        template.get("recommended_profiles", []),
-        f"template {reference}.recommended_profiles",
-    )
-    for index, item in enumerate(recommended):
-        _str(item, f"template {reference}.recommended_profiles[{index}]")
-    recipes = _list(template.get("recipes", []), f"template {reference}.recipes")
-    normalized_recipes: list[dict[str, Any]] = []
-    for index, recipe in enumerate(recipes):
-        item = _mapping(
-            recipe, f"template {reference}.recipes[{index}]", allowed={"argv", "user", "reason"}
-        )
-        argv = _list(item.get("argv"), f"template {reference}.recipes[{index}].argv")
-        if not argv:
-            raise ConfigError(f"template {reference}.recipes[{index}].argv may not be empty")
-        normalized = [
-            _str(arg, f"template {reference}.recipes[{index}].argv[{j}]")
-            for j, arg in enumerate(argv)
-        ]
-        user = _enum(
-            item.get("user", "agent"),
-            f"template {reference}.recipes[{index}].user",
-            {"agent", "root"},
-        )
-        normalized_recipes.append(
-            {
-                "argv": normalized,
-                "user": user,
-                "reason": _str(
-                    item.get("reason", "trusted guest recipe"),
-                    f"template {reference}.recipes[{index}].reason",
-                ),
-            }
-        )
-    return {
-        "schema_version": 1,
-        "description": description,
-        "extends": extends,
-        "packages": {"apt": apt_names},
-        "checks": normalized_checks,
-        "recommended_profiles": recommended,
-        "recipes": normalized_recipes,
-        "detect": detect,
-    }
+    return _catalog_repository(repo_root, settings).template(reference, project_root=project_root)
 
 
 def load_project(
@@ -1211,54 +732,6 @@ def load_project(
 
 def load_secrets_catalog(
     repo_root: str | Path, *, settings: AppSettings | None = None
-) -> dict[str, Any]:
+) -> SecretCatalog:
     """Load and validate secret catalog metadata without values."""
-    root = Path(repo_root)
-    override = _effective_catalog_file(
-        root,
-        "secrets.example.yaml",
-        allowed_suffixes=(".yaml", ".yml"),
-        settings=settings,
-    )
-    if override is not None:
-        path = override
-    else:
-        path = root / "config/secrets.example.yaml"
-        if not path.is_file():
-            raise ConfigError("config/secrets.example.yaml is missing")
-    raw = load_yaml(path)
-    catalog = _mapping(raw, "secrets", allowed={"schema_version", "catalog"})
-    if catalog.get("schema_version") != 1:
-        raise ConfigError("secrets.schema_version must be 1")
-    entries = _mapping(catalog.get("catalog", {}), "secrets.catalog")
-    normalized: dict[str, Any] = {}
-    for name, entry in entries.items():
-        key = _str(name, "secrets.catalog key")
-        if not PROFILE_NAME_RE.fullmatch(key):
-            raise ConfigError(f"invalid secret catalog name: {key!r}")
-        item = _mapping(
-            entry, f"secrets.catalog.{key}", allowed={"service", "source", "allowed_projects"}
-        )
-        service = _str(item.get("service"), f"secrets.catalog.{key}.service")
-        source = _mapping(
-            item.get("source"), f"secrets.catalog.{key}.source", allowed={"ref", "mode"}
-        )
-        if "ref" in source:
-            ref = _str(source["ref"], f"secrets.catalog.{key}.source.ref")
-            if not ref.startswith(("op://", "awssm://")):
-                raise ConfigError(f"unsupported vault reference in {key}: {ref}")
-        elif source.get("mode") != "interactive":
-            raise ConfigError(
-                f"secrets.catalog.{key}.source must use a supported ref or interactive mode"
-            )
-        projects = _list(
-            item.get("allowed_projects", []), f"secrets.catalog.{key}.allowed_projects"
-        )
-        for index, project in enumerate(projects):
-            validate_project_name(project, f"secrets.catalog.{key}.allowed_projects[{index}]")
-        normalized[key] = {
-            "service": service,
-            "source": dict(source),
-            "allowed_projects": list(projects),
-        }
-    return {"schema_version": 1, "catalog": normalized}
+    return _catalog_repository(repo_root, settings).secrets_catalog()

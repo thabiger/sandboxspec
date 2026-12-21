@@ -40,7 +40,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             recovery.validate_backup(
                 latest["path"],
-                max_uncompressed_gib=int(context.platform["backup"]["max_archive_gib"]),
+                max_uncompressed_gib=int(context.platform.backup.max_archive_gib),
             )
         except (BackupError, OSError) as exc:
             logger.warning(

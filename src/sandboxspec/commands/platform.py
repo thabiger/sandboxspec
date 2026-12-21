@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import logging
 from collections.abc import Sequence
-from typing import Any
 
 from sandboxspec import cli, config, policy, security, settings
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError
 from sandboxspec.runner import Runner
 from sandboxspec.state import StateStore
@@ -41,7 +41,7 @@ def _host_policy_issues(runner: Runner) -> list[security.SecurityIssue]:
     ]
 
 
-def _collect() -> tuple[dict[str, Any], StateStore, Runner, dict[str, settings.SettingMeta]]:
+def _collect() -> tuple[PlatformSpec, StateStore, Runner, dict[str, settings.SettingMeta]]:
     root = cli.catalog_root()
     platform = config.load_platform(root)
     state = cli.build_state()
@@ -84,7 +84,7 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
     parser.parse_args(argv)
     platform, _state, runner, metadata = _collect()
     changes = settings.plan_settings(
-        metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"]
+        metadata, platform.sbx.settings.set, platform.sbx.settings.unset
     )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
     reviewed = _plan_text(changes, issues)
@@ -121,7 +121,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     platform, state, runner, metadata = _collect()
     changes = settings.plan_settings(
-        metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"]
+        metadata, platform.sbx.settings.set, platform.sbx.settings.unset
     )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
     reviewed = _plan_text(changes, issues)

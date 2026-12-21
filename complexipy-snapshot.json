@@ -24,26 +24,6 @@
     "file_name": "config.py",
     "functions": [
       {
-        "name": "load_platform",
-        "complexity": 12
-      },
-      {
-        "name": "resolve_named_config",
-        "complexity": 12
-      },
-      {
-        "name": "load_secrets_catalog",
-        "complexity": 16
-      },
-      {
-        "name": "load_template",
-        "complexity": 21
-      },
-      {
-        "name": "list_named_configs",
-        "complexity": 40
-      },
-      {
         "name": "load_project",
         "complexity": 67
       }
@@ -122,12 +102,12 @@
         "complexity": 23
       },
       {
-        "name": "plan_policy",
-        "complexity": 26
+        "name": "compose_profiles",
+        "complexity": 24
       },
       {
-        "name": "compose_profiles",
-        "complexity": 27
+        "name": "plan_policy",
+        "complexity": 26
       }
     ]
   },

@@ -6,9 +6,12 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from sandboxspec import config
+from sandboxspec.domain.catalog import (
+    TemplateCheckSpec,
+    TemplateRecipeSpec,
+)
 from sandboxspec.domain.errors import CapabilityError, ConfigError, SecurityBlock
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.runner import Runner, display_argv
@@ -64,8 +67,8 @@ class TemplateChain:
 
     name: str
     packages: list[str] = field(default_factory=list)
-    checks: list[dict[str, Any]] = field(default_factory=list)
-    recipes: list[dict[str, Any]] = field(default_factory=list)
+    checks: list[TemplateCheckSpec] = field(default_factory=list)
+    recipes: list[TemplateRecipeSpec] = field(default_factory=list)
     recommended_profiles: list[str] = field(default_factory=list)
     order: list[str] = field(default_factory=list)
 
@@ -80,7 +83,7 @@ def _load_chain(
         raise ConfigError(f"template extends cycle: {' -> '.join([*stack, name])}")
     template = config.load_template(repo_root, name, project_root=project_root)
     chain = TemplateChain(name=name)
-    for parent in template["extends"]:
+    for parent in template.extends:
         parent_chain = _load_chain(repo_root, parent, project_root, (*stack, name))
         chain.order.extend(parent_chain.order)
         chain.packages.extend(parent_chain.packages)
@@ -88,24 +91,24 @@ def _load_chain(
         chain.recipes.extend(parent_chain.recipes)
         chain.recommended_profiles.extend(parent_chain.recommended_profiles)
     chain.order.append(name)
-    chain.packages.extend(template["packages"]["apt"])
-    chain.checks.extend(template["checks"])
-    chain.recipes.extend(template["recipes"])
-    chain.recommended_profiles.extend(template["recommended_profiles"])
+    chain.packages.extend(template.packages.apt)
+    chain.checks.extend(template.checks)
+    chain.recipes.extend(template.recipes)
+    chain.recommended_profiles.extend(template.recommended_profiles)
     # Deterministic de-duplication.
     chain.packages = list(dict.fromkeys(chain.packages))
     seen_checks: set[tuple[str, ...]] = set()
-    checks: list[dict[str, Any]] = []
+    checks: list[TemplateCheckSpec] = []
     for check in chain.checks:
-        key = tuple(check["argv"])
+        key = check.argv
         if key not in seen_checks:
             seen_checks.add(key)
             checks.append(check)
     chain.checks = checks
     seen_recipes: set[tuple[str, ...]] = set()
-    recipes: list[dict[str, Any]] = []
+    recipes: list[TemplateRecipeSpec] = []
     for recipe in chain.recipes:
-        key = tuple(recipe["argv"])
+        key = recipe.argv
         if key not in seen_recipes:
             seen_recipes.add(key)
             recipes.append(recipe)
@@ -183,8 +186,8 @@ class BootstrapPlan:
     sandbox: str
     guest: GuestInfo
     packages: list[str]
-    checks: list[dict[str, Any]]
-    recipes: list[dict[str, Any]]
+    checks: list[TemplateCheckSpec]
+    recipes: list[TemplateRecipeSpec]
     commands: list[list[str]] = field(default_factory=list)
 
 
@@ -228,7 +231,7 @@ def plan_bootstrap(
             )
         )
     for recipe in template.recipes:
-        plan.commands.append(guest_argv(sandbox, recipe["argv"], user=recipe["user"]))
+        plan.commands.append(guest_argv(sandbox, recipe.argv, user=recipe.user))
     return plan
 
 
@@ -244,12 +247,10 @@ def format_bootstrap_plan(plan: BootstrapPlan) -> str:
         lines.append("  Packages: " + ", ".join(plan.packages))
     if plan.checks:
         lines.append("  Checks:")
-        lines.extend("    " + " ".join(check["argv"]) for check in plan.checks)
+        lines.extend("    " + " ".join(check.argv) for check in plan.checks)
     if plan.recipes:
         lines.append("  Reviewed guest recipes:")
-        lines.extend(
-            f"    [{recipe['user']}] " + " ".join(recipe["argv"]) for recipe in plan.recipes
-        )
+        lines.extend(f"    [{recipe.user}] " + " ".join(recipe.argv) for recipe in plan.recipes)
     if plan.commands:
         lines.append("  Native commands:")
         lines.extend("    " + display_argv(command) for command in plan.commands)
@@ -285,10 +286,10 @@ def bootstrap_guest(
         runner.run(command)
     result = BootstrapResult(guest=plan.guest)
     for check in template.checks:
-        command = guest_argv(sandbox, check["argv"])
+        command = guest_argv(sandbox, check.argv)
         completed = runner.run(command)
         output = redact_text((completed.stdout or completed.stderr).strip())
-        result.checks.append({"argv": " ".join(check["argv"]), "output": output[:500]})
+        result.checks.append({"argv": " ".join(check.argv), "output": output[:500]})
     logger.info("guest bootstrap completed: sandbox=%s checks=%d", sandbox, len(result.checks))
     return result
 

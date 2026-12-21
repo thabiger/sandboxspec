@@ -29,11 +29,11 @@ def test_resolve_python_and_golang_templates(repo_root: Path) -> None:
     assert python.order == ["base", "python"]
     assert "python3" in python.packages
     base = guest.resolve_template(repo_root, "base")
-    assert any("update-alternatives" in " ".join(recipe["argv"]) for recipe in base.recipes)
+    assert any("update-alternatives" in " ".join(recipe.argv) for recipe in base.recipes)
     golang = guest.resolve_template(repo_root, "golang")
     assert golang.order == ["base", "golang"]
     assert "golang-go" in golang.packages
-    assert any("delve" in " ".join(recipe["argv"]) for recipe in golang.recipes)
+    assert any("delve" in " ".join(recipe.argv) for recipe in golang.recipes)
 
 
 def test_probe_and_validate_debian_agent() -> None:

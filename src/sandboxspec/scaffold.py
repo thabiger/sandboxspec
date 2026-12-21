@@ -93,16 +93,16 @@ def match_templates(project_root: str | Path, catalog_root: str | Path) -> list[
     matches: list[TemplateMatch] = []
     for entry in config.list_named_configs(catalog, "templates", project_root=root):
         template = config.load_template(catalog, entry.name, project_root=root)
-        detect = template.get("detect")
-        if not detect:
+        detect = template.detect
+        if detect is None:
             continue
-        matched = tuple(pattern for pattern in detect["files"] if _pattern_matches(root, pattern))
+        matched = tuple(pattern for pattern in detect.files if _pattern_matches(root, pattern))
         if matched:
             matches.append(
                 TemplateMatch(
                     name=entry.name,
                     source=entry.source,
-                    priority=int(detect["priority"]),
+                    priority=detect.priority,
                     matched=matched,
                 )
             )
@@ -135,12 +135,12 @@ def detect_template(project_root: str | Path, catalog_root: str | Path) -> str:
 
 def _template_description(catalog: Path, name: str, project_root: Path | None) -> tuple[str, str]:
     template = config.load_template(catalog, name, project_root=project_root)
-    description = template.get("description", "")
-    detect = template.get("detect")
-    if not detect:
+    description = template.description
+    detect = template.detect
+    if detect is None:
         return description, ""
-    patterns = ", ".join(detect["files"])
-    return description, f" (detects: {patterns}; priority {detect['priority']})"
+    patterns = ", ".join(detect.files)
+    return description, f" (detects: {patterns}; priority {detect.priority})"
 
 
 def format_template_list(catalog_root: str | Path, project_root: str | Path | None = None) -> str:
@@ -185,9 +185,7 @@ def format_profile_list(catalog_root: str | Path, project_root: str | Path | Non
         if entry.name in _LOCAL_DEFAULT_PROFILES:
             prefix += " (default for local inference)"
         try:
-            description = config.load_profile(catalog, entry.name, project_root=root).get(
-                "description", ""
-            )
+            description = config.load_profile(catalog, entry.name, project_root=root).description
         except ConfigError as exc:
             lines.append(f"{prefix} [invalid: {exc}]")
             continue
@@ -561,9 +559,7 @@ def _profile_options(
     for entry in entries:
         hint = f"[{entry.source}]"
         try:
-            description = config.load_profile(catalog, entry.name, project_root=root).get(
-                "description", ""
-            )
+            description = config.load_profile(catalog, entry.name, project_root=root).description
         except ConfigError as exc:
             options.append(
                 tui.Option(
@@ -713,9 +709,9 @@ def _interactive_selection(
         print("Available profiles:")
         for index, entry in enumerate(profile_entries, start=1):
             try:
-                description = config.load_profile(catalog, entry.name, project_root=root).get(
-                    "description", ""
-                )
+                description = config.load_profile(
+                    catalog, entry.name, project_root=root
+                ).description
             except ConfigError as exc:
                 description = f"[invalid: {exc}]"
             tags: list[str] = []

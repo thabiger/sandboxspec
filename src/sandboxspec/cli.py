@@ -10,11 +10,11 @@ from dataclasses import dataclass
 from enum import IntEnum
 from functools import wraps
 from pathlib import Path
-from typing import Any
 
 from sandboxspec import config
 from sandboxspec import project as project_model
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import (
     AppError,
     BackupError,
@@ -193,7 +193,7 @@ def build_runner() -> Runner:
     )
 
 
-def load_platform() -> dict[str, Any]:
+def load_platform() -> PlatformSpec:
     """Load the trusted platform configuration."""
     return config.load_platform(catalog_root())
 

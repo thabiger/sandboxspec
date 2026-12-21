@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -42,8 +43,15 @@ def test_mandatory_settings_fail_fuse_and_feature_ssh_shape() -> None:
 
 def test_platform_contradiction_rejected(repo_root: Path) -> None:
     platform = config.load_platform(repo_root)
-    broken = copy.deepcopy(platform)
-    broken["security"]["assertions"]["sandbox"]["local_only"] = False
+    sandbox = dict(platform.security.assertions.sandbox)
+    sandbox["local_only"] = False
+    broken = replace(
+        platform,
+        security=replace(
+            platform.security,
+            assertions=replace(platform.security.assertions, sandbox=sandbox),
+        ),
+    )
     issues = security.check_platform_assertions(broken, _metadata())
     assert any(issue.code == "S01" for issue in issues)
 

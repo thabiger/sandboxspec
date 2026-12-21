@@ -16,6 +16,7 @@ from typing import Any
 
 from sandboxspec import config
 from sandboxspec.domain import variables as variable_resolver
+from sandboxspec.domain.catalog import ProfileRuleSpec, ProfileSpec
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.runner import Runner, display_argv
@@ -151,19 +152,26 @@ class ComposedRules:
         return [*self.denies, *self.allows]
 
 
+def _rule_mapping(entry: Mapping[str, Any] | ProfileRuleSpec) -> dict[str, Any]:
+    if isinstance(entry, ProfileRuleSpec):
+        return entry.to_dict()
+    return dict(entry)
+
+
 def _resolve_rule_entry(
-    entry: Mapping[str, Any],
+    entry: Mapping[str, Any] | ProfileRuleSpec,
     where: str,
     decision: str,
     variables: Mapping[str, str] | None,
     resolutions: list[tuple[str, variable_resolver.ResolvedValue]],
 ) -> dict[str, Any]:
-    destination = entry.get("destination")
+    mapping = _rule_mapping(entry)
+    destination = mapping.get("destination")
     if not isinstance(destination, str) or "${" not in destination:
-        return dict(entry)
+        return mapping
     resolved = variable_resolver.resolve_with_info(destination, variables or {}, where)
     resolutions.append((where, resolved))
-    resolved_entry = {**entry, "destination": resolved.resolved}
+    resolved_entry = {**mapping, "destination": resolved.resolved}
     return config.validate_rule(resolved_entry, where, decision=decision)
 
 
@@ -172,12 +180,12 @@ def _load_profile_chain(
     name: str,
     project_root: Path | None = None,
     stack: tuple[str, ...] = (),
-) -> list[dict[str, Any]]:
+) -> list[ProfileSpec]:
     if name in stack:
         raise ConfigError(f"profile extends cycle: {' -> '.join([*stack, name])}")
     profile = config.load_profile(root, name, project_root=project_root)
-    result: list[dict[str, Any]] = []
-    for parent in profile["extends"]:
+    result: list[ProfileSpec] = []
+    for parent in profile.extends:
         result.extend(_load_profile_chain(root, parent, project_root, (*stack, name)))
     result.append(profile)
     return result
@@ -201,7 +209,7 @@ def compose_profiles(
     local_root = None if project_root is None else Path(project_root)
     composed = ComposedRules()
     seen_profiles: set[str] = set()
-    ordered: list[tuple[str, dict[str, Any]]] = []
+    ordered: list[tuple[str, ProfileSpec]] = []
     for name in profile_names:
         if name in seen_profiles:
             continue
@@ -209,9 +217,11 @@ def compose_profiles(
         ordered.extend((name, profile) for profile in _load_profile_chain(root, name, local_root))
     seen_rules: set[tuple[Any, ...]] = set()
     for name, profile in ordered:
-        for decision in ("allow", "deny"):
-            target = composed.allows if decision == "allow" else composed.denies
-            for index, entry in enumerate(profile[decision]):
+        for decision, target, entries in (
+            ("allow", composed.allows, profile.allow),
+            ("deny", composed.denies, profile.deny),
+        ):
+            for index, entry in enumerate(entries):
                 resolved_entry = _resolve_rule_entry(
                     entry,
                     f"profile {name}.{decision}[{index}]",

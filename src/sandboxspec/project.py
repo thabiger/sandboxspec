@@ -17,6 +17,7 @@ from typing import Any
 from sandboxspec import config, environment, guest, opencode, policy, security, settings
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain import variables
+from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
 from sandboxspec.domain.guardrails import GuardrailFinding
 from sandboxspec.domain.secrets import redact_text
@@ -33,14 +34,14 @@ class ProjectContext:
     """Fully loaded trusted context for one project."""
 
     root: Path
-    platform: dict[str, Any]
+    platform: PlatformSpec
     project: dict[str, Any]
     state: StateStore
     runner: Runner
     files: list[environment.NativeEnvFile]
     template: guest.TemplateChain
     composed: policy.ComposedRules
-    secrets_catalog: dict[str, Any]
+    secrets_catalog: SecretCatalog
     opencode_config: dict[str, Any]
     security_issues: list[security.SecurityIssue]
     receipt: dict[str, Any] | None
@@ -144,9 +145,7 @@ def load_context(
         project_root=project_root,
         variables=resolved_variables,
     )
-    issues = security.check_composition_security(
-        project, composed, secrets_catalog=secrets_catalog["catalog"]
-    )
+    issues = security.check_composition_security(project, composed, secrets_catalog=secrets_catalog)
     receipt = state.read_receipt(project["name"])
     source = _source_for(root, project_root)
     recorded = (receipt or {}).get("source")
@@ -250,8 +249,8 @@ def _template_fingerprint(context: ProjectContext) -> str:
     return json.dumps(
         {
             "packages": context.template.packages,
-            "checks": context.template.checks,
-            "recipes": context.template.recipes,
+            "checks": [check.to_dict() for check in context.template.checks],
+            "recipes": [recipe.to_dict() for recipe in context.template.recipes],
         },
         sort_keys=True,
     )
@@ -369,11 +368,14 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         "",
         "Guest packages: " + (", ".join(context.template.packages) or "(none)"),
         "Guest checks:",
-        *[f"  - {' '.join(check['argv'])}" for check in context.template.checks],
+        *[f"  - {' '.join(check.argv)}" for check in context.template.checks],
         *(
             [
                 "Guest recipes:",
-                *[f"  - [{r['user']}] {' '.join(r['argv'])}" for r in context.template.recipes],
+                *[
+                    f"  - [{recipe.user}] {' '.join(recipe.argv)}"
+                    for recipe in context.template.recipes
+                ],
             ]
             if context.template.recipes
             else []

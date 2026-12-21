@@ -21,6 +21,10 @@ MAX_ITEMS = 10_000
 MAX_NATIVE_VALUE_DEPTH = 10
 CONTROL_CHAR_LIMIT = 0x20
 HOST_PORT_RANGE_SIZE = 2
+WORKSPACE_DIR = ".sandbox"
+WORKSPACE_MANIFEST = "sandbox.yaml"
+CATALOG_PREFIX = "catalog:"
+NAMED_CONFIG_KINDS = ("profiles", "templates")
 
 PROJECT_NAME_RE = re.compile(r"^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$")
 PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,46}$")
@@ -184,6 +188,29 @@ def validate_guest_path(value: object, where: str) -> str:
 def validate_host_port(value: object, where: str) -> int:
     """Validate a TCP or UDP host port."""
     return _int(value, where, minimum=1, maximum=65535)
+
+
+def validate_detect_pattern(value: object, where: str) -> str:
+    """Validate a relative POSIX template detection path pattern."""
+    pattern = _str(value, where)
+    if pattern.startswith("/") or "\\" in pattern:
+        raise ConfigError(f"{where} must be a relative POSIX path pattern")
+    if "**" in pattern:
+        raise ConfigError(f"{where} may not use recursive '**' patterns")
+    parts = pattern.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ConfigError(f"{where} may not contain empty, '.', or '..' path segments")
+    return pattern
+
+
+def workspace_config_dir(project_root: str | Path) -> Path:
+    """Return the project-owned sandbox configuration directory."""
+    return Path(project_root) / WORKSPACE_DIR
+
+
+def workspace_manifest_path(project_root: str | Path) -> Path:
+    """Return the project-owned workspace manifest path."""
+    return workspace_config_dir(project_root) / WORKSPACE_MANIFEST
 
 
 def _reject_destination_shape(text: str, where: str, *, allow_wildcards: bool) -> None:

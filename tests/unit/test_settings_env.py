@@ -99,7 +99,7 @@ def test_user_config_root_precedence_and_explicit_isolation(
         config.platform_config_path(repo_root, settings=settings)
         == (explicit_override / "platform.yaml").resolve()
     )
-    assert config.load_platform(repo_root, settings=settings)["backup"]["retention_count"] == 7
+    assert config.load_platform(repo_root, settings=settings).backup.retention_count == 7
     assert config.user_config_root() == ambient.resolve()
 
 

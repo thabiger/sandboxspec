@@ -62,9 +62,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Managed service plan (no changes made):")
             print(f"  sbx exec --no-progress {name} -- opencode service set hostname 127.0.0.1")
             print(
-                "  sbx exec --no-progress {} -- opencode service set port {}".format(
-                    name, context.platform["connection"]["guest_port"]
-                )
+                f"  sbx exec --no-progress {name} -- opencode service set port "
+                f"{context.platform.connection.guest_port}"
             )
             print(f"  sbx exec --no-progress {name} -- opencode service set remote false")
             print(f"  sbx exec --no-progress {name} -- opencode service start")
@@ -72,12 +71,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("  # then forward from the Mac:")
             host_port = (
                 context.project["opencode"].get("host_port")
-                or context.platform["connection"]["host_port_range"][0]
+                or context.platform.connection.host_port_range[0]
             )
             print(
                 "  ssh -N -o ForwardAgent=no -o ExitOnForwardFailure=yes "
                 f"-L 127.0.0.1:{host_port}:127.0.0.1:"
-                f"{context.platform['connection']['guest_port']} {name}.sbx"
+                f"{context.platform.connection.guest_port} {name}.sbx"
             )
             return 0
         cli.require_confirmation(
@@ -86,7 +85,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             prompt="Configure and start the guest OpenCode background service?",
             typed_value=name,
         )
-        service_port = str(context.platform["connection"]["guest_port"])
+        service_port = str(context.platform.connection.guest_port)
         guest.run_guest(
             context.runner, name, ["opencode", "service", "set", "hostname", "127.0.0.1"]
         )

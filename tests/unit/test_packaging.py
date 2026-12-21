@@ -40,7 +40,7 @@ def test_user_config_overrides_platform_and_catalog_files(repo_root: Path, tmp_p
     )
 
     assert config.platform_config_path(repo_root) == (user_root / "platform.yaml").resolve()
-    assert config.load_platform(repo_root)["backup"]["retention_count"] == 9
+    assert config.load_platform(repo_root).backup.retention_count == 9
 
     (user_root / "environments").mkdir()
     override_env = user_root / "environments/base.sbxenv.yaml"
@@ -75,7 +75,7 @@ def test_config_init_seeds_platform_only(repo_root: Path, tmp_path: Path) -> Non
     assert not (user_root / "profiles/local-llm.yaml").exists()
 
     platform = config.load_platform(repo_root)
-    assert "inference" not in platform
+    assert not hasattr(platform, "inference")
     raw = yaml.safe_load((user_root / "platform.yaml").read_text(encoding="utf-8"))
     assert "inference" not in raw
 

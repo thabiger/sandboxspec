@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import (
     AppError,
     CapabilityError,
@@ -132,16 +133,16 @@ def get_metadata(runner: Runner, key: str) -> SettingMeta:
     return _parse_metadata([raw])[key]
 
 
-def platform_keys(platform: Mapping[str, Any]) -> list[str]:
+def platform_keys(platform: PlatformSpec) -> list[str]:
     """Keys referenced by the trusted platform file, including hidden settings.
 
     `sbx settings ls` omits some feature-flag records (for example `feature.ssh`
     in v0.56.0), so the reconciler must also query per-key metadata for every
     key the operator declared.
     """
-    keys = set(platform["sbx"]["settings"]["set"])
-    keys.update(platform["sbx"]["settings"]["unset"])
-    keys.update(platform["security"]["assertions"]["sbx"]["settings"])
+    keys = set(platform.sbx.settings.set)
+    keys.update(platform.sbx.settings.unset)
+    keys.update(platform.security.assertions.sbx.settings)
     return sorted(keys)
 
 

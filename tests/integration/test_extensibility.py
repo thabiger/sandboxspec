@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -38,9 +39,7 @@ def test_e01_new_supported_setting_requires_no_python_mapping(
     root = _temp_repo(repo_root, tmp_path)
     platform = config.load_platform(root)
     metadata = _metadata(settings_payload())
-    changes = settings.plan_settings(
-        metadata, {**platform["sbx"]["settings"]["set"], "new.setting": 7}, []
-    )
+    changes = settings.plan_settings(metadata, {**platform.sbx.settings.set, "new.setting": 7}, [])
     change = next(item for item in changes if item.key == "new.setting")
     assert change.argv == ("sbx", "settings", "set", "new.setting", "7")
 
@@ -63,12 +62,23 @@ def test_e02_typed_values_are_single_literal_argv() -> None:
 def test_e03_unset_is_explicit(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
     platform = config.load_platform(root)
-    platform["sbx"]["settings"]["unset"] = ["ssh.agentForwardingEnabled"]
+    remaining_set = {
+        key: value
+        for key, value in platform.sbx.settings.set.items()
+        if key != "ssh.agentForwardingEnabled"
+    }
+    updated_settings = dataclasses.replace(
+        platform.sbx.settings,
+        set=remaining_set,
+        unset=("ssh.agentForwardingEnabled",),
+    )
+    updated_sbx = dataclasses.replace(platform.sbx, settings=updated_settings)
+    platform = dataclasses.replace(platform, sbx=updated_sbx)
     metadata = _metadata(settings_payload())
     change = settings.plan_settings(
         metadata,
-        platform["sbx"]["settings"]["set"],
-        platform["sbx"]["settings"]["unset"],
+        platform.sbx.settings.set,
+        platform.sbx.settings.unset,
     )[-1]
     assert change.action == "unset"
     assert change.argv == ("sbx", "settings", "unset", "ssh.agentForwardingEnabled")
@@ -150,7 +160,7 @@ def test_e09_add_template_package_and_check(repo_root: Path, tmp_path: Path) -> 
     template.write_text(yaml.safe_dump(data), encoding="utf-8")
     chain = guest.resolve_template(root, "python")
     assert "sqlite3" in chain.packages
-    assert any(check["argv"][0] == "sqlite3" for check in chain.checks)
+    assert any(check.argv[0] == "sqlite3" for check in chain.checks)
 
 
 def test_e10_new_template_extends_and_cycle(repo_root: Path, tmp_path: Path) -> None:

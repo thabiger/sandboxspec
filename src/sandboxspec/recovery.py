@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config, opencode
+from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.environment import (
@@ -307,7 +308,7 @@ def create_backup(
     state: StateStore,
     project: Mapping[str, Any],
     files: Sequence[NativeEnvFile],
-    platform: Mapping[str, Any],
+    platform: PlatformSpec,
     repo_root: str | Path,
     confirmed: bool,
     project_root: str | Path | None = None,
@@ -372,7 +373,7 @@ def create_backup(
                 raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
             run_guest(runner, project["name"], ["rm", "-f", guest_archive])
             members = validate_archive(
-                archive, max_uncompressed_gib=int(platform["backup"]["max_archive_gib"])
+                archive, max_uncompressed_gib=int(platform.backup.max_archive_gib)
             )
             archive_sha256 = _sha256(archive)
             archive_bytes = archive.stat().st_size

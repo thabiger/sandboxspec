@@ -185,10 +185,13 @@ def test_detect_schema_validation(repo_root: Path, detect: dict[str, Any]) -> No
 
 def test_template_loader_exposes_detection_metadata(repo_root: Path) -> None:
     golang = config.load_template(repo_root, "golang")
-    assert golang["description"]
-    assert golang["detect"] == {"files": ["go.mod"], "priority": 20}
+    assert golang.description
+    assert golang.detect is not None
+    assert golang.detect.files == ("go.mod",)
+    assert golang.detect.priority == 20
     python = config.load_template(repo_root, "python")
-    assert python["detect"]["files"] == ["pyproject.toml", "setup.py", "requirements.txt"]
-    assert python["detect"]["priority"] == 10
+    assert python.detect is not None
+    assert python.detect.files == ("pyproject.toml", "setup.py", "requirements.txt")
+    assert python.detect.priority == 10
     base = config.load_template(repo_root, "base")
-    assert base["detect"] is None
+    assert base.detect is None
