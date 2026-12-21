@@ -7,34 +7,31 @@ security-relevant fields are inspected explicitly in other modules.
 
 from __future__ import annotations
 
-import hashlib
-import json
-import math
 import os
 import re
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
-import yaml
-import yaml.resolver
-
-from sandboxspec.domain import variables
+from sandboxspec.adapters import config_files
+from sandboxspec.adapters.config_files import resolve_repo_path
+from sandboxspec.domain import values, variables
 from sandboxspec.domain.errors import ConfigError
 from sandboxspec.domain.guardrails import validate_mode
-
-MAX_CONFIG_BYTES = 1_000_000
-MAX_DEPTH = 32
-MAX_ITEMS = 10_000
-MAX_NATIVE_VALUE_DEPTH = 10
-CONTROL_CHAR_LIMIT = 0x20
-HOST_PORT_RANGE_SIZE = 2
+from sandboxspec.domain.values import (
+    _bool,
+    _enum,
+    _int,
+    _list,
+    _mapping,
+    _str,
+)
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_CATALOG_ROOT = PACKAGE_ROOT / "data"
@@ -42,20 +39,23 @@ WORKSPACE_DIR = ".sandbox"
 WORKSPACE_MANIFEST = "sandbox.yaml"
 CATALOG_PREFIX = "catalog:"
 NAMED_CONFIG_KINDS = ("profiles", "templates")
-PROJECT_NAME_RE = re.compile(r"^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$")
-PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,46}$")
-SETTING_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,200}$")
-PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
-GUEST_PATH_RE = re.compile(r"^/")
-RESERVED_PROJECT_NAMES = {
-    "default",
-    "sbx",
-    "sandbox",
-    "opencode",
-    "agent",
-    "host",
-    "cloud",
-}
+
+MAX_CONFIG_BYTES = values.MAX_CONFIG_BYTES
+MAX_DEPTH = values.MAX_DEPTH
+MAX_ITEMS = values.MAX_ITEMS
+MAX_NATIVE_VALUE_DEPTH = values.MAX_NATIVE_VALUE_DEPTH
+CONTROL_CHAR_LIMIT = values.CONTROL_CHAR_LIMIT
+HOST_PORT_RANGE_SIZE = values.HOST_PORT_RANGE_SIZE
+
+PROJECT_NAME_RE = values.PROJECT_NAME_RE
+PROFILE_NAME_RE = values.PROFILE_NAME_RE
+SETTING_KEY_RE = values.SETTING_KEY_RE
+PACKAGE_RE = values.PACKAGE_RE
+GUEST_PATH_RE = values.GUEST_PATH_RE
+RESERVED_PROJECT_NAMES = values.RESERVED_PROJECT_NAMES
+
+file_sha256 = config_files.file_sha256
+file_sha256_str = config_files.file_sha256_str
 
 Clock = Callable[[], datetime]
 
@@ -81,159 +81,14 @@ def format_backup_timestamp(moment: datetime) -> str:
     return _require_aware_utc(moment).strftime("%Y%m%dT%H%M%SZ").lower()
 
 
-class _StrictSafeLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate keys and YAML merge keys."""
-
-    def flatten_mapping(self, node: yaml.Node) -> None:
-        for key_node, _value_node in node.value:
-            if key_node.tag == "tag:yaml.org,2002:merge":
-                raise ConfigError("YAML merge keys (<<) are not allowed")
-        super().flatten_mapping(node)
-
-
-def _construct_unique_mapping(loader: _StrictSafeLoader, node: yaml.Node) -> dict[str, Any]:
-    if not isinstance(node, yaml.MappingNode):
-        raise ConfigError("expected a YAML mapping")
-    mapping: dict[str, Any] = {}
-    for key_node, value_node in node.value:
-        if key_node.tag == "tag:yaml.org,2002:merge":
-            raise ConfigError("YAML merge keys (<<) are not allowed")
-        key = loader.construct_object(key_node, deep=True)
-        if not isinstance(key, str):
-            raise ConfigError("YAML mapping keys must be strings")
-        if key in mapping:
-            raise ConfigError(f"duplicate YAML key: {key!r}")
-        mapping[key] = loader.construct_object(value_node, deep=True)
-    return mapping
-
-
-_StrictSafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
-)
-
-
-def _reject_json_constant(value: str) -> None:
-    raise ConfigError(f"non-finite JSON value is not allowed: {value}")
-
-
-def _unique_json_pairs(pairs: Iterable[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ConfigError(f"duplicate JSON key: {key!r}")
-        result[key] = value
-    return result
-
-
-def _read_text(path: Path, *, max_bytes: int) -> str:
-    if not path.is_file():
-        raise ConfigError(f"configuration file not found: {path}")
-    size = path.stat().st_size
-    if size > max_bytes:
-        raise ConfigError(f"configuration file is too large ({size} bytes): {path}")
-    try:
-        return path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise ConfigError(f"configuration file is not valid UTF-8: {path}") from exc
-
-
-def _validate_tree(value: Any, *, where: str, depth: int = 0) -> None:
-    if depth > MAX_DEPTH:
-        raise ConfigError(f"configuration nesting is too deep at {where}")
-    if isinstance(value, dict):
-        if len(value) > MAX_ITEMS:
-            raise ConfigError(f"too many mapping entries at {where}")
-        for key, child in value.items():
-            if not isinstance(key, str):
-                raise ConfigError(f"mapping key is not a string at {where}")
-            _reject_control(key, f"{where}.{key}")
-            _validate_tree(child, where=f"{where}.{key}", depth=depth + 1)
-    elif isinstance(value, list):
-        if len(value) > MAX_ITEMS:
-            raise ConfigError(f"too many list entries at {where}")
-        for index, child in enumerate(value):
-            _validate_tree(child, where=f"{where}[{index}]", depth=depth + 1)
-    elif isinstance(value, float):
-        if not math.isfinite(value):
-            raise ConfigError(f"non-finite number at {where}")
-    elif isinstance(value, (str, int, bool)) or value is None:
-        if isinstance(value, str):
-            _reject_control(value, where)
-    else:
-        raise ConfigError(
-            f"unsupported configuration value type at {where}: {type(value).__name__}"
-        )
-
-
-def _reject_control(value: str, where: str) -> None:
-    if any(ord(char) < CONTROL_CHAR_LIMIT and char not in "\n\t" for char in value):
-        raise ConfigError(f"control character is not allowed at {where}")
-    if "\x00" in value:
-        raise ConfigError(f"NUL byte is not allowed at {where}")
-
-
 def load_yaml(path: str | Path, *, max_bytes: int = MAX_CONFIG_BYTES) -> Any:
     """Load one safe YAML document, rejecting duplicate keys and merge keys."""
-    file_path = Path(path)
-    text = _read_text(file_path, max_bytes=max_bytes)
-    try:
-        documents = list(yaml.load_all(text, Loader=_StrictSafeLoader))
-    except ConfigError:
-        raise
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"invalid YAML in {file_path}: {exc}") from exc
-    if len(documents) != 1:
-        raise ConfigError(f"expected exactly one YAML document in {file_path}")
-    document = documents[0] if documents[0] is not None else {}
-    _validate_tree(document, where=str(file_path))
-    if not isinstance(document, dict):
-        raise ConfigError(f"top-level YAML value must be a mapping: {file_path}")
-    return document
+    return config_files.load_yaml(path, max_bytes=max_bytes)
 
 
 def load_json(path: str | Path, *, max_bytes: int = MAX_CONFIG_BYTES) -> Any:
     """Load a JSON document, rejecting duplicate keys and non-finite values."""
-    file_path = Path(path)
-    text = _read_text(file_path, max_bytes=max_bytes)
-    try:
-        document = json.loads(
-            text,
-            object_pairs_hook=_unique_json_pairs,
-            parse_constant=_reject_json_constant,
-        )
-    except ConfigError:
-        raise
-    except json.JSONDecodeError as exc:
-        raise ConfigError(f"invalid JSON in {file_path}: {exc}") from exc
-    _validate_tree(document, where=str(file_path))
-    return document
-
-
-def resolve_repo_path(
-    repo_root: str | Path,
-    reference: str,
-    *,
-    must_exist: bool = True,
-    allowed_suffixes: tuple[str, ...] | None = None,
-) -> Path:
-    """Resolve a trusted repository-relative path without escapes."""
-    if not isinstance(reference, str) or not reference:
-        raise ConfigError("configuration path must be a non-empty string")
-    _reject_control(reference, "path")
-    candidate = Path(reference)
-    if candidate.is_absolute():
-        raise ConfigError(f"configuration path must be relative to the repository: {reference}")
-    if any(part in {"..", ""} for part in candidate.parts):
-        raise ConfigError(f"configuration path may not contain '..': {reference}")
-    if allowed_suffixes and candidate.suffix not in allowed_suffixes:
-        raise ConfigError(f"configuration path has an unsupported suffix: {reference}")
-    root = Path(repo_root).resolve()
-    resolved = (root / candidate).resolve(strict=False)
-    if not resolved.is_relative_to(root):
-        raise ConfigError(f"configuration path escapes the reviewed root: {reference}")
-    if must_exist and not resolved.is_file():
-        raise ConfigError(f"configuration path does not exist: {reference}")
-    return resolved
+    return config_files.load_json(path, max_bytes=max_bytes)
 
 
 @dataclass(frozen=True)
@@ -722,206 +577,41 @@ def resolve_named_config(
     return effective_catalog
 
 
-def file_sha256(path: str | Path) -> str:
-    """Return the SHA-256 digest of a file."""
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def file_sha256_str(text: str) -> str:
-    """Return the SHA-256 digest of a text value."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _mapping(value: Any, where: str, *, allowed: set[str] | None = None) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ConfigError(f"{where} must be a mapping")
-    if allowed is not None:
-        unknown = sorted(set(value) - allowed)
-        if unknown:
-            raise ConfigError(f"unsupported keys in {where}: {', '.join(unknown)}")
-    return value
-
-
-def _list(value: Any, where: str) -> list[Any]:
-    if not isinstance(value, list):
-        raise ConfigError(f"{where} must be a list")
-    return value
-
-
-def _str(value: Any, where: str, *, allow_empty: bool = False) -> str:
-    if not isinstance(value, str):
-        raise ConfigError(f"{where} must be a string")
-    _reject_control(value, where)
-    if not allow_empty and not value:
-        raise ConfigError(f"{where} may not be empty")
-    return value
-
-
-def _bool(value: Any, where: str) -> bool:
-    if not isinstance(value, bool):
-        raise ConfigError(f"{where} must be a boolean")
-    return value
-
-
-def _int(value: Any, where: str, *, minimum: int, maximum: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ConfigError(f"{where} must be an integer")
-    if not minimum <= value <= maximum:
-        raise ConfigError(f"{where} must be between {minimum} and {maximum}")
-    return value
-
-
-def _enum(value: Any, where: str, choices: set[str]) -> str:
-    text = _str(value, where)
-    if text not in choices:
-        raise ConfigError(f"{where} must be one of: {', '.join(sorted(choices))}")
-    return text
-
-
 def validate_setting_key(key: str, where: str = "setting") -> str:
     """Validate a native setting name used in trusted configuration."""
-    _str(key, where)
-    if not SETTING_KEY_RE.fullmatch(key):
-        raise ConfigError(f"{where} is not a valid native setting name: {key!r}")
-    return key
+    return values.validate_setting_key(key, where)
 
 
 def validate_native_value(value: Any, where: str, *, depth: int = 0) -> None:
     """Validate a JSON-compatible native setting value."""
-    if depth > MAX_NATIVE_VALUE_DEPTH:
-        raise ConfigError(f"native setting value is nested too deeply at {where}")
-    if value is None:
-        raise ConfigError(f"null is not supported as a native setting value at {where}")
-    if isinstance(value, bool):
-        return
-    if isinstance(value, int):
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ConfigError(f"non-finite number at {where}")
-        return
-    if isinstance(value, str):
-        _reject_control(value, where)
-        return
-    if isinstance(value, list):
-        for index, child in enumerate(value):
-            validate_native_value(child, f"{where}[{index}]", depth=depth + 1)
-        return
-    if isinstance(value, dict):
-        for key, child in value.items():
-            if not isinstance(key, str):
-                raise ConfigError(f"native mapping key must be a string at {where}")
-            validate_setting_key(key, f"{where} key")
-            validate_native_value(child, f"{where}.{key}", depth=depth + 1)
-        return
-    raise ConfigError(f"unsupported native value at {where}: {type(value).__name__}")
+    values.validate_native_value(value, where, depth=depth)
 
 
 def validate_project_name(name: Any, where: str = "project.name") -> str:
     """Validate a project name against the reserved-name policy."""
-    text = _str(name, where)
-    if not PROJECT_NAME_RE.fullmatch(text):
-        raise ConfigError(f"{where} does not match ^[a-z][a-z0-9-]{{0,46}}[a-z0-9]$: {text!r}")
-    if text in RESERVED_PROJECT_NAMES:
-        raise ConfigError(f"{where} uses a reserved name: {text}")
-    return text
+    return values.validate_project_name(name, where)
 
 
 def validate_guest_path(value: Any, where: str) -> str:
     """Validate a safe absolute path inside the guest."""
-    text = _str(value, where)
-    if not text.startswith("/") or text == "/" or ".." in Path(text).parts:
-        raise ConfigError(f"{where} must be a safe absolute guest path: {text!r}")
-    return text
+    return values.validate_guest_path(value, where)
 
 
 def validate_host_port(value: Any, where: str) -> int:
     """Validate a TCP or UDP host port."""
-    return _int(value, where, minimum=1, maximum=65535)
-
-
-def _validate_destination(
-    value: Any, where: str, *, allow_wildcards: bool
-) -> tuple[str, int | None]:
-    text = _str(value, where)
-    if any(char.isspace() for char in text):
-        raise ConfigError(f"{where} may not contain whitespace")
-    if "://" in text or "@" in text:
-        raise ConfigError(f"{where} must be a host[:port], not a URL or credential")
-    if "/" in text and not re.fullmatch(r"\[[0-9a-fA-F:]+\](?::\d+)?", text):
-        if re.fullmatch(r"\[[0-9a-fA-F:]+\](?:/\d{1,3})?", text):
-            raise ConfigError(f"{where} CIDR rules are not allowed for managed allow rules")
-        raise ConfigError(f"{where} must be an exact host or IP with an explicit port")
-    if "*" in text and not allow_wildcards:
-        raise ConfigError(f"{where} broad wildcard allow rules are forbidden")
-    host_part = text
-    port: int | None = None
-    if text.startswith("["):
-        match = re.fullmatch(r"\[([0-9a-fA-F:]+)\](?::(\d+))?", text)
-        if not match:
-            raise ConfigError(f"{where} has an invalid IPv6 destination")
-        host_part = match.group(1)
-        port = int(match.group(2)) if match.group(2) else None
-    elif ":" in text:
-        host_part, port_text = text.rsplit(":", 1)
-        if not port_text.isdigit():
-            raise ConfigError(f"{where} has an invalid port")
-        port = int(port_text)
-    if not host_part:
-        raise ConfigError(f"{where} has an empty host")
-    if port is not None:
-        validate_host_port(port, f"{where} port")
-    if not allow_wildcards and port is None:
-        raise ConfigError(f"{where} must include an explicit port")
-    return host_part.lower().rstrip("."), port
+    return values.validate_host_port(value, where)
 
 
 def normalize_inference_endpoint(value: str, where: str = "inference endpoint") -> tuple[str, str]:
     """Validate an absolute HTTP(S) inference endpoint and return endpoint and destination."""
-    endpoint = _str(value, where)
-    try:
-        parsed = urlparse(endpoint)
-    except ValueError as exc:
-        raise ConfigError(f"{where} is not a valid URL: {exc}") from exc
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ConfigError(f"{where} must be an absolute http(s) URL")
-    if parsed.username or parsed.password:
-        raise ConfigError(f"{where} must not embed credentials")
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise ConfigError(f"{where} has an invalid port: {exc}") from exc
-    if port is None:
-        port = 443 if parsed.scheme == "https" else 80
-    host = parsed.hostname
-    if ":" in host:
-        host = f"[{host}]"
-    return endpoint, f"{host}:{port}"
+    # import-linter 2.18 cannot allow urllib.parse selectively in domain code;
+    # inject the stdlib parser at this boundary so endpoint rules stay pure.
+    return values.normalize_inference_endpoint(value, where, parse_url=urlparse)
 
 
 def inference_endpoint_destination(value: str, where: str = "inference endpoint") -> str:
     """Return the exact ``host:port`` network destination for an inference endpoint."""
     return normalize_inference_endpoint(value, where)[1]
-
-
-def _validate_destination_template(value: Any, where: str, *, allow_wildcards: bool) -> None:
-    text = _str(value, where)
-    names = variables.validate_template(text, where)
-    if not names:
-        _validate_destination(text, where, allow_wildcards=allow_wildcards)
-        return
-    if any(char.isspace() for char in text):
-        raise ConfigError(f"{where} may not contain whitespace")
-    if "://" in text or "@" in text:
-        raise ConfigError(f"{where} must be a host[:port], not a URL or credential")
-    if "/" in text:
-        raise ConfigError(f"{where} may not contain a path or CIDR when using variables")
-    if "*" in text and not allow_wildcards:
-        raise ConfigError(f"{where} broad wildcard allow rules are forbidden")
 
 
 def validate_rule(
@@ -932,42 +622,8 @@ def validate_rule(
     allow_template: bool = False,
 ) -> dict[str, Any]:
     """Validate and normalize one network rule entry."""
-    allowed = {"destination", "reason", "protocol", "method", "path", "query"}
-    rule = _mapping(entry, where, allowed=allowed)
-    if "destination" not in rule:
-        raise ConfigError(f"{where}.destination is required")
-    allow_wildcards = decision == "deny"
-    destination = rule["destination"]
-    if allow_template:
-        _validate_destination_template(
-            destination, f"{where}.destination", allow_wildcards=allow_wildcards
-        )
-    else:
-        _validate_destination(destination, f"{where}.destination", allow_wildcards=allow_wildcards)
-    result: dict[str, Any] = {"destination": destination}
-    if "reason" in rule:
-        result["reason"] = _str(rule["reason"], f"{where}.reason")
-    if "protocol" in rule:
-        result["protocol"] = _enum(
-            rule["protocol"], f"{where}.protocol", {"tcp", "udp", "tcp4", "tcp6", "udp4", "udp6"}
-        )
-    if "method" in rule:
-        method = _str(rule["method"], f"{where}.method").upper()
-        if not method == "ANY" and not re.fullmatch(r"[A-Z]+", method):
-            raise ConfigError(f"{where}.method is not a valid HTTP method")
-        result["method"] = method
-    if "path" in rule:
-        path = _str(rule["path"], f"{where}.path")
-        if not path.startswith("/"):
-            raise ConfigError(f"{where}.path must start with /")
-        result["path"] = path
-    if "query" in rule:
-        query = _mapping(rule["query"], f"{where}.query")
-        result["query"] = {
-            _str(key, f"{where}.query key"): _str(value, f"{where}.query value")
-            for key, value in query.items()
-        }
-    return result
+    rule = values.validate_rule(entry, where, decision=decision, allow_template=allow_template)
+    return cast("dict[str, Any]", rule)
 
 
 def load_platform(repo_root: str | Path, *, settings: AppSettings | None = None) -> dict[str, Any]:
@@ -999,7 +655,9 @@ def load_platform(repo_root: str | Path, *, settings: AppSettings | None = None)
     unset_values = _list(sbx_settings.get("unset", []), "platform.sbx.settings.unset")
     normalized_unset: list[str] = []
     for index, key in enumerate(unset_values):
-        normalized_unset.append(validate_setting_key(key, f"platform.sbx.settings.unset[{index}]"))
+        normalized_unset.append(
+            validate_setting_key(cast("str", key), f"platform.sbx.settings.unset[{index}]")
+        )
     if len(set(normalized_unset)) != len(normalized_unset):
         raise ConfigError("platform.sbx.settings.unset contains duplicates")
     both = sorted(set(normalized_set) & set(normalized_unset))

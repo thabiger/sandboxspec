@@ -32,28 +32,12 @@
         "complexity": 12
       },
       {
-        "name": "validate_rule",
-        "complexity": 13
-      },
-      {
         "name": "load_secrets_catalog",
         "complexity": 16
       },
       {
-        "name": "validate_native_value",
-        "complexity": 18
-      },
-      {
-        "name": "_validate_destination",
-        "complexity": 21
-      },
-      {
         "name": "load_template",
         "complexity": 21
-      },
-      {
-        "name": "_validate_tree",
-        "complexity": 23
       },
       {
         "name": "list_named_configs",

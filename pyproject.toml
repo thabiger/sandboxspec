@@ -224,7 +224,6 @@ ignore_imports = [
   "sandboxspec.commands.restore -> sandboxspec.state",
   "sandboxspec.commands.verify -> sandboxspec.state",
   "sandboxspec.commands.verify -> sandboxspec.verify",
-  "sandboxspec.config -> yaml",
   "sandboxspec.environment -> sandboxspec.config",
   "sandboxspec.environment -> sandboxspec.runner",
   "sandboxspec.guest -> sandboxspec.config",
@@ -265,7 +264,9 @@ forbidden_modules = [
   "sandboxspec.tui", "sandboxspec.runner", "sandboxspec.state", "yaml", "subprocess",
 ]
 ignore_imports = [
-  "sandboxspec.config -> yaml",
+  # config.py keeps compatibility forwarding wrappers for the file adapter;
+  # the adapter owns yaml loading while the baseline contracts migrate.
+  "sandboxspec.config -> sandboxspec.adapters.config_files",
   "sandboxspec.environment -> sandboxspec.config",
   "sandboxspec.environment -> sandboxspec.runner",
   "sandboxspec.guest -> sandboxspec.config",
