@@ -8,11 +8,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from sandboxspec import environment, guest, opencode
+from sandboxspec import guest, opencode
 from sandboxspec import project as project_model
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.domain import environment as environment_domain
 from sandboxspec.domain import network as network_domain
 from sandboxspec.domain import security as security_domain
 from sandboxspec.domain import settings as settings_domain
@@ -123,17 +125,18 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         Verification report with PASS/FAIL/SKIP checks and warnings.
     """
     report = VerifyReport(project=context.project.name)
-    info = environment.find_sandbox(context.runner, context.project.name)
+    environment_gateway = SbxEnvironmentGateway(context.runner)
+    info = environment_gateway.find_sandbox(context.project.name)
     if info is None:
         report.add("sandbox identity", "FAIL", "sandbox does not exist")
         logger.info("verification completed: project=%s failed=true", report.project)
         return report
-    sandbox = environment.inspect_sandbox(context.runner, context.project.name)
+    sandbox = environment_gateway.inspect_sandbox(context.project.name)
     report.add("sandbox identity", "PASS", f"{sandbox.name} ({sandbox.id}), state {sandbox.state}")
     for finding in context.warnings:
         report.warnings.append(finding.display())
     try:
-        inspection_warnings = environment.assert_project_identity(
+        inspection_warnings = environment_domain.assert_project_identity(
             sandbox,
             context.project,
             expected_id=project_model.receipt_sandbox_id(context.receipt),
@@ -304,7 +307,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 "PASS",
                 f"{current_workspace['mount']} workspace at {current_workspace['directory']}",
             )
-        declared = environment.declared_kits(context.files)
+        declared = environment_domain.declared_kits(context.files)
         receipt_kits = receipt.kits
         if receipt_kits is None:
             report.add(

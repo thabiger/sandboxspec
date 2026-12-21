@@ -17,12 +17,14 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from sandboxspec import config, environment, guest, opencode
+from sandboxspec import config, guest, opencode
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain import environment as environment_domain
 from sandboxspec.domain import network as network_domain
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain import security as security_domain
@@ -50,7 +52,7 @@ class ProjectContext:
     project: ProjectSpec
     state: StateStore
     runner: Runner
-    files: list[environment.NativeEnvFile]
+    files: list[environment_domain.NativeEnvFile]
     template: guest.TemplateChain
     composed: network_domain.ComposedRules
     secrets_catalog: SecretCatalog
@@ -117,10 +119,12 @@ def load_context(
     platform = repository.platform()
     project = repository.project(project_name, project_root=project_root)
     mode = project.security.mode
-    files = environment.load_composition(root, project, project_root=project_root)
+    files = SbxEnvironmentGateway(runner, catalog=repository).load_composition(
+        project, project_root=project_root
+    )
     warnings = [finding for env in files for finding in env.warnings]
     template = guest.resolve_template(root, project.template, project_root=project_root)
-    project_variables = environment.collect_variables(files)
+    project_variables = environment_domain.collect_variables(files)
     variable_resolutions: dict[str, ResolvedValue] = {}
     local_endpoint: str | None = None
     local_inference = project.inference.local
@@ -244,7 +248,9 @@ def config_hashes(context: ProjectContext) -> dict[str, Any]:
 
 def native_plan(context: ProjectContext) -> tuple[list[str], str]:
     """Run the read-only native environment plan for a project."""
-    return environment.plan_environment(context.runner, context.files, context.project.name)
+    return SbxEnvironmentGateway(context.runner).plan_environment(
+        context.files, context.project.name
+    )
 
 
 def native_rules(context: ProjectContext) -> list[network_domain.NativeRule]:
@@ -279,7 +285,7 @@ def _template_fingerprint(context: ProjectContext) -> str:
 
 
 def _kits_fingerprint(context: ProjectContext) -> str:
-    return json.dumps(environment.declared_kits(context.files), sort_keys=True, default=str)
+    return json.dumps(environment_domain.declared_kits(context.files), sort_keys=True, default=str)
 
 
 def _warnings_fingerprint(warnings: list[GuardrailFinding]) -> str:
@@ -304,7 +310,7 @@ def _format_warnings(warnings: list[GuardrailFinding]) -> list[str]:
 
 
 def _format_declared_kits(context: ProjectContext) -> list[str]:
-    declarations = environment.declared_kits(context.files)
+    declarations = environment_domain.declared_kits(context.files)
     if not declarations:
         return ["Declared kits: (none)"]
     lines = ["Declared kits:"]
@@ -364,7 +370,7 @@ def _receipt_safe(value: Any) -> Any:
 
 
 def _receipt_kits(context: ProjectContext) -> list[dict[str, Any]]:
-    declarations = environment.declared_kits(context.files)
+    declarations = environment_domain.declared_kits(context.files)
     return _receipt_safe(declarations)
 
 
@@ -394,6 +400,7 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
     planned_policy = policy_plan(context)
     composed = opencode_json(context)
     project_file = project_path(context)
+    existing_sandbox = SbxEnvironmentGateway(context.runner).find_sandbox(context.project.name)
     lines = [
         f"Project: {context.project.name}",
         f"Project file: {project_file} sha256={config_files.file_sha256(project_file)}",
@@ -472,8 +479,7 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         *(f"  ! [{issue.code}] {issue.message}" for issue in context.security_issues),
         *([] if context.security_issues else ["  = composition assertions passed"]),
         "",
-        "Existing sandbox: "
-        f"{'yes' if environment.find_sandbox(context.runner, context.project.name) else 'no'}",
+        f"Existing sandbox: {'yes' if existing_sandbox else 'no'}",
         f"Receipt: {'present' if context.receipt else 'absent'}",
     ]
     plan = plan_model.Plan.build(
@@ -555,8 +561,8 @@ def recreation_reasons(context: ProjectContext) -> list[str]:
 
 def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]:
     """Build the reviewed mutable reconciliation plan and reasons."""
-    info = environment.inspect_sandbox(context.runner, context.project.name)
-    inspection_warnings = environment.assert_project_identity(
+    info = SbxEnvironmentGateway(context.runner).inspect_sandbox(context.project.name)
+    inspection_warnings = environment_domain.assert_project_identity(
         info,
         context.project,
         expected_id=receipt_sandbox_id(context.receipt),
@@ -793,7 +799,8 @@ def provision(
         ConflictError: The sandbox exists unexpectedly or policy conflicts.
     """
     preflight(context)
-    existing = environment.find_sandbox(context.runner, context.project.name)
+    environment_gateway = SbxEnvironmentGateway(context.runner)
+    existing = environment_gateway.find_sandbox(context.project.name)
     if existing is not None and not resume:
         raise ConflictError(
             f"sandbox {context.project.name!r} already exists; use reconciliation, "
@@ -809,8 +816,7 @@ def provision(
         try:
             creation_warnings: list[GuardrailFinding] = []
             if not resume:
-                creation_warnings = environment.create_environment(
-                    context.runner,
+                creation_warnings = environment_gateway.create_environment(
                     context.files,
                     context.project.name,
                     confirmed=True,
@@ -818,8 +824,8 @@ def provision(
                     mode=context.mode,
                     workspace=context.project.workspace,
                 )
-            info = environment.inspect_sandbox(context.runner, context.project.name)
-            inspection_warnings = environment.assert_project_identity(
+            info = environment_gateway.inspect_sandbox(context.project.name)
+            inspection_warnings = environment_domain.assert_project_identity(
                 info, context.project, mode=context.mode
             )
             warnings = [*context.warnings, *creation_warnings, *inspection_warnings]
@@ -899,7 +905,8 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
         SecurityBlock: Preflight or host baseline checks failed.
     """
     preflight(context)
-    if environment.find_sandbox(context.runner, context.project.name) is None:
+    environment_gateway = SbxEnvironmentGateway(context.runner)
+    if environment_gateway.find_sandbox(context.project.name) is None:
         raise ConflictError(f"sandbox {context.project.name!r} does not exist")
     reasons = recreation_reasons(context)
     if reasons:
@@ -909,8 +916,8 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
         )
     logger.info("reconciling project %s", context.project.name)
     with context.state.lock(f"project-{context.project.name}"):
-        info = environment.inspect_sandbox(context.runner, context.project.name)
-        inspection_warnings = environment.assert_project_identity(
+        info = environment_gateway.inspect_sandbox(context.project.name)
+        inspection_warnings = environment_domain.assert_project_identity(
             info,
             context.project,
             expected_id=receipt_sandbox_id(context.receipt),

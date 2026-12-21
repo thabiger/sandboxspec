@@ -6,9 +6,11 @@ import argparse
 import logging
 from collections.abc import Sequence
 
-from sandboxspec import cli, environment, guest
+from sandboxspec import cli, guest
+from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.domain import settings as settings_domain
+from sandboxspec.domain.environment import assert_project_identity
 from sandboxspec.domain.errors import ConflictError
 from sandboxspec.domain.security import check_platform_assertions, raise_for_issues
 
@@ -48,10 +50,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.managed_service,
         args.apply,
     )
-    if environment.find_sandbox(context.runner, name) is None:
+    environment_gateway = SbxEnvironmentGateway(context.runner)
+    if environment_gateway.find_sandbox(name) is None:
         raise ConflictError(f"sandbox {name!r} does not exist; provision it first")
-    info = environment.inspect_sandbox(context.runner, name)
-    findings = environment.assert_project_identity(info, context.project, mode=context.mode)
+    info = environment_gateway.inspect_sandbox(name)
+    findings = assert_project_identity(info, context.project, mode=context.mode)
     for finding in findings:
         print(f"WARNING: {finding.display()}")
     metadata = SbxSettingsGateway(context.runner).load_metadata(

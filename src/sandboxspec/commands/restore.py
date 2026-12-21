@@ -7,11 +7,13 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from sandboxspec import cli, environment, guest, recovery
+from sandboxspec import cli, guest, recovery
 from sandboxspec import project as project_model
+from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.state_store import BackupIndex, StateStore
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.environment import assert_project_identity
 from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
 from sandboxspec.domain.project import BackupIndexEntry, Receipt
 from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
@@ -111,7 +113,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "restore target has a host-mounted workspace; restore only writes into a "
             "mountless guest workspace"
         )
-    if environment.find_sandbox(target_context.runner, target_project_name) is not None:
+    environment_gateway = SbxEnvironmentGateway(target_context.runner)
+    if environment_gateway.find_sandbox(target_project_name) is not None:
         raise ConflictError(f"target sandbox already exists: {target_project_name}")
     _native_argv, native_output = project_model.native_plan(target_context)
     body = [
@@ -143,16 +146,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     project_model.preflight(target_context)
     with target_context.state.lock(f"project-{target_project_name}"):
-        creation_warnings = environment.create_environment(
-            target_context.runner,
+        creation_warnings = environment_gateway.create_environment(
             target_context.files,
             target_project_name,
             confirmed=True,
             mode=target_context.mode,
             workspace=target_context.project.workspace,
         )
-        info = environment.inspect_sandbox(target_context.runner, target_project_name)
-        inspection_warnings = environment.assert_project_identity(
+        info = environment_gateway.inspect_sandbox(target_project_name)
+        inspection_warnings = assert_project_identity(
             info,
             target_context.project,
             mode=target_context.mode,

@@ -12,11 +12,17 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, override, runtime_checkable
 
 from sandboxspec.domain.catalog import PlatformSpec, ProfileSpec
+from sandboxspec.domain.environment import GuardrailFinding, NativeEnvFile, SandboxInfo
 from sandboxspec.domain.network import NativeRule, PolicyCheck, PolicyOperation
-from sandboxspec.domain.project import BackupIndexEntry, Receipt
+from sandboxspec.domain.project import (
+    BackupIndexEntry,
+    ProjectSpec,
+    Receipt,
+    WorkspaceContract,
+)
 from sandboxspec.domain.settings import SettingChange, SettingMeta
 
 Clock = Callable[[], datetime]
@@ -102,6 +108,89 @@ class ProfileCatalog(Protocol):
 
     def profile(self, reference: str, project_root: str | Path | None = None) -> ProfileSpec:
         """Load and validate a network profile by name or reference."""
+
+
+@runtime_checkable
+class CatalogReferenceResolver(Protocol):
+    """Resolve catalog or project-local file references without path escapes."""
+
+    def resolve_reference(
+        self,
+        reference: str,
+        *,
+        project_root: str | Path | None = None,
+        must_exist: bool = True,
+        allowed_suffixes: tuple[str, ...] | None = None,
+    ) -> Path:
+        """Resolve a reference to a checked file path."""
+
+
+@runtime_checkable
+class _EnvironmentCreator(Protocol):
+    """Shared creation contract for the native environment gateway ports."""
+
+    def create_environment(
+        self,
+        files: Sequence[NativeEnvFile],
+        name: str,
+        *,
+        confirmed: bool,
+        mode: str = "enforced",
+        workspace: WorkspaceContract | None = None,
+    ) -> builtins.list[GuardrailFinding]:
+        """Create a reviewed native environment and assert the workspace contract."""
+
+
+@runtime_checkable
+class NativeEnvironmentGateway(_EnvironmentCreator, Protocol):
+    """Native environment listing, inspection, lifecycle and file loading gateway."""
+
+    def list_sandboxes(self) -> builtins.list[dict[str, Any]]:
+        """List native sandboxes as parsed JSON records."""
+
+    def find_sandbox(self, name: str) -> dict[str, Any] | None:
+        """Return a named native sandbox record, or None."""
+
+    def inspect_sandbox(self, name: str) -> SandboxInfo:
+        """Inspect a native sandbox and parse its security-relevant fields."""
+
+    def plan_environment(
+        self, files: Sequence[NativeEnvFile], name: str
+    ) -> tuple[builtins.list[str], str]:
+        """Build the native environment plan command and return redacted output."""
+
+    @override
+    def create_environment(
+        self,
+        files: Sequence[NativeEnvFile],
+        name: str,
+        *,
+        confirmed: bool,
+        native_plan_approved: bool = False,
+        mode: str = "enforced",
+        workspace: WorkspaceContract | None = None,
+    ) -> builtins.list[GuardrailFinding]:
+        """Create a reviewed native environment and assert the workspace contract."""
+
+    def remove_environment(
+        self, files: Sequence[NativeEnvFile], name: str, *, confirmed: bool
+    ) -> None:
+        """Stop and remove a native environment with explicit confirmation."""
+
+    def load_native_env(
+        self,
+        reference: str,
+        *,
+        mode: str = "enforced",
+        project_root: str | Path | None = None,
+        host_root: str | Path | None = None,
+    ) -> NativeEnvFile:
+        """Load and validate one native environment layer."""
+
+    def load_composition(
+        self, project: ProjectSpec, *, project_root: str | Path | None = None
+    ) -> builtins.list[NativeEnvFile]:
+        """Load ordered project environment layers."""
 
 
 @runtime_checkable

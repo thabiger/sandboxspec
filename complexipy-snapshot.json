@@ -20,40 +20,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/environment.py",
-    "file_name": "environment.py",
-    "functions": [
-      {
-        "name": "_validate_host_workspace_declaration",
-        "complexity": 14
-      },
-      {
-        "name": "collect_variables",
-        "complexity": 14
-      },
-      {
-        "name": "validate_native_environment",
-        "complexity": 14
-      },
-      {
-        "name": "_collect_port_findings",
-        "complexity": 16
-      },
-      {
-        "name": "_collect_secrets_findings",
-        "complexity": 18
-      },
-      {
-        "name": "_collect_registry_findings",
-        "complexity": 20
-      },
-      {
-        "name": "_collect_port_and_mcp_findings",
-        "complexity": 22
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/opencode.py",
     "file_name": "opencode.py",
     "functions": [

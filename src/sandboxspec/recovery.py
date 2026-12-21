@@ -15,6 +15,7 @@ from typing import Any
 from sandboxspec import config, opencode
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.state_store import (
     BackupIndex,
     StateStore,
@@ -23,15 +24,14 @@ from sandboxspec.adapters.state_store import (
     validate_backup_id,
 )
 from sandboxspec.domain.catalog import PlatformSpec
-from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
-from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec
-from sandboxspec.domain.secrets import redact_text
-from sandboxspec.environment import (
+from sandboxspec.domain.environment import (
     NativeEnvFile,
     SandboxInfo,
     assert_workspace_contract,
-    inspect_sandbox,
 )
+from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
+from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec
+from sandboxspec.domain.secrets import redact_text
 from sandboxspec.guest import run_guest
 from sandboxspec.services.ports import Clock
 
@@ -107,7 +107,7 @@ def plan_backup(
     backup_id: str | None = None,
 ) -> BackupPlan:
     """Inspect a project and build a read-only backup plan."""
-    info = inspect_sandbox(runner, project.name)
+    info = SbxEnvironmentGateway(runner).inspect_sandbox(project.name)
     mode = project.security.mode
     findings = assert_workspace_contract(info, project.workspace, mode=mode)
     host_mounted = project.workspace.mount == "host"

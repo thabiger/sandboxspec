@@ -6,9 +6,11 @@ import argparse
 import logging
 from collections.abc import Sequence
 
-from sandboxspec import cli, environment, recovery
+from sandboxspec import cli, recovery
+from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.state_store import utc_now
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain.environment import assert_project_identity
 from sandboxspec.domain.errors import BackupError, ConflictError, SecurityBlock
 from sandboxspec.domain.project import Receipt
 
@@ -25,12 +27,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     context = cli.project_context(args.project)
     name = context.project.name
-    if environment.find_sandbox(context.runner, name) is None:
+    environment_gateway = SbxEnvironmentGateway(context.runner)
+    if environment_gateway.find_sandbox(name) is None:
         raise ConflictError(f"sandbox {name!r} does not exist")
-    info = environment.inspect_sandbox(context.runner, name)
-    inspection_warnings = environment.assert_project_identity(
-        info, context.project, mode=context.mode
-    )
+    info = environment_gateway.inspect_sandbox(name)
+    inspection_warnings = assert_project_identity(info, context.project, mode=context.mode)
     for finding in inspection_warnings:
         print(f"WARNING: {finding.display()}")
     latest = recovery.latest_backup_for_project(context.state, name)
@@ -88,7 +89,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prompt="Destroy this sandbox? This cannot be undone without the backup.",
         typed_value=f"{name}:{info.id}",
     )
-    environment.remove_environment(context.runner, context.files, name, confirmed=True)
+    environment_gateway.remove_environment(context.files, name, confirmed=True)
     base_receipt = context.receipt if context.receipt is not None else Receipt.from_dict({})
     receipt = base_receipt.with_updates(
         status="removed",
