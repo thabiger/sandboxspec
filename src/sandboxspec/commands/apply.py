@@ -14,7 +14,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Apply the reviewed host or project plan."""
     parser = argparse.ArgumentParser(prog="apply.py")
     parser.add_argument("--project", default=cli.project_from_environment())
-    parser.add_argument("--host", action="store_true", help="apply the host baseline even inside a project")
+    parser.add_argument(
+        "--host", action="store_true", help="apply the host baseline even inside a project"
+    )
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
     if not args.host:

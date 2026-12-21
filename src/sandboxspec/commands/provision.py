@@ -55,7 +55,10 @@ def main_apply(
     for finding in result.warnings:
         print(f"WARNING: {finding.display()}")
     if result.inherited_rule_ids:
-        print("Inherited/kit policy rules observed (not owned): " + ", ".join(result.inherited_rule_ids))
+        print(
+            "Inherited/kit policy rules observed (not owned): "
+            + ", ".join(result.inherited_rule_ids)
+        )
     print("Live GUI and functional acceptance remain operator-run steps.")
     return 0
 

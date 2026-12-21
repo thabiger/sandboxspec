@@ -38,7 +38,9 @@ def _extract_restore(
     if session_dir and session_dir.is_dir():
         for session_file in sorted(session_dir.glob("session-*.json")):
             remote = f"/tmp/{session_file.name}"
-            copy = runner.run(["sbx", "cp", str(session_file), f"{project_name}:{remote}"], check=False)
+            copy = runner.run(
+                ["sbx", "cp", str(session_file), f"{project_name}:{remote}"], check=False
+            )
             if copy.returncode != 0:
                 raise ConflictError(f"native session transfer failed: {session_file.name}")
             guest.run_guest(
@@ -61,7 +63,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     platform = config.load_platform(cli.catalog_root())
     state = cli.build_state()
     entry = _backup_entry(state, args.backup)
-    manifest = recovery.validate_backup(entry["path"], max_uncompressed_gib=int(platform["backup"]["max_archive_gib"]))
+    manifest = recovery.validate_backup(
+        entry["path"], max_uncompressed_gib=int(platform["backup"]["max_archive_gib"])
+    )
     if manifest.get("workspace_backup") == "host-skipped":
         raise SecurityBlock(
             "restore is not available for host-skipped backups: no source archive exists; "
@@ -79,14 +83,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             runner=cli.build_runner(),
             project_root=target.project_root,
         )
-    except Exception as exc:  # noqa: BLE001 - explain the explicit target requirement
+    except Exception as exc:
         raise ConflictError(
             f"target project composition does not exist or is invalid: {target_project_name}; "
             "create projects/<name>.yaml or .sandbox/sandbox.yaml explicitly first"
         ) from exc
     if target_context.project["workspace"].get("mount") == "host":
         raise SecurityBlock(
-            "restore target has a host-mounted workspace; restore only writes into a mountless guest workspace"
+            "restore target has a host-mounted workspace; restore only writes into a "
+            "mountless guest workspace"
         )
     if environment.find_sandbox(target_context.runner, target_project_name) is not None:
         raise ConflictError(f"target sandbox already exists: {target_project_name}")
@@ -139,7 +144,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if planned_policy.conflicts:
             raise ConflictError("; ".join(planned_policy.conflicts))
         policy.apply_policy(target_context.runner, planned_policy, confirmed=True)
-        guest.bootstrap_guest(target_context.runner, target_project_name, target_context.template, confirmed=True)
+        guest.bootstrap_guest(
+            target_context.runner, target_project_name, target_context.template, confirmed=True
+        )
         project_model.deploy_config(target_context)
         _extract_restore(
             target_context.runner,
@@ -155,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status": "restored-unverified",
             "updated_at": utc_now(),
             "security_mode": target_context.mode,
-            "workspace": project_model._workspace_contract(target_context),  # noqa: SLF001
+            "workspace": project_model._workspace_contract(target_context),
             "source": project_model.project_source(target_context),
             "config_hashes": project_model.config_hashes(target_context),
             "kits": project_model._receipt_kits(target_context),
@@ -167,7 +174,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "archive_sha256": manifest.get("archive", {}).get("sha256"),
                 "session_count": manifest.get("sessions", {}).get("count"),
             },
-            "notes": ["Application tests and GUI checks remain required before declaring recovery verified."],
+            "notes": [
+                "Application tests and GUI checks remain required before declaring "
+                "recovery verified."
+            ],
         }
         target_context.state.write_receipt(target_project_name, receipt)
         target_context.state.journal(

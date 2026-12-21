@@ -116,7 +116,9 @@ def detect_template(project_root: str | Path, catalog_root: str | Path) -> str:
     if not matches:
         entries = config.list_named_configs(catalog, "templates", project_root=root)
         if not any(entry.name == "base" for entry in entries):
-            raise ConfigError(f"catalog has no usable starter template under {catalog / 'config/templates'}")
+            raise ConfigError(
+                f"catalog has no usable starter template under {catalog / 'config/templates'}"
+            )
         config.resolve_named_config(catalog, "templates", "base", project_root=root)
         return "base"
     top_priority = matches[0].priority
@@ -125,7 +127,8 @@ def detect_template(project_root: str | Path, catalog_root: str | Path) -> str:
         return top[0].name
     described = ", ".join(f"{item.name} ({', '.join(item.matched)})" for item in top)
     raise ConfigError(
-        f"multiple templates match this project: {described}; pass --template NAME or use --interactive"
+        f"multiple templates match this project: {described}; pass --template NAME or "
+        "use --interactive"
     )
 
 
@@ -181,7 +184,9 @@ def format_profile_list(catalog_root: str | Path, project_root: str | Path | Non
         if entry.name in _LOCAL_DEFAULT_PROFILES:
             prefix += " (default for local inference)"
         try:
-            description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
+            description = config.load_profile(catalog, entry.name, project_root=root).get(
+                "description", ""
+            )
         except ConfigError as exc:
             lines.append(f"{prefix} [invalid: {exc}]")
             continue
@@ -285,11 +290,7 @@ def starter_manifest(
             project_root=project_root,
             inference_mode=inference_mode,
         )
-    if (
-        inference_mode == "hosted"
-        and "local-llm" in selected_profiles
-        and local_endpoint is None
-    ):
+    if inference_mode == "hosted" and "local-llm" in selected_profiles and local_endpoint is None:
         raise ConfigError("profile 'local-llm' requires --endpoint in hosted mode")
     if inference_mode == "local-only":
         endpoint = local_endpoint if local_endpoint is not None else DEFAULT_LOCAL_ENDPOINT
@@ -312,7 +313,9 @@ def starter_manifest(
             if "${" in local_endpoint:
                 variables.validate_template(local_endpoint, "project.inference.local.endpoint")
             else:
-                config.normalize_inference_endpoint(local_endpoint, "project.inference.local.endpoint")
+                config.normalize_inference_endpoint(
+                    local_endpoint, "project.inference.local.endpoint"
+                )
             inference_block["local"] = {"endpoint": local_endpoint, "model_id": None}
         opencode_files = ["catalog:opencode/base.json"]
     environment_files = ["catalog:environments/base.sbxenv.yaml"]
@@ -394,7 +397,9 @@ def scaffold_project(
     manifest_path = config.workspace_manifest_path(root)
     if manifest_path.exists():
         raise ConflictError(f"workspace is already initialized: {manifest_path}")
-    project_name = config.validate_project_name(name if name is not None else derive_project_name(root))
+    project_name = config.validate_project_name(
+        name if name is not None else derive_project_name(root)
+    )
     template_name = template if template is not None else detect_template(root, catalog)
     if not config.PROFILE_NAME_RE.fullmatch(template_name):
         raise ConfigError(f"invalid template name: {template_name!r}")
@@ -469,7 +474,8 @@ def scaffold_project(
 def format_scaffold(result: ScaffoldResult) -> str:
     """Render the created scaffold files and next steps."""
     lines = [
-        f"Initialized project-owned sandbox config for {result.project_name} in {result.project_root}",
+        f"Initialized project-owned sandbox config for {result.project_name} in "
+        f"{result.project_root}",
         f"  template: {result.template}",
         "  profiles: " + ", ".join(result.profiles),
         f"  inference: {result.inference_mode}"
@@ -513,7 +519,9 @@ def _select_choice(label: str, options: Sequence[tui.Option], default: str) -> s
     return _prompt_choice(label, choices, default)
 
 
-def _template_options(catalog: Path, entries: Sequence[config.CatalogEntry], root: Path) -> list[tui.Option]:
+def _template_options(
+    catalog: Path, entries: Sequence[config.CatalogEntry], root: Path
+) -> list[tui.Option]:
     options: list[tui.Option] = []
     for entry in entries:
         hint = f"[{entry.source}]"
@@ -552,7 +560,9 @@ def _profile_options(
     for entry in entries:
         hint = f"[{entry.source}]"
         try:
-            description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
+            description = config.load_profile(catalog, entry.name, project_root=root).get(
+                "description", ""
+            )
         except ConfigError as exc:
             options.append(
                 tui.Option(
@@ -600,7 +610,9 @@ def _interactive_selection(
         guest.resolve_template(catalog, template, project_root=root)
     entries = config.list_named_configs(catalog, "templates", project_root=root)
     if not entries:
-        raise ConfigError(f"catalog has no usable starter template under {catalog / 'config/templates'}")
+        raise ConfigError(
+            f"catalog has no usable starter template under {catalog / 'config/templates'}"
+        )
     matches = match_templates(root, catalog)
     top_matches: list[TemplateMatch] = []
     if matches:
@@ -669,7 +681,9 @@ def _interactive_selection(
     chosen_inference = _select_choice(
         "Inference",
         [
-            tui.Option("local", "local", description="local inference endpoint (local-only egress)"),
+            tui.Option(
+                "local", "local", description="local inference endpoint (local-only egress)"
+            ),
             tui.Option("hosted", "hosted", description="external/hosted provider inference"),
         ],
         default_inference,
@@ -698,7 +712,9 @@ def _interactive_selection(
         print("Available profiles:")
         for index, entry in enumerate(profile_entries, start=1):
             try:
-                description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
+                description = config.load_profile(catalog, entry.name, project_root=root).get(
+                    "description", ""
+                )
             except ConfigError as exc:
                 description = f"[invalid: {exc}]"
             tags: list[str] = []
@@ -714,7 +730,9 @@ def _interactive_selection(
                 line += f" {description}"
             print(line)
         while True:
-            answer = _read_prompt("Toggle profiles by name/number (comma-separated, blank to continue): ")
+            answer = _read_prompt(
+                "Toggle profiles by name/number (comma-separated, blank to continue): "
+            )
             if not answer:
                 break
             tokens = [token.strip() for token in answer.split(",") if token.strip()]
@@ -736,7 +754,9 @@ def _interactive_selection(
                     selected.remove(profile_name)
                     print(f"Removed {profile_name}.")
                 else:
-                    config.resolve_named_config(catalog, "profiles", profile_name, project_root=root)
+                    config.resolve_named_config(
+                        catalog, "profiles", profile_name, project_root=root
+                    )
                     selected.append(profile_name)
                     print(f"Added {profile_name}.")
         final_profiles = selected
@@ -750,8 +770,14 @@ def _interactive_selection(
     selected_connection = _select_choice(
         "Connection",
         [
-            tui.Option("desktop-ssh", "desktop-ssh", description="native Desktop SSH to the sandbox"),
-            tui.Option("managed-server", "managed-server", description="managed OpenCode service on loopback"),
+            tui.Option(
+                "desktop-ssh", "desktop-ssh", description="native Desktop SSH to the sandbox"
+            ),
+            tui.Option(
+                "managed-server",
+                "managed-server",
+                description="managed OpenCode service on loopback",
+            ),
         ],
         connection,
     )
@@ -807,17 +833,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--endpoint",
-        help="project local inference endpoint URL or ${VAR} reference (default: local Ollama endpoint)",
+        help=(
+            "project local inference endpoint URL or ${VAR} reference "
+            "(default: local Ollama endpoint)"
+        ),
     )
-    parser.add_argument("--list-templates", action="store_true", help="list available templates and exit")
-    parser.add_argument("--list-profiles", action="store_true", help="list available profiles and exit")
+    parser.add_argument(
+        "--list-templates", action="store_true", help="list available templates and exit"
+    )
+    parser.add_argument(
+        "--list-profiles", action="store_true", help="list available profiles and exit"
+    )
     parser.add_argument(
         "--interactive",
         "-i",
         action="store_true",
         help="choose template, inference and profiles interactively",
     )
-    parser.add_argument("--connection", choices=["desktop-ssh", "managed-server"], default="desktop-ssh")
+    parser.add_argument(
+        "--connection", choices=["desktop-ssh", "managed-server"], default="desktop-ssh"
+    )
     parser.add_argument(
         "--host-workspace",
         action="store_true",
@@ -838,7 +873,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     inference_mode = "hosted" if args.inference == "hosted" else "local-only"
     if args.interactive:
         if not _interactive_available():
-            raise Cancelled("interactive mode requires a TTY; pass --template/--profile flags instead")
+            raise Cancelled(
+                "interactive mode requires a TTY; pass --template/--profile flags instead"
+            )
         selection = _interactive_selection(
             Path(args.dir),
             catalog,

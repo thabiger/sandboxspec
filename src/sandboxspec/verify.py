@@ -117,9 +117,11 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         else:
             detail = "no host/runtime mounts; loopback ports only"
         if inspection_warnings:
-            detail = f"warn mode accepts {len(inspection_warnings)} inspection finding(s); see warnings"
+            detail = (
+                f"warn mode accepts {len(inspection_warnings)} inspection finding(s); see warnings"
+            )
         report.add("workspace contract and loopback", "PASS", detail)
-    except Exception as exc:  # noqa: BLE001 - report a security failure as verification output
+    except Exception as exc:
         report.add("workspace contract and loopback", "FAIL", redact_text(str(exc)))
     try:
         metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
@@ -132,7 +134,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("host baseline", "PASS", "mandatory effective settings satisfied")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         report.add("host baseline", "FAIL", redact_text(str(exc)))
     try:
         native = policy.load_native_rules(context.runner)
@@ -149,7 +151,8 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             report.add("network policy", "PASS", "no conflicts or managed-rule drift")
         if planned.inherited:
             inherited = "; ".join(
-                f"{rule.name or rule.id} [{rule.origin}]: {rule.decision} {', '.join(rule.resources)}"
+                f"{rule.name or rule.id} [{rule.origin}]: {rule.decision} "
+                f"{', '.join(rule.resources)}"
                 for rule in planned.inherited
             )
             report.add(
@@ -167,8 +170,12 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 "; ".join(violation.reason for violation in violations),
             )
         else:
-            report.add("effective policy decisions", "PASS", "all desired allow/deny decisions match")
-        expected_owned = policy.matching_owned_rule_ids(native, context.composed, context.project["name"])
+            report.add(
+                "effective policy decisions", "PASS", "all desired allow/deny decisions match"
+            )
+        expected_owned = policy.matching_owned_rule_ids(
+            native, context.composed, context.project["name"]
+        )
         receipt_owned = set((context.receipt or {}).get("policy", {}).get("owned_rule_ids", []))
         missing_owned = [rule_id for rule_id in expected_owned if rule_id not in receipt_owned]
         if missing_owned:
@@ -179,7 +186,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("policy ownership", "PASS", "all effective managed rules are recorded")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         report.add("network policy", "FAIL", redact_text(str(exc)))
     if context.receipt is None:
         report.add("ownership receipt", "FAIL", "no receipt; identity cannot be established")
@@ -205,7 +212,8 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             report.add(
                 "security mode",
                 "FAIL",
-                f"project mode {context.mode} differs from receipt mode {receipt_mode}; review and reconcile",
+                f"project mode {context.mode} differs from receipt mode {receipt_mode}; "
+                "review and reconcile",
             )
         else:
             report.add("security mode", "PASS", f"receipt matches guardrail mode {context.mode}")
@@ -222,12 +230,15 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                     "receipt has no host workspace contract; review and reconcile",
                 )
             else:
-                report.add("workspace contract", "SKIP", "receipt predates workspace contract tracking")
+                report.add(
+                    "workspace contract", "SKIP", "receipt predates workspace contract tracking"
+                )
         elif receipt_workspace != current_workspace:
             report.add(
                 "workspace contract",
                 "FAIL",
-                f"receipt workspace {receipt_workspace!r} differs from current {current_workspace!r}",
+                f"receipt workspace {receipt_workspace!r} differs from current "
+                f"{current_workspace!r}",
             )
         else:
             report.add(
@@ -238,7 +249,11 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         declared = environment.declared_kits(context.files)
         receipt_kits = context.receipt.get("kits")
         if receipt_kits is None:
-            report.add("declared kits", "SKIP", "receipt predates kit tracking; environment file hash still applies")
+            report.add(
+                "declared kits",
+                "SKIP",
+                "receipt predates kit tracking; environment file hash still applies",
+            )
         elif receipt_kits != project_model._receipt_safe(declared):
             report.add("declared kits", "FAIL", "declared kits differ from the receipt")
         else:
@@ -253,7 +268,9 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         elif hashes.get("template") not in (None, current_hashes["template"]):
             report.add("configuration drift", "FAIL", "resolved guest template chain changed")
         elif hashes.get("network") not in (None, current_hashes["network"]):
-            report.add("configuration drift", "FAIL", "resolved network profile composition changed")
+            report.add(
+                "configuration drift", "FAIL", "resolved network profile composition changed"
+            )
         else:
             report.add(
                 "configuration drift",
@@ -261,9 +278,13 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 "project, environment, template and network hashes match the receipt",
             )
         if hashes.get("opencode") != current_hashes["opencode"]:
-            report.add("OpenCode intent", "FAIL", "desired OpenCode config hash changed since commission")
+            report.add(
+                "OpenCode intent", "FAIL", "desired OpenCode config hash changed since commission"
+            )
         else:
-            report.add("OpenCode intent", "PASS", "desired OpenCode config hash matches the receipt")
+            report.add(
+                "OpenCode intent", "PASS", "desired OpenCode config hash matches the receipt"
+            )
     guest_config, guest_config_error = _read_guest_config(context.runner, context.project["name"])
     if guest_config is None:
         report.add("guest OpenCode config", "SKIP", guest_config_error or "unreadable")

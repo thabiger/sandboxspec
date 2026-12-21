@@ -34,7 +34,11 @@ def redact_text(value: str) -> str:
     """Redact common credential shapes from text intended for output."""
     text = value
     for pattern in _SECRET_PATTERNS:
-        text = pattern.sub(lambda m: m.group(1) + _REDACTED, text) if pattern.groups else pattern.sub(_REDACTED, text)
+        text = (
+            pattern.sub(lambda m: m.group(1) + _REDACTED, text)
+            if pattern.groups
+            else pattern.sub(_REDACTED, text)
+        )
     return text
 
 
@@ -57,7 +61,8 @@ class CommandResult:
         """Raise RuntimeFailure if the command failed."""
         if self.returncode != 0:
             raise RuntimeFailure(
-                f"command failed ({self.returncode}): {display_argv(self.argv)}\n{redact_text(self.stderr.strip())}"
+                f"command failed ({self.returncode}): {display_argv(self.argv)}\n"
+                f"{redact_text(self.stderr.strip())}"
             )
         return self
 
@@ -106,7 +111,9 @@ class Runner:
         if os.sep in executable:
             path = Path(executable)
             if not path.is_absolute():
-                raise CapabilityError(f"executable must be absolute when it contains a path: {executable}")
+                raise CapabilityError(
+                    f"executable must be absolute when it contains a path: {executable}"
+                )
             if not path.is_file() or not os.access(path, os.X_OK):
                 raise CapabilityError(f"trusted executable is not runnable: {executable}")
             return str(path)
@@ -195,7 +202,8 @@ class Runner:
         )
         if check and result.returncode != 0:
             raise RuntimeFailure(
-                f"command failed ({result.returncode}): {display_argv(command)}\n{result.redacted_stderr().strip()}"
+                f"command failed ({result.returncode}): {display_argv(command)}\n"
+                f"{result.redacted_stderr().strip()}"
             )
         return result
 

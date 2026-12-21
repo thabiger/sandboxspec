@@ -61,7 +61,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  sbx exec --no-progress {name} -- opencode service status")
             print("  # then forward from the Mac:")
             host_port = (
-                context.project["opencode"].get("host_port") or context.platform["connection"]["host_port_range"][0]
+                context.project["opencode"].get("host_port")
+                or context.platform["connection"]["host_port_range"][0]
             )
             print(
                 "  ssh -N -o ForwardAgent=no -o ExitOnForwardFailure=yes "
@@ -76,21 +77,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             typed_value=name,
         )
         service_port = str(context.platform["connection"]["guest_port"])
-        guest.run_guest(context.runner, name, ["opencode", "service", "set", "hostname", "127.0.0.1"])
+        guest.run_guest(
+            context.runner, name, ["opencode", "service", "set", "hostname", "127.0.0.1"]
+        )
         guest.run_guest(context.runner, name, ["opencode", "service", "set", "port", service_port])
         guest.run_guest(context.runner, name, ["opencode", "service", "set", "remote", "false"])
         guest.run_guest(context.runner, name, ["opencode", "service", "start"])
         status = guest.run_guest(context.runner, name, ["opencode", "service", "status"])
         print(status.stdout.strip() or status.stderr.strip())
-        print("Do not use `opencode pair --remote`; pair locally only if Desktop SSH is not selected.")
+        print(
+            "Do not use `opencode pair --remote`; pair locally only if Desktop SSH is not selected."
+        )
         return 0
     print("Native desktop SSH strategy selected. No tunnel or service was started.")
     issues = _check_ssh(name, context.runner)
     for issue in issues:
         print(f"  WARNING: {issue}")
-    print("OpenCode Desktop: add/select the remote SSH host and open the canonical workspace above.")
+    print(
+        "OpenCode Desktop: add/select the remote SSH host and open the canonical workspace above."
+    )
     print("VS Code:")
-    print("  code --remote ssh-remote+{}.sbx {}".format(name, context.project["workspace"]["directory"]))
+    print(
+        "  code --remote ssh-remote+{}.sbx {}".format(
+            name, context.project["workspace"]["directory"]
+        )
+    )
     print("Terminal:")
     print(f"  ssh -o ForwardAgent=no {name}.sbx")
     return 0

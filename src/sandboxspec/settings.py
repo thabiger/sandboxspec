@@ -242,7 +242,8 @@ def plan_settings(
         meta = metadata.get(key)
         if meta is None:
             raise CapabilityError(
-                f"native setting {key!r} is not present in the installed metadata; refusing to guess its type"
+                f"native setting {key!r} is not present in the installed metadata; "
+                "refusing to guess its type"
             )
         if meta.source == "default":
             changes.append(
@@ -362,11 +363,11 @@ def apply_settings(
         if change.action == "set":
             if not _semantic_equal(post.value, change.desired):
                 raise ConflictError(
-                    f"effective value did not converge for {change.key}: {post.value!r} (source: {post.source})"
+                    f"effective value did not converge for {change.key}: {post.value!r} "
+                    f"(source: {post.source})"
                 )
-        else:
-            if post.source == "override":
-                raise ConflictError(f"setting override still present after unset: {change.key}")
+        elif post.source == "override":
+            raise ConflictError(f"setting override still present after unset: {change.key}")
     result.skipped = [change for change in changes if change.effective_unchanged]
     return result
 
@@ -391,7 +392,11 @@ def check_assertions(
     for key, expected in assertions.items():
         meta = metadata.get(key)
         if meta is None:
-            violations.append(AssertionViolation(key, expected, None, "missing", "native setting is not installed"))
+            violations.append(
+                AssertionViolation(
+                    key, expected, None, "missing", "native setting is not installed"
+                )
+            )
             continue
         if not _semantic_equal(meta.value, expected):
             reason = "effective value differs"

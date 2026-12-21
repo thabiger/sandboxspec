@@ -112,13 +112,22 @@ def hash_files(paths: Mapping[str, str | Path]) -> dict[str, str]:
 class StateStore:
     """Private runtime state directories, receipts, evidence and locks."""
 
-    def __init__(self, root: str | Path | None = None, *, repo_root: str | Path | None = None) -> None:
+    def __init__(
+        self, root: str | Path | None = None, *, repo_root: str | Path | None = None
+    ) -> None:
         """Create private state directories, refusing state inside the repository."""
-        self.root = Path(root).expanduser().resolve() if root is not None else default_state_root().resolve()
+        self.root = (
+            Path(root).expanduser().resolve()
+            if root is not None
+            else default_state_root().resolve()
+        )
         if repo_root is not None:
             repo = Path(repo_root).resolve()
             if self.root.is_relative_to(repo):
-                raise ConfigError(f"runtime state must live outside the management repository; refusing {self.root}")
+                raise ConfigError(
+                    f"runtime state must live outside the management repository; "
+                    f"refusing {self.root}"
+                )
         with secure_umask():
             _ensure_private_dir(self.root)
             for name in ("receipts", "locks", "plans", "backups", "evidence", "journal"):

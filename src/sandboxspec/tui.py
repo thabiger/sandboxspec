@@ -84,7 +84,9 @@ def _read_key(fd: int) -> str:
             sequence += chunk
             if sequence in (*_UP_SEQUENCES, *_DOWN_SEQUENCES):
                 break
-            if not any(candidate.startswith(sequence) for candidate in (*_UP_SEQUENCES, *_DOWN_SEQUENCES)):
+            if not any(
+                candidate.startswith(sequence) for candidate in (*_UP_SEQUENCES, *_DOWN_SEQUENCES)
+            ):
                 break
         if sequence in _UP_SEQUENCES:
             return "up"
@@ -186,7 +188,9 @@ def _initial_cursor(options: Sequence[Option], selected: str | None = None) -> i
     return 0
 
 
-def _row_line(option: Option, label_width: int, *, cursor: bool, marker: str, ascii_marks: bool) -> str:
+def _row_line(
+    option: Option, label_width: int, *, cursor: bool, marker: str, ascii_marks: bool
+) -> str:
     pointer = (">" if ascii_marks else "❯") if cursor else " "
     parts = [f"{pointer} {marker} {option.label.ljust(label_width)}"]
     if option.hint:
@@ -215,7 +219,9 @@ def _option_rows(
             marker = "(*)" if index == cursor else "( )"
         else:
             marker = "●" if index == cursor else "○"
-        row = _row_line(option, label_width, cursor=index == cursor, marker=marker, ascii_marks=ascii_marks)
+        row = _row_line(
+            option, label_width, cursor=index == cursor, marker=marker, ascii_marks=ascii_marks
+        )
         if option.detail:
             rows.append(row)
             rows.append("      " + option.detail)
@@ -251,9 +257,7 @@ def select_one(
     """
     _ensure_options(options)
     ascii_marks = not _unicode_terminal(sys.stdout)
-    controls = (
-        "up/down, enter select, q cancel" if ascii_marks else "↑/↓ · enter select · q cancel"
-    )
+    controls = "up/down, enter select, q cancel" if ascii_marks else "↑/↓ · enter select · q cancel"
     renderer = _Renderer()
     cursor = _initial_cursor(options, default)
     with _raw_session() as read_key:

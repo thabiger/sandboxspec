@@ -232,11 +232,11 @@
         "complexity": 14
       },
       {
-        "name": "_check_desired_type",
-        "complexity": 21
+        "name": "apply_settings",
+        "complexity": 18
       },
       {
-        "name": "apply_settings",
+        "name": "_check_desired_type",
         "complexity": 21
       }
     ]

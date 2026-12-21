@@ -14,10 +14,14 @@ _USER_FILES = ("platform.yaml",)
 
 def _seed_user_config(catalog: Path, *, force: bool) -> list[Path]:
     user_root = config.user_config_root()
-    targets = [(relative, user_root / relative, catalog / "config" / relative) for relative in _USER_FILES]
+    targets = [
+        (relative, user_root / relative, catalog / "config" / relative) for relative in _USER_FILES
+    ]
     for _relative, target, _source in targets:
         if target.exists() and not force:
-            raise ConflictError(f"user configuration file already exists: {target} (use --force to overwrite)")
+            raise ConflictError(
+                f"user configuration file already exists: {target} (use --force to overwrite)"
+            )
     created: list[Path] = []
     for _relative, target, source in targets:
         if not source.is_file():
@@ -33,8 +37,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the ``sandboxspec config`` subcommands."""
     parser = argparse.ArgumentParser(prog="sandboxspec config")
     commands = parser.add_subparsers(dest="command", required=True)
-    init_parser = commands.add_parser("init", help="seed user host configuration files from the catalog")
-    init_parser.add_argument("--force", action="store_true", help="overwrite existing user configuration files")
+    init_parser = commands.add_parser(
+        "init", help="seed user host configuration files from the catalog"
+    )
+    init_parser.add_argument(
+        "--force", action="store_true", help="overwrite existing user configuration files"
+    )
     commands.add_parser("path", help="print the user configuration directory")
     args = parser.parse_args(argv)
     if args.command == "path":
@@ -46,7 +54,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"Seeded user configuration in {config.user_config_root()}:")
     for path in created:
         print(f"  - {path}")
-    print("Review and edit the files, then run `sandboxspec host plan` or `sandboxspec plan` in a project.")
+    print(
+        "Review and edit the files, then run `sandboxspec host plan` or "
+        "`sandboxspec plan` in a project."
+    )
     return 0
 
 

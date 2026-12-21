@@ -14,7 +14,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Print the reviewed host or project plan."""
     parser = argparse.ArgumentParser(prog="plan.py")
     parser.add_argument("--project", default=cli.project_from_environment())
-    parser.add_argument("--host", action="store_true", help="plan the host baseline even inside a project")
+    parser.add_argument(
+        "--host", action="store_true", help="plan the host baseline even inside a project"
+    )
     args = parser.parse_args(argv)
     if args.host:
         return platform.main_plan([])

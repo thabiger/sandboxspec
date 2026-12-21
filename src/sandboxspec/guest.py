@@ -163,7 +163,9 @@ def probe_guest(runner: Runner, sandbox: str) -> GuestInfo:
 def validate_guest_platform(info: GuestInfo) -> None:
     """Reject unsupported guest OS, user or architecture."""
     if not info.is_debian:
-        raise SecurityBlock(f"guest OS is {info.os_id!r}; this release supports the Debian-based sbx image only")
+        raise SecurityBlock(
+            f"guest OS is {info.os_id!r}; this release supports the Debian-based sbx image only"
+        )
     if info.user != "agent":
         raise SecurityBlock(f"guest agent user is {info.user!r}, expected 'agent'")
     if not info.is_arm64 and info.arch not in {"x86_64", "amd64"}:
@@ -230,7 +232,8 @@ def format_bootstrap_plan(plan: BootstrapPlan) -> str:
     """Render a human-readable guest bootstrap plan."""
     lines = [
         f"Guest bootstrap plan for {plan.sandbox}:",
-        f"  OS: {plan.guest.os_pretty} ({plan.guest.os_id} {plan.guest.os_version}, {plan.guest.arch})",
+        f"  OS: {plan.guest.os_pretty} ({plan.guest.os_id} "
+        f"{plan.guest.os_version}, {plan.guest.arch})",
         f"  User: {plan.guest.user} ({plan.guest.uid}), home {plan.guest.home}",
     ]
     if plan.packages:
@@ -285,7 +288,9 @@ def diagnose_vim(runner: Runner, sandbox: str) -> dict[str, str]:
     commands = {
         "command": "command -v vim || true",
         "dpkg": "dpkg -L vim 2>/dev/null | head -40 || true",
-        "binaries": "ls -l /usr/bin/vim.basic /usr/bin/vim /etc/alternatives/vim 2>/dev/null || true",
+        "binaries": (
+            "ls -l /usr/bin/vim.basic /usr/bin/vim /etc/alternatives/vim 2>/dev/null || true"
+        ),
         "alternatives": "update-alternatives --display vim 2>/dev/null || true",
         "path": "printf '%s\\n' \"$PATH\"",
     }

@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import yaml
+import yaml.resolver
 
 from sandboxspec import variables
 from sandboxspec.errors import ConfigError
@@ -76,7 +77,9 @@ def _construct_unique_mapping(loader: _StrictSafeLoader, node: yaml.Node) -> dic
     return mapping
 
 
-_StrictSafeLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
+_StrictSafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
+)
 
 
 def _reject_json_constant(value: str) -> None:
@@ -127,7 +130,9 @@ def _validate_tree(value: Any, *, where: str, depth: int = 0) -> None:
         if isinstance(value, str):
             _reject_control(value, where)
     else:
-        raise ConfigError(f"unsupported configuration value type at {where}: {type(value).__name__}")
+        raise ConfigError(
+            f"unsupported configuration value type at {where}: {type(value).__name__}"
+        )
 
 
 def _reject_control(value: str, where: str) -> None:
@@ -321,7 +326,9 @@ def catalog_reference_exists(
     allowed_suffixes: tuple[str, ...] | None = None,
 ) -> bool:
     """Return whether a catalog-relative file exists in shipped or user layers."""
-    return _effective_catalog_file(repo_root, relative, allowed_suffixes=allowed_suffixes) is not None
+    return (
+        _effective_catalog_file(repo_root, relative, allowed_suffixes=allowed_suffixes) is not None
+    )
 
 
 def list_named_configs(
@@ -355,9 +362,13 @@ def list_named_configs(
                 continue
             if not candidate.is_file() and not candidate.is_symlink():
                 continue
-            resolved = resolve_repo_path(root, f"{kind}/{candidate.name}", allowed_suffixes=(".yaml",))
+            resolved = resolve_repo_path(
+                root, f"{kind}/{candidate.name}", allowed_suffixes=(".yaml",)
+            )
             if not resolved.is_file():
-                raise ConfigError(f"{layer.source} configuration path is not a file: {kind}/{candidate.name}")
+                raise ConfigError(
+                    f"{layer.source} configuration path is not a file: {kind}/{candidate.name}"
+                )
             name = candidate.stem
             previous = effective.get(name)
             if layer.source == "project":
@@ -372,7 +383,9 @@ def list_named_configs(
 
 def platform_config_path(repo_root: str | Path) -> Path:
     """Return the effective platform configuration path."""
-    override = _effective_catalog_file(repo_root, "platform.yaml", allowed_suffixes=(".yaml", ".yml"))
+    override = _effective_catalog_file(
+        repo_root, "platform.yaml", allowed_suffixes=(".yaml", ".yml")
+    )
     if override is not None:
         return override
     return resolve_repo_path(
@@ -403,7 +416,11 @@ def workspace_manifest_path(project_root: str | Path) -> Path:
 def discover_workspace_project(start: str | Path) -> WorkspaceLocation | None:
     """Walk up from a directory and return the nearest workspace project."""
     current = Path(start).expanduser().resolve()
-    candidates = (current, *current.parents) if current.is_dir() else (current.parent, *current.parent.parents)
+    candidates = (
+        (current, *current.parents)
+        if current.is_dir()
+        else (current.parent, *current.parent.parents)
+    )
     for directory in candidates:
         manifest = workspace_manifest_path(directory)
         if manifest.is_file():
@@ -489,7 +506,9 @@ def resolve_named_config(
     if local_candidate.exists() or local_candidate.is_symlink():
         local_path = resolve_repo_path(local_root, local_ref, allowed_suffixes=(".yaml",))
         if effective_catalog is not None:
-            raise ConfigError(f"project-local {singular} {name!r} shadows catalog {singular} {name!r}")
+            raise ConfigError(
+                f"project-local {singular} {name!r} shadows catalog {singular} {name!r}"
+            )
         return local_path
     if effective_catalog is None:
         raise ConfigError(f"{singular} not found: {name}")
@@ -618,7 +637,9 @@ def validate_host_port(value: Any, where: str) -> int:
     return _int(value, where, minimum=1, maximum=65535)
 
 
-def _validate_destination(value: Any, where: str, *, allow_wildcards: bool) -> tuple[str, int | None]:
+def _validate_destination(
+    value: Any, where: str, *, allow_wildcards: bool
+) -> tuple[str, int | None]:
     text = _str(value, where)
     if any(char.isspace() for char in text):
         raise ConfigError(f"{where} may not contain whitespace")
@@ -711,7 +732,9 @@ def validate_rule(
     allow_wildcards = decision == "deny"
     destination = rule["destination"]
     if allow_template:
-        _validate_destination_template(destination, f"{where}.destination", allow_wildcards=allow_wildcards)
+        _validate_destination_template(
+            destination, f"{where}.destination", allow_wildcards=allow_wildcards
+        )
     else:
         _validate_destination(destination, f"{where}.destination", allow_wildcards=allow_wildcards)
     result: dict[str, Any] = {"destination": destination}
@@ -734,7 +757,8 @@ def validate_rule(
     if "query" in rule:
         query = _mapping(rule["query"], f"{where}.query")
         result["query"] = {
-            _str(key, f"{where}.query key"): _str(value, f"{where}.query value") for key, value in query.items()
+            _str(key, f"{where}.query key"): _str(value, f"{where}.query value")
+            for key, value in query.items()
         }
     if any(key in result for key in ("method", "path", "query")) and decision == "allow":
         # Supported by the native HTTP rule syntax; retained as data.
@@ -748,7 +772,8 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
     if isinstance(raw, dict) and "inference" in raw:
         raise ConfigError(
             "platform.inference was removed; declare inference.local.endpoint in "
-            ".sandbox/sandbox.yaml and re-seed the host config with `sandboxspec config init --force`"
+            ".sandbox/sandbox.yaml and re-seed the host config with "
+            "`sandboxspec config init --force`"
         )
     allowed = {
         "schema_version",
@@ -781,8 +806,12 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
         _enum(policy["preset"], "platform.sbx.policy.preset", {"deny-all", "balanced", "allow-all"})
 
     security = _mapping(platform.get("security"), "platform.security", allowed={"assertions"})
-    assertions = _mapping(security.get("assertions"), "platform.security.assertions", allowed={"sbx", "sandbox"})
-    sbx_assertions = _mapping(assertions.get("sbx", {}), "platform.security.assertions.sbx", allowed={"settings"})
+    assertions = _mapping(
+        security.get("assertions"), "platform.security.assertions", allowed={"sbx", "sandbox"}
+    )
+    sbx_assertions = _mapping(
+        assertions.get("sbx", {}), "platform.security.assertions.sbx", allowed={"settings"}
+    )
     setting_assertions = _mapping(
         sbx_assertions.get("settings", {}),
         "platform.security.assertions.sbx.settings",
@@ -802,8 +831,14 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
         "platform.connection",
         allowed={"strategy", "guest_port", "host_port_range"},
     )
-    _enum(connection.get("strategy"), "platform.connection.strategy", {"managed-server", "desktop-ssh"})
-    _int(connection.get("guest_port"), "platform.connection.guest_port", minimum=1024, maximum=65535)
+    _enum(
+        connection.get("strategy"),
+        "platform.connection.strategy",
+        {"managed-server", "desktop-ssh"},
+    )
+    _int(
+        connection.get("guest_port"), "platform.connection.guest_port", minimum=1024, maximum=65535
+    )
     port_range = _list(connection.get("host_port_range"), "platform.connection.host_port_range")
     if len(port_range) != 2:
         raise ConfigError("platform.connection.host_port_range must contain two ports")
@@ -844,7 +879,9 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
     }
 
 
-def load_profile(repo_root: str | Path, reference: str, *, project_root: str | Path | None = None) -> dict[str, Any]:
+def load_profile(
+    repo_root: str | Path, reference: str, *, project_root: str | Path | None = None
+) -> dict[str, Any]:
     """Load and validate a network profile by name or configuration reference."""
     root = Path(repo_root)
     if reference.endswith((".yaml", ".yml")) or "/" in reference:
@@ -861,12 +898,16 @@ def load_profile(repo_root: str | Path, reference: str, *, project_root: str | P
     profile = _mapping(raw, f"profile {reference}", allowed=allowed)
     if profile.get("schema_version") != 1:
         raise ConfigError(f"profile {reference}: schema_version must be 1")
-    description = _str(profile.get("description", ""), f"profile {reference}.description", allow_empty=True)
+    description = _str(
+        profile.get("description", ""), f"profile {reference}.description", allow_empty=True
+    )
     extends = _list(profile.get("extends", []), f"profile {reference}.extends")
     for index, item in enumerate(extends):
         _str(item, f"profile {reference}.extends[{index}]")
     sbx = _mapping(profile.get("sbx", {}), f"profile {reference}.sbx", allowed={"policy"})
-    policy = _mapping(sbx.get("policy", {}), f"profile {reference}.sbx.policy", allowed={"allow", "deny"})
+    policy = _mapping(
+        sbx.get("policy", {}), f"profile {reference}.sbx.policy", allowed={"allow", "deny"}
+    )
     result: dict[str, Any] = {
         "schema_version": 1,
         "description": description,
@@ -875,8 +916,14 @@ def load_profile(repo_root: str | Path, reference: str, *, project_root: str | P
         "deny": [],
     }
     for decision in ("allow", "deny"):
-        block = _mapping(policy.get(decision, {}), f"profile {reference}.sbx.policy.{decision}", allowed={"network"})
-        rules = _list(block.get("network", []), f"profile {reference}.sbx.policy.{decision}.network")
+        block = _mapping(
+            policy.get(decision, {}),
+            f"profile {reference}.sbx.policy.{decision}",
+            allowed={"network"},
+        )
+        rules = _list(
+            block.get("network", []), f"profile {reference}.sbx.policy.{decision}.network"
+        )
         result[decision] = [
             validate_rule(
                 rule,
@@ -901,7 +948,9 @@ def _validate_detect_pattern(value: Any, where: str) -> str:
     return pattern
 
 
-def load_template(repo_root: str | Path, reference: str, *, project_root: str | Path | None = None) -> dict[str, Any]:
+def load_template(
+    repo_root: str | Path, reference: str, *, project_root: str | Path | None = None
+) -> dict[str, Any]:
     """Load and validate a guest template manifest by name or configuration reference."""
     root = Path(repo_root)
     if reference.endswith((".yaml", ".yml")) or "/" in reference:
@@ -927,10 +976,14 @@ def load_template(repo_root: str | Path, reference: str, *, project_root: str | 
     template = _mapping(raw, f"template {reference}", allowed=allowed)
     if template.get("schema_version") != 1:
         raise ConfigError(f"template {reference}: schema_version must be 1")
-    description = _str(template.get("description", ""), f"template {reference}.description", allow_empty=True)
+    description = _str(
+        template.get("description", ""), f"template {reference}.description", allow_empty=True
+    )
     detect = None
     if "detect" in template:
-        block = _mapping(template["detect"], f"template {reference}.detect", allowed={"files", "priority"})
+        block = _mapping(
+            template["detect"], f"template {reference}.detect", allowed={"files", "priority"}
+        )
         files = _list(block.get("files"), f"template {reference}.detect.files")
         if not files:
             raise ConfigError(f"template {reference}.detect.files may not be empty")
@@ -950,7 +1003,9 @@ def load_template(repo_root: str | Path, reference: str, *, project_root: str | 
     extends = _list(template.get("extends", []), f"template {reference}.extends")
     for index, item in enumerate(extends):
         _str(item, f"template {reference}.extends[{index}]")
-    packages = _mapping(template.get("packages", {}), f"template {reference}.packages", allowed={"apt"})
+    packages = _mapping(
+        template.get("packages", {}), f"template {reference}.packages", allowed={"apt"}
+    )
     apt = _list(packages.get("apt", []), f"template {reference}.packages.apt")
     apt_names: list[str] = []
     for index, package in enumerate(apt):
@@ -965,7 +1020,10 @@ def load_template(repo_root: str | Path, reference: str, *, project_root: str | 
         argv = _list(item.get("argv"), f"template {reference}.checks[{index}].argv")
         if not argv:
             raise ConfigError(f"template {reference}.checks[{index}].argv may not be empty")
-        normalized = [_str(arg, f"template {reference}.checks[{index}].argv[{j}]") for j, arg in enumerate(argv)]
+        normalized = [
+            _str(arg, f"template {reference}.checks[{index}].argv[{j}]")
+            for j, arg in enumerate(argv)
+        ]
         normalized_checks.append({"argv": normalized, "echo": bool(item.get("echo", True))})
     recommended = _list(
         template.get("recommended_profiles", []),
@@ -976,12 +1034,21 @@ def load_template(repo_root: str | Path, reference: str, *, project_root: str | 
     recipes = _list(template.get("recipes", []), f"template {reference}.recipes")
     normalized_recipes: list[dict[str, Any]] = []
     for index, recipe in enumerate(recipes):
-        item = _mapping(recipe, f"template {reference}.recipes[{index}]", allowed={"argv", "user", "reason"})
+        item = _mapping(
+            recipe, f"template {reference}.recipes[{index}]", allowed={"argv", "user", "reason"}
+        )
         argv = _list(item.get("argv"), f"template {reference}.recipes[{index}].argv")
         if not argv:
             raise ConfigError(f"template {reference}.recipes[{index}].argv may not be empty")
-        normalized = [_str(arg, f"template {reference}.recipes[{index}].argv[{j}]") for j, arg in enumerate(argv)]
-        user = _enum(item.get("user", "agent"), f"template {reference}.recipes[{index}].user", {"agent", "root"})
+        normalized = [
+            _str(arg, f"template {reference}.recipes[{index}].argv[{j}]")
+            for j, arg in enumerate(argv)
+        ]
+        user = _enum(
+            item.get("user", "agent"),
+            f"template {reference}.recipes[{index}].user",
+            {"agent", "root"},
+        )
         normalized_recipes.append(
             {
                 "argv": normalized,
@@ -1021,7 +1088,9 @@ def load_project(
         raw = load_yaml(path)
         manifest_name = validate_project_name(_mapping(raw, "project").get("name"), "project.name")
         if name is not None and validate_project_name(name) != manifest_name:
-            raise ConfigError(f"project.name {manifest_name!r} does not match requested project {name!r}")
+            raise ConfigError(
+                f"project.name {manifest_name!r} does not match requested project {name!r}"
+            )
         project_name = manifest_name
     else:
         if not name:
@@ -1079,7 +1148,9 @@ def load_project(
         allowed={"profiles", "additional_profiles", "allow", "deny"},
     )
     profiles = _list(network.get("profiles", []), "project.network.profiles")
-    additional = _list(network.get("additional_profiles", []), "project.network.additional_profiles")
+    additional = _list(
+        network.get("additional_profiles", []), "project.network.additional_profiles"
+    )
     profile_names: list[str] = []
     for index, item in enumerate([*profiles, *additional]):
         value = _str(item, f"project.network.profiles[{index}]")
@@ -1089,7 +1160,9 @@ def load_project(
     if len(set(profile_names)) != len(profile_names):
         raise ConfigError("project network profiles contain duplicates")
     allow = [
-        validate_rule(rule, f"project.network.allow[{index}]", decision="allow", allow_template=True)
+        validate_rule(
+            rule, f"project.network.allow[{index}]", decision="allow", allow_template=True
+        )
         for index, rule in enumerate(_list(network.get("allow", []), "project.network.allow"))
     ]
     deny = [
@@ -1102,11 +1175,17 @@ def load_project(
         "project.workspace",
         allowed={"directory", "mount", "git"},
     )
-    workspace_mount = _enum(workspace.get("mount", "none"), "project.workspace.mount", {"none", "host"})
-    git = _mapping(workspace.get("git", {}), "project.workspace.git", allowed={"mode", "branch", "remote"})
+    workspace_mount = _enum(
+        workspace.get("mount", "none"), "project.workspace.mount", {"none", "host"}
+    )
+    git = _mapping(
+        workspace.get("git", {}), "project.workspace.git", allowed={"mode", "branch", "remote"}
+    )
     if workspace_mount == "host":
         if project_root is None:
-            raise ConfigError("project.workspace.mount: host requires project-owned .sandbox configuration")
+            raise ConfigError(
+                "project.workspace.mount: host requires project-owned .sandbox configuration"
+            )
         if "directory" in workspace:
             raise ConfigError(
                 "project.workspace.directory must be omitted when project.workspace.mount is host; "
@@ -1114,14 +1193,18 @@ def load_project(
             )
         resolved_root = Path(project_root).resolve()
         if resolved_root == Path("/") or resolved_root == Path.home().resolve():
-            raise ConfigError("project.workspace.mount: host may not mount the filesystem root or home directory")
+            raise ConfigError(
+                "project.workspace.mount: host may not mount the filesystem root or home directory"
+            )
         directory = str(resolved_root)
         git_mode = _enum(git.get("mode", "existing"), "project.workspace.git.mode", {"existing"})
     else:
         directory = validate_guest_path(workspace.get("directory"), "project.workspace.directory")
         if not directory.startswith("/home/agent/"):
             raise ConfigError("project.workspace.directory must be beneath /home/agent")
-        git_mode = _enum(git.get("mode", "empty"), "project.workspace.git.mode", {"init", "clone", "empty"})
+        git_mode = _enum(
+            git.get("mode", "empty"), "project.workspace.git.mode", {"init", "clone", "empty"}
+        )
     branch = _str(git.get("branch", "main"), "project.workspace.git.branch")
     if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or ".." in branch:
         raise ConfigError("project.workspace.git.branch is not a safe branch name")
@@ -1160,7 +1243,9 @@ def load_project(
             allowed_suffixes=(".json", ".jsonc"),
         )
         normalized_opencode_files.append(ref)
-    connection = _enum(opencode.get("connection"), "project.opencode.connection", {"managed-server", "desktop-ssh"})
+    connection = _enum(
+        opencode.get("connection"), "project.opencode.connection", {"managed-server", "desktop-ssh"}
+    )
     host_port = opencode.get("host_port")
     if host_port is not None:
         validate_host_port(host_port, "project.opencode.host_port")
@@ -1170,7 +1255,9 @@ def load_project(
         "project.inference",
         allowed={"mode", "allow_hosted_data_transfer", "local"},
     )
-    mode = _enum(inference.get("mode"), "project.inference.mode", {"local-only", "hosted", "hosted-go"})
+    mode = _enum(
+        inference.get("mode"), "project.inference.mode", {"local-only", "hosted", "hosted-go"}
+    )
     allow_hosted = _bool(
         inference.get("allow_hosted_data_transfer", False),
         "project.inference.allow_hosted_data_transfer",
@@ -1204,7 +1291,9 @@ def load_project(
     for index, reference in enumerate(references):
         _str(reference, f"project.secrets.references[{index}]")
 
-    backup = _mapping(project.get("backup", {}), "project.backup", allowed={"sessions", "databases"})
+    backup = _mapping(
+        project.get("backup", {}), "project.backup", allowed={"sessions", "databases"}
+    )
     sessions = _bool(backup.get("sessions", True), "project.backup.sessions")
     databases = _list(backup.get("databases", []), "project.backup.databases")
     for index, item in enumerate(databases):
@@ -1244,7 +1333,9 @@ def load_project(
 def load_secrets_catalog(repo_root: str | Path) -> dict[str, Any]:
     """Load and validate secret catalog metadata without values."""
     root = Path(repo_root)
-    override = _effective_catalog_file(root, "secrets.example.yaml", allowed_suffixes=(".yaml", ".yml"))
+    override = _effective_catalog_file(
+        root, "secrets.example.yaml", allowed_suffixes=(".yaml", ".yml")
+    )
     if override is not None:
         path = override
     else:
@@ -1261,16 +1352,24 @@ def load_secrets_catalog(repo_root: str | Path) -> dict[str, Any]:
         key = _str(name, "secrets.catalog key")
         if not PROFILE_NAME_RE.fullmatch(key):
             raise ConfigError(f"invalid secret catalog name: {key!r}")
-        item = _mapping(entry, f"secrets.catalog.{key}", allowed={"service", "source", "allowed_projects"})
+        item = _mapping(
+            entry, f"secrets.catalog.{key}", allowed={"service", "source", "allowed_projects"}
+        )
         service = _str(item.get("service"), f"secrets.catalog.{key}.service")
-        source = _mapping(item.get("source"), f"secrets.catalog.{key}.source", allowed={"ref", "mode"})
+        source = _mapping(
+            item.get("source"), f"secrets.catalog.{key}.source", allowed={"ref", "mode"}
+        )
         if "ref" in source:
             ref = _str(source["ref"], f"secrets.catalog.{key}.source.ref")
             if not ref.startswith(("op://", "awssm://")):
                 raise ConfigError(f"unsupported vault reference in {key}: {ref}")
         elif source.get("mode") != "interactive":
-            raise ConfigError(f"secrets.catalog.{key}.source must use a supported ref or interactive mode")
-        projects = _list(item.get("allowed_projects", []), f"secrets.catalog.{key}.allowed_projects")
+            raise ConfigError(
+                f"secrets.catalog.{key}.source must use a supported ref or interactive mode"
+            )
+        projects = _list(
+            item.get("allowed_projects", []), f"secrets.catalog.{key}.allowed_projects"
+        )
         for index, project in enumerate(projects):
             validate_project_name(project, f"secrets.catalog.{key}.allowed_projects[{index}]")
         normalized[key] = {

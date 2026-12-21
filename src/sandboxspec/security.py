@@ -79,7 +79,8 @@ def check_mandatory_settings(metadata: Mapping[str, SettingMeta]) -> list[Securi
         issues.append(
             SecurityIssue(
                 "S03",
-                "native setting feature.ssh is missing; the required SSH server control cannot be verified",
+                "native setting feature.ssh is missing; the required SSH server control "
+                "cannot be verified",
             )
         )
     elif not _feature_ssh_enabled(feature_ssh):
@@ -140,7 +141,9 @@ def raise_for_issues(issues: Sequence[SecurityIssue]) -> None:
     if not issues:
         return
     lines = [f"[{issue.code}] {issue.message}" for issue in issues]
-    raise SecurityBlock("security assertions failed:\n" + "\n".join(redact_text(line) for line in lines))
+    raise SecurityBlock(
+        "security assertions failed:\n" + "\n".join(redact_text(line) for line in lines)
+    )
 
 
 def _split_destination(value: str) -> tuple[str, str | None]:
@@ -210,13 +213,18 @@ def check_local_only(
                     issues.append(
                         SecurityIssue(
                             "S11",
-                            f"local-only project local endpoint targets hosted inference host {destination_host}",
+                            "local-only project local endpoint targets hosted inference host "
+                            f"{destination_host}",
                         )
                     )
                     break
         if project["secrets"]["references"]:
             if secrets_catalog is None:
-                issues.append(SecurityIssue("S11", "local-only project references secrets without a resolved catalog"))
+                issues.append(
+                    SecurityIssue(
+                        "S11", "local-only project references secrets without a resolved catalog"
+                    )
+                )
             else:
                 for name in project["secrets"]["references"]:
                     entry = secrets_catalog.get(name)

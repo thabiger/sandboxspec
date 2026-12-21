@@ -40,7 +40,11 @@ def resolve_project_target(
     catalog_root: str | Path | None = None,
 ) -> ProjectTarget:
     """Resolve a legacy named project or a project-owned ``.sandbox`` workspace."""
-    catalog = Path(catalog_root).resolve() if catalog_root is not None else config.catalog_root().resolve()
+    catalog = (
+        Path(catalog_root).resolve()
+        if catalog_root is not None
+        else config.catalog_root().resolve()
+    )
     explicit = project_name if project_name is not None else project_from_environment()
     location = config.discover_workspace_project(start_dir if start_dir is not None else Path.cwd())
     workspace_name: str | None = None
@@ -55,7 +59,8 @@ def resolve_project_target(
             return ProjectTarget(config.validate_project_name(explicit), catalog, None)
         if workspace_name is not None:
             raise ConfigError(
-                f"project {explicit!r} not found; the workspace manifest declares {workspace_name!r}"
+                f"project {explicit!r} not found; the workspace manifest declares "
+                f"{workspace_name!r}"
             )
         raise ConfigError(
             f"project composition not found: projects/{explicit}.yaml or .sandbox/sandbox.yaml"
@@ -135,7 +140,9 @@ def require_confirmation(
             raise Cancelled("confirmation hash does not match the current reviewed plan")
         return
     if not sys.stdin.isatty():
-        raise Cancelled("interactive confirmation is unavailable; rerun with the exact --confirm-hash")
+        raise Cancelled(
+            "interactive confirmation is unavailable; rerun with the exact --confirm-hash"
+        )
     print()
     print(redact_text(prompt))
     if typed_value:

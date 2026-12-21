@@ -14,11 +14,22 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config, opencode
-from sandboxspec.environment import NativeEnvFile, SandboxInfo, assert_workspace_contract, inspect_sandbox
+from sandboxspec.environment import (
+    NativeEnvFile,
+    SandboxInfo,
+    assert_workspace_contract,
+    inspect_sandbox,
+)
 from sandboxspec.errors import BackupError, ConflictError, SecurityBlock
 from sandboxspec.guest import run_guest
 from sandboxspec.runner import Runner, redact_text
-from sandboxspec.state import BackupIndex, StateStore, atomic_write_json, utc_now, validate_backup_id
+from sandboxspec.state import (
+    BackupIndex,
+    StateStore,
+    atomic_write_json,
+    utc_now,
+    validate_backup_id,
+)
 
 BACKUP_SCHEMA = 1
 EXCLUDES = (
@@ -98,8 +109,10 @@ def plan_backup(
     warnings: list[str] = [finding.display() for finding in findings]
     if project["backup"]["sessions"]:
         try:
-            sessions = len(opencode.list_sessions(runner, project["name"], project["workspace"]["directory"]))
-        except Exception as exc:  # noqa: BLE001 - report an unresolved session capability
+            sessions = len(
+                opencode.list_sessions(runner, project["name"], project["workspace"]["directory"])
+            )
+        except Exception as exc:
             warnings.append(f"session listing failed: {exc}")
     free = _disk_free_gib(state.root)
     if free < 2:
@@ -109,7 +122,9 @@ def plan_backup(
         project=project["name"],
         sandbox=info,
         workspace=project["workspace"]["directory"],
-        categories=["sessions", "configuration"] if host_mounted else ["source", "git", "sessions", "configuration"],
+        categories=["sessions", "configuration"]
+        if host_mounted
+        else ["source", "git", "sessions", "configuration"],
         session_count=sessions,
         archive_estimate=(
             "source not archived (host-owned workspace; host backup is authoritative)"
@@ -198,7 +213,9 @@ def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tar
                 if member.issym() or member.islnk():
                     target = member.linkname
                     if target.startswith("/") or ".." in Path(target).parts:
-                        raise BackupError(f"archive link escapes the workspace: {member.name!r} -> {target!r}")
+                        raise BackupError(
+                            f"archive link escapes the workspace: {member.name!r} -> {target!r}"
+                        )
                 total += max(0, member.size)
                 if total > max_bytes:
                     raise BackupError("archive exceeds the uncompressed size limit")
@@ -224,19 +241,53 @@ def _guest_tar(runner: Runner, sandbox: str, workspace: str, archive_path: str) 
 def _git_state(runner: Runner, sandbox: str, workspace: str) -> dict[str, Any]:
     result: dict[str, Any] = {"branch": None, "head": None, "dirty": None}
     branch = runner.run(
-        ["sbx", "exec", "--no-progress", "-w", workspace, sandbox, "--", "git", "rev-parse", "--abbrev-ref", "HEAD"],
+        [
+            "sbx",
+            "exec",
+            "--no-progress",
+            "-w",
+            workspace,
+            sandbox,
+            "--",
+            "git",
+            "rev-parse",
+            "--abbrev-ref",
+            "HEAD",
+        ],
         check=False,
     )
     if branch.returncode == 0:
         result["branch"] = branch.stdout.strip()
     head = runner.run(
-        ["sbx", "exec", "--no-progress", "-w", workspace, sandbox, "--", "git", "rev-parse", "HEAD"],
+        [
+            "sbx",
+            "exec",
+            "--no-progress",
+            "-w",
+            workspace,
+            sandbox,
+            "--",
+            "git",
+            "rev-parse",
+            "HEAD",
+        ],
         check=False,
     )
     if head.returncode == 0:
         result["head"] = head.stdout.strip()
     status = runner.run(
-        ["sbx", "exec", "--no-progress", "-w", workspace, sandbox, "--", "git", "status", "--porcelain"],
+        [
+            "sbx",
+            "exec",
+            "--no-progress",
+            "-w",
+            workspace,
+            sandbox,
+            "--",
+            "git",
+            "status",
+            "--porcelain",
+        ],
         check=False,
     )
     if status.returncode == 0:
@@ -309,7 +360,9 @@ def create_backup(
             if copy.returncode != 0:
                 raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
             run_guest(runner, project["name"], ["rm", "-f", guest_archive])
-            members = validate_archive(archive, max_uncompressed_gib=int(platform["backup"]["max_archive_gib"]))
+            members = validate_archive(
+                archive, max_uncompressed_gib=int(platform["backup"]["max_archive_gib"])
+            )
             archive_sha256 = _sha256(archive)
             archive_bytes = archive.stat().st_size
             archive_members = len(members)
@@ -322,7 +375,11 @@ def create_backup(
                 project["workspace"]["directory"],
                 session_dir,
             )
-        git_state = None if host_mounted else _git_state(runner, project["name"], project["workspace"]["directory"])
+        git_state = (
+            None
+            if host_mounted
+            else _git_state(runner, project["name"], project["workspace"]["directory"])
+        )
         root = Path(repo_root)
         if project_root is not None:
             project_file = config.workspace_manifest_path(project_root)
@@ -339,11 +396,13 @@ def create_backup(
         ]
         if host_mounted:
             notes.append(
-                "Workspace source is host-owned and was not archived; host backup and VCS are authoritative."
+                "Workspace source is host-owned and was not archived; host backup and VCS "
+                "are authoritative."
             )
         else:
             notes.append(
-                "Credentials, caches and common secret files are excluded; this is not a lossless archive."
+                "Credentials, caches and common secret files are excluded; this is not a "
+                "lossless archive."
             )
         manifest = {
             "schema_version": BACKUP_SCHEMA,
@@ -463,7 +522,9 @@ def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dic
 def latest_backup_for_project(state: StateStore, project: str) -> dict[str, Any] | None:
     """Return the newest complete backup index entry."""
     entries = [
-        entry for entry in BackupIndex(state).load() if entry.get("project") == project and entry.get("complete")
+        entry
+        for entry in BackupIndex(state).load()
+        if entry.get("project") == project and entry.get("complete")
     ]
     if not entries:
         return None

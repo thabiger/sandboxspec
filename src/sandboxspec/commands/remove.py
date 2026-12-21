@@ -23,7 +23,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if environment.find_sandbox(context.runner, name) is None:
         raise ConflictError(f"sandbox {name!r} does not exist")
     info = environment.inspect_sandbox(context.runner, name)
-    inspection_warnings = environment.assert_project_identity(info, context.project, mode=context.mode)
+    inspection_warnings = environment.assert_project_identity(
+        info, context.project, mode=context.mode
+    )
     for finding in inspection_warnings:
         print(f"WARNING: {finding.display()}")
     latest = recovery.latest_backup_for_project(context.state, name)
@@ -36,13 +38,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 latest["path"],
                 max_uncompressed_gib=int(context.platform["backup"]["max_archive_gib"]),
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             warnings.append(f"latest backup failed validation: {exc}")
         if latest.get("restore_test_status") != "passed":
             warnings.append("latest backup has not passed a restore test")
     if warnings and not args.acknowledge_unverified:
         raise SecurityBlock(
-            "removal is blocked by backup safety:\n" + "\n".join(f"- {warning}" for warning in warnings)
+            "removal is blocked by backup safety:\n"
+            + "\n".join(f"- {warning}" for warning in warnings)
         )
     lines = [
         f"Removal plan for {name}",

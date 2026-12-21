@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config, variables
-from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, RuntimeFailure, SecurityBlock
+from sandboxspec.errors import (
+    CapabilityError,
+    ConfigError,
+    ConflictError,
+    RuntimeFailure,
+    SecurityBlock,
+)
 from sandboxspec.guardrails import GuardrailFinding, apply_findings, validate_mode
 from sandboxspec.runner import Runner, redact_text
 
@@ -76,7 +82,9 @@ def _collect_port_findings(ports: Any, reference: str, findings: list[GuardrailF
         host_ip = entry.get("hostIP")
         if isinstance(sandbox, bool) or not isinstance(sandbox, int) or not 1 <= sandbox <= 65535:
             raise SecurityBlock(f"ports[{index}].sandbox must be an integer port")
-        if host is not None and (isinstance(host, bool) or not isinstance(host, int) or not 1 <= host <= 65535):
+        if host is not None and (
+            isinstance(host, bool) or not isinstance(host, int) or not 1 <= host <= 65535
+        ):
             raise SecurityBlock(f"ports[{index}].host must be an integer port")
         if protocol not in PORT_PROTOCOLS:
             raise SecurityBlock(f"ports[{index}].protocol is not supported")
@@ -91,7 +99,9 @@ def _collect_port_findings(ports: Any, reference: str, findings: list[GuardrailF
             )
 
 
-def _collect_secrets_findings(secrets: Any, reference: str, findings: list[GuardrailFinding]) -> None:
+def _collect_secrets_findings(
+    secrets: Any, reference: str, findings: list[GuardrailFinding]
+) -> None:
     entries = _as_mapping(secrets, "secrets")
     for service, entry in entries.items():
         if not isinstance(entry, dict):
@@ -149,16 +159,25 @@ def _collect_sandbox_options_findings(
             )
     if values.get("gpu") is True:
         findings.append(
-            GuardrailFinding("S03", "sandboxOptions.gpu", "GPU passthrough exposes host devices", reference)
+            GuardrailFinding(
+                "S03", "sandboxOptions.gpu", "GPU passthrough exposes host devices", reference
+            )
         )
     if values.get("display") is True:
         findings.append(
-            GuardrailFinding("S03", "sandboxOptions.display", "display passthrough exposes host display", reference)
+            GuardrailFinding(
+                "S03",
+                "sandboxOptions.display",
+                "display passthrough exposes host display",
+                reference,
+            )
         )
     usb = values.get("usb")
     if usb not in (None, []):
         findings.append(
-            GuardrailFinding("S03", "sandboxOptions.usb", "USB passthrough exposes host devices", reference)
+            GuardrailFinding(
+                "S03", "sandboxOptions.usb", "USB passthrough exposes host devices", reference
+            )
         )
     if values.get("writableEnvFiles") is True:
         findings.append(
@@ -198,7 +217,9 @@ def _collect_sandbox_options_findings(
         )
 
 
-def _collect_registry_findings(registries_value: Any, reference: str, findings: list[GuardrailFinding]) -> None:
+def _collect_registry_findings(
+    registries_value: Any, reference: str, findings: list[GuardrailFinding]
+) -> None:
     registries = _as_mapping(registries_value, "registries")
     for name, entry in registries.items():
         if not isinstance(entry, dict):
@@ -242,29 +263,39 @@ def _validate_host_workspace_declaration(
         allowed = {"path", "clone"}
         unknown = sorted(set(value) - allowed)
         if unknown:
-            raise SecurityBlock(f"{reference}: unsupported workspace fields under host contract: {', '.join(unknown)}")
+            raise SecurityBlock(
+                f"{reference}: unsupported workspace fields under host contract: "
+                f"{', '.join(unknown)}"
+            )
         clone = value.get("clone", False)
         if not isinstance(clone, bool):
             raise SecurityBlock(f"{reference}: workspace.clone must be a boolean")
         if clone:
-            raise SecurityBlock(f"{reference}: workspace clone mode is not a host mount; omit clone under mount: host")
+            raise SecurityBlock(
+                f"{reference}: workspace clone mode is not a host mount; "
+                "omit clone under mount: host"
+            )
         value = value.get("path")
     if not isinstance(value, str) or not value:
         raise SecurityBlock(f"{reference}: workspace must declare a path string or object")
     if "${{" in value:
         raise SecurityBlock(
-            f"{reference}: workspace path may not use native variable expressions under the host mount contract"
+            f"{reference}: workspace path may not use native variable expressions "
+            "under the host mount contract"
         )
     path = Path(value)
     if not path.is_absolute():
         if env_path is None:
-            raise SecurityBlock(f"{reference}: cannot resolve a relative workspace path without the layer file path")
+            raise SecurityBlock(
+                f"{reference}: cannot resolve a relative workspace path without the layer file path"
+            )
         path = Path(env_path).parent / path
     resolved = path.resolve(strict=False)
     expected = Path(host_root).resolve(strict=False)
     if resolved != expected:
         raise SecurityBlock(
-            f"{reference}: host-mounted workspace must resolve to the project root {expected}; resolved to {resolved}"
+            f"{reference}: host-mounted workspace must resolve to the project root "
+            f"{expected}; resolved to {resolved}"
         )
 
 
@@ -429,12 +460,15 @@ def load_composition(
     host_root: Path | None = None
     if mount == "host":
         if project_root is None:
-            raise SecurityBlock("host-mounted workspace requires project-owned .sandbox configuration")
+            raise SecurityBlock(
+                "host-mounted workspace requires project-owned .sandbox configuration"
+            )
         expected_root = Path(project_root).resolve()
         host_root = Path(project["workspace"]["directory"]).resolve()
         if host_root != expected_root:
             raise SecurityBlock(
-                f"host-mounted workspace directory {host_root} does not match the project root {expected_root}"
+                f"host-mounted workspace directory {host_root} does not match the "
+                f"project root {expected_root}"
             )
     files = [
         load_native_env(
@@ -449,11 +483,13 @@ def load_composition(
     names = {env.data.get("name") for env in files if isinstance(env.data.get("name"), str)}
     if any(name != project["name"] for name in names):
         raise SecurityBlock(
-            f"native environment name must match the project name; found {sorted(names)} for project {project['name']}"
+            f"native environment name must match the project name; found {sorted(names)} "
+            f"for project {project['name']}"
         )
     if host_root is not None and not any("workspace" in env.data for env in files):
         raise SecurityBlock(
-            "host-mounted workspace contract requires a native `workspace` declaration resolving to the project root"
+            "host-mounted workspace contract requires a native `workspace` declaration "
+            "resolving to the project root"
         )
     return files
 
@@ -509,7 +545,9 @@ def plan_environment(
     argv = ["sbx", "env", "plan", "--name", name, *[str(env.path) for env in files]]
     result = runner.run(argv)
     if result.returncode != 0:
-        raise RuntimeFailure(f"native environment plan failed ({result.returncode}): {redact_text(result.stderr)}")
+        raise RuntimeFailure(
+            f"native environment plan failed ({result.returncode}): {redact_text(result.stderr)}"
+        )
     output = redact_text(result.stdout + ("\n" + result.stderr if result.stderr.strip() else ""))
     return argv, output.strip()
 
@@ -565,7 +603,9 @@ def inspect_sandbox(runner: Runner, name: str) -> SandboxInfo:
         raise CapabilityError(f"could not parse `sbx inspect {name} --json`") from exc
     if not isinstance(raw, dict):
         raise CapabilityError("unexpected sandbox inspection response")
-    network_policy = raw.get("network_policy") if isinstance(raw.get("network_policy"), dict) else {}
+    network_policy = (
+        raw.get("network_policy") if isinstance(raw.get("network_policy"), dict) else {}
+    )
     return SandboxInfo(
         name=str(raw.get("name", name)),
         id=str(raw.get("id", "")),
@@ -678,32 +718,40 @@ def _mount_entry_matches(entry: Any, expected: str) -> bool:
     return False
 
 
-def _assert_host_workspace(info: SandboxInfo, expected_root: str, mode: str) -> list[GuardrailFinding]:
+def _assert_host_workspace(
+    info: SandboxInfo, expected_root: str, mode: str
+) -> list[GuardrailFinding]:
     if info.agent != "opencode":
         raise SecurityBlock(f"sandbox {info.name} is not an opencode sandbox")
     expected = str(Path(expected_root).resolve(strict=False))
     observed = _normalize_workspace_value(info.workspace, what="workspace")
     if observed is None:
         raise SecurityBlock(
-            f"sandbox {info.name} is mountless; the reviewed workspace contract requires a host mount of {expected}"
+            f"sandbox {info.name} is mountless; the reviewed workspace contract requires "
+            f"a host mount of {expected}"
         )
     if observed != expected:
         raise SecurityBlock(
             f"sandbox {info.name} workspace mount {info.workspace!r} does not match "
             f"the reviewed project root {expected}"
         )
-    working = _normalize_workspace_value(info.effective_working_dir, what="effective working directory")
+    working = _normalize_workspace_value(
+        info.effective_working_dir, what="effective working directory"
+    )
     if working != expected:
         raise SecurityBlock(
             f"sandbox {info.name} effective working directory {info.effective_working_dir!r} "
             f"does not match the reviewed project root {expected}"
         )
     if info.runtime_mounts:
-        raise SecurityBlock(f"sandbox {info.name} has unexpected runtime mounts: {info.runtime_mounts!r}")
+        raise SecurityBlock(
+            f"sandbox {info.name} has unexpected runtime mounts: {info.runtime_mounts!r}"
+        )
     for mount in info.host_mounts:
         if not _mount_entry_matches(mount, expected):
             raise SecurityBlock(
-                f"sandbox {info.name} has unexpected host mounts beyond the project root: {info.host_mounts!r}"
+                f"sandbox {info.name} has unexpected host mounts beyond the project root: "
+                f"{info.host_mounts!r}"
             )
     findings: list[GuardrailFinding] = []
     _collect_port_and_mcp_findings(info, findings)
@@ -757,11 +805,15 @@ def assert_project_identity(
     mode: str | None = None,
 ) -> list[GuardrailFinding]:
     """Assert sandbox identity and return mode-accepted inspection warnings."""
-    project_mode = validate_mode(mode if mode is not None else project.get("security", {}).get("mode"))
+    project_mode = validate_mode(
+        mode if mode is not None else project.get("security", {}).get("mode")
+    )
     if info.name != project["name"]:
         raise ConflictError(f"sandbox name mismatch: {info.name} != {project['name']}")
     if expected_id and info.id != expected_id:
-        raise ConflictError(f"sandbox identity changed for {info.name}: {info.id} != receipt {expected_id}")
+        raise ConflictError(
+            f"sandbox identity changed for {info.name}: {info.id} != receipt {expected_id}"
+        )
     if info.agent != "opencode":
         raise SecurityBlock(f"sandbox {info.name} agent is {info.agent!r}, not opencode")
     return assert_workspace_contract(info, project.get("workspace", {}), mode=project_mode)
@@ -817,7 +869,9 @@ def create_environment(
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a sandbox")
     if find_sandbox(runner, name) is not None:
-        raise ConflictError(f"sandbox {name!r} already exists; refusing implicit adoption or replacement")
+        raise ConflictError(
+            f"sandbox {name!r} already exists; refusing implicit adoption or replacement"
+        )
     argv = [
         "sbx",
         "env",

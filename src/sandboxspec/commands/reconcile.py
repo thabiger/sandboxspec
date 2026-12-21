@@ -36,7 +36,10 @@ def main_apply(project_name: str | None = None, *, confirm_hash: str | None = No
     for finding in result.warnings:
         print(f"WARNING: {finding.display()}")
     if result.inherited_rule_ids:
-        print("Inherited/kit policy rules observed (not owned): " + ", ".join(result.inherited_rule_ids))
+        print(
+            "Inherited/kit policy rules observed (not owned): "
+            + ", ".join(result.inherited_rule_ids)
+        )
     return 0
 
 

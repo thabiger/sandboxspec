@@ -67,7 +67,9 @@ def managed_config_matches(desired: Any, actual: Any) -> list[str]:
     return mismatches
 
 
-def _find_local_provider_base_urls(node: Any, path: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...], str]]:
+def _find_local_provider_base_urls(
+    node: Any, path: tuple[str, ...] = ()
+) -> list[tuple[tuple[str, ...], str]]:
     result: list[tuple[tuple[str, ...], str]] = []
     if isinstance(node, dict):
         for key, value in node.items():
@@ -128,7 +130,9 @@ def compose_config(
         text = path.read_text(encoding="utf-8")
         _scan_for_secrets(text, reference)
         if path.suffix == ".jsonc":
-            raise SecurityBlock(f"JSONC is not enabled in this release without a native parser: {reference}")
+            raise SecurityBlock(
+                f"JSONC is not enabled in this release without a native parser: {reference}"
+            )
         document = config.load_json(path)
         if not isinstance(document, dict):
             raise SecurityBlock(f"OpenCode config must be a JSON object: {reference}")
@@ -150,13 +154,16 @@ def compose_config(
             raise SecurityBlock("local-only project has no project inference.local.endpoint")
         model = composed.get("model")
         if not isinstance(model, str) or not model.startswith("local/"):
-            raise SecurityBlock("local-only projects must select a model under the native 'local' provider")
+            raise SecurityBlock(
+                "local-only projects must select a model under the native 'local' provider"
+            )
         if not local_base_urls:
             raise SecurityBlock("local-only project has no native local provider baseURL")
         for path, value in local_base_urls:
             if value != local_endpoint:
                 raise SecurityBlock(
-                    "local inference endpoint in OpenCode JSON disagrees with project inference.local.endpoint: "
+                    "local inference endpoint in OpenCode JSON disagrees with project "
+                    "inference.local.endpoint: "
                     f"{'.'.join(path)} = {value!r} != {local_endpoint!r}"
                 )
     return composed
@@ -195,12 +202,16 @@ def deploy_config(
         try:
             current = json.loads(existing.stdout)
         except json.JSONDecodeError as exc:
-            raise SecurityBlock("existing guest OpenCode config is not valid JSON; refusing to overwrite it") from exc
+            raise SecurityBlock(
+                "existing guest OpenCode config is not valid JSON; refusing to overwrite it"
+            ) from exc
         if not isinstance(current, dict):
             raise SecurityBlock("existing guest OpenCode config is not a JSON object")
         merged = merge_json(current, desired)
         source_path = Path(composed_path).with_name("opencode-merged.json")
-        source_path.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        source_path.write_text(
+            json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         source_path.chmod(0o600)
     copy_result = runner.run(["sbx", "cp", str(source_path), f"{sandbox}:{guest_path}"])
     if copy_result.returncode != 0:

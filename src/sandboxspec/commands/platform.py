@@ -16,7 +16,7 @@ from sandboxspec.state import StateStore, utc_now
 def _host_policy_issues(runner: Runner) -> list[security.SecurityIssue]:
     try:
         rules = policy.load_native_rules(runner)
-    except Exception as exc:  # noqa: BLE001 - report capability failure as a security issue
+    except Exception as exc:
         return [security.SecurityIssue("S04", f"could not inspect native policy: {exc}")]
     for rule in rules:
         if (
@@ -76,7 +76,9 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="platform.py plan")
     parser.parse_args(argv)
     platform, _state, runner, metadata = _collect()
-    changes = settings.plan_settings(metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"])
+    changes = settings.plan_settings(
+        metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"]
+    )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
     reviewed = _plan_text(platform, changes, issues)
     cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
@@ -103,7 +105,9 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
     platform, state, runner, metadata = _collect()
-    changes = settings.plan_settings(metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"])
+    changes = settings.plan_settings(
+        metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"]
+    )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
     reviewed = _plan_text(platform, changes, issues)
     cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
@@ -114,8 +118,12 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
         typed_value="apply-host-baseline",
     )
     with state.lock("host-settings"):
-        result = settings.apply_settings(runner, changes, confirmed=True, extra_keys=settings.platform_keys(platform))
-    post_issues = security.check_platform_assertions(platform, result.post_metadata) + _host_policy_issues(runner)
+        result = settings.apply_settings(
+            runner, changes, confirmed=True, extra_keys=settings.platform_keys(platform)
+        )
+    post_issues = security.check_platform_assertions(
+        platform, result.post_metadata
+    ) + _host_policy_issues(runner)
     evidence = {
         "schema_version": 1,
         "at": utc_now(),
@@ -132,14 +140,19 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
         ],
         "skipped": [change.key for change in result.skipped],
         "restart_required": result.restart_required,
-        "post_assertions": [{"code": issue.code, "message": issue.message} for issue in post_issues],
+        "post_assertions": [
+            {"code": issue.code, "message": issue.message} for issue in post_issues
+        ],
     }
     path = state.write_evidence(f"platform-apply-{utc_now().replace(':', '')}.json", evidence)
     state.journal("platform.apply", {"evidence": str(path), "applied": len(result.applied)})
     print(f"\nApplied {len(result.applied)} setting change(s); skipped {len(result.skipped)}.")
     print(f"Evidence: {path}")
     if result.restart_required:
-        print("A daemon restart is required: review the affected projects, then run `sbx daemon restart`.")
+        print(
+            "A daemon restart is required: review the affected projects, then run "
+            "`sbx daemon restart`."
+        )
     if post_issues:
         for issue in post_issues:
             print(f"[{issue.code}] {issue.message}")

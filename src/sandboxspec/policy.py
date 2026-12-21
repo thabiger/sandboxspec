@@ -119,7 +119,9 @@ def destination_covers(deny_destination: str, allow_destination: str) -> bool:
 
 
 def _rule_from_config(entry: Mapping[str, Any], decision: str) -> NetworkRule:
-    query = tuple(sorted((str(key), str(value)) for key, value in (entry.get("query") or {}).items()))
+    query = tuple(
+        sorted((str(key), str(value)) for key, value in (entry.get("query") or {}).items())
+    )
     return NetworkRule(
         destination=str(entry["destination"]),
         decision=decision,
@@ -300,8 +302,14 @@ class NativeRule:
         target = _normalize_destination(rule.destination)
         if target not in {_normalize_destination(resource) for resource in self.resources}:
             return False
-        native_protocols = {self._protocol_family(item) for item in self.protocol.split(",") if item}
-        if rule.protocol and native_protocols and self._protocol_family(rule.protocol) not in native_protocols:
+        native_protocols = {
+            self._protocol_family(item) for item in self.protocol.split(",") if item
+        }
+        if (
+            rule.protocol
+            and native_protocols
+            and self._protocol_family(rule.protocol) not in native_protocols
+        ):
             return False
         if rule.method and (self.method or "").upper() != rule.method.upper():
             return False
@@ -332,10 +340,16 @@ def load_native_rules(runner: Runner) -> list[NativeRule]:
         if not isinstance(item, dict) or item.get("resource_type") != "network":
             continue
         resources = item.get("resources")
-        if not isinstance(resources, list) or not all(isinstance(value, str) for value in resources):
+        if not isinstance(resources, list) or not all(
+            isinstance(value, str) for value in resources
+        ):
             raise CapabilityError("network rule has malformed resources")
         protocols = item.get("protocols")
-        protocol = ",".join(str(value) for value in protocols) if isinstance(protocols, list) and protocols else "tcp"
+        protocol = (
+            ",".join(str(value) for value in protocols)
+            if isinstance(protocols, list) and protocols
+            else "tcp"
+        )
         query_raw = item.get("query") or {}
         if isinstance(query_raw, dict):
             query = tuple(sorted((str(key), str(value)) for key, value in query_raw.items()))
@@ -355,12 +369,16 @@ def load_native_rules(runner: Runner) -> list[NativeRule]:
                 layer=str(item.get("layer", "")),
                 status=str(item.get("status", "")),
                 editable=bool(item.get("editable", False)),
-                sandbox_id=item.get("sandbox_id") if isinstance(item.get("sandbox_id"), str) else None,
+                sandbox_id=item.get("sandbox_id")
+                if isinstance(item.get("sandbox_id"), str)
+                else None,
                 protocol=protocol,
                 method=item.get("method") if isinstance(item.get("method"), str) else None,
                 path=item.get("path") if isinstance(item.get("path"), str) else None,
                 query=query,
-                actions=tuple(str(action) for action in item.get("actions", []) if isinstance(action, str)),
+                actions=tuple(
+                    str(action) for action in item.get("actions", []) if isinstance(action, str)
+                ),
             )
         )
     return rules
@@ -440,7 +458,9 @@ def plan_policy(
         ]
         if opposite:
             inherited_opposite = [
-                item for item in opposite if item.origin in {"kit", "global", "organization"} or not item.editable
+                item
+                for item in opposite
+                if item.origin in {"kit", "global", "organization"} or not item.editable
             ]
             local_opposite = [item for item in opposite if item not in inherited_opposite]
             if inherited_opposite:
@@ -510,7 +530,9 @@ def format_policy_plan(plan: PolicyPlan) -> str:
         if operation.action == "add" and operation.rule is not None:
             lines.append(f"  + {operation.rule.display()}  ({operation.reason})")
         else:
-            lines.append(f"  - revoke {operation.native_rule_id}  ({redact_text(operation.reason)})")
+            lines.append(
+                f"  - revoke {operation.native_rule_id}  ({redact_text(operation.reason)})"
+            )
         lines.append(f"      {display_argv(operation.argv)}")
     if plan.satisfied:
         lines.append("  Already effective:")
@@ -528,7 +550,9 @@ def format_policy_plan(plan: PolicyPlan) -> str:
         lines.append("  Inherited/kit rules observed (not owned by this automation):")
         for rule in plan.inherited:
             resources = ", ".join(rule.resources)
-            lines.append(f"    i {rule.name or rule.id} [{rule.origin}]: {rule.decision} {resources}")
+            lines.append(
+                f"    i {rule.name or rule.id} [{rule.origin}]: {rule.decision} {resources}"
+            )
     if plan.conflicts:
         lines.append("  Conflicts requiring review:")
         for conflict in plan.conflicts:
@@ -602,13 +626,17 @@ def apply_policy(
         if not candidates:
             # Native may have merged into an existing rule or returned an ID we
             # could not diff. Report rather than claim ownership.
-            raise ConflictError(f"added rule was not observable by ID after apply: {operation.rule.display()}")
+            raise ConflictError(
+                f"added rule was not observable by ID after apply: {operation.rule.display()}"
+            )
         added.append(candidates[0])
     revoked: list[str] = []
     for operation in plan.operations:
         if operation.action == "revoke" and operation.native_rule_id:
             if operation.native_rule_id in after_by_id:
-                raise ConflictError(f"managed rule still present after revoke: {operation.native_rule_id}")
+                raise ConflictError(
+                    f"managed rule still present after revoke: {operation.native_rule_id}"
+                )
             revoked.append(operation.native_rule_id)
     result.added_rule_ids = added
     result.revoked_rule_ids = revoked
@@ -628,7 +656,11 @@ def matching_owned_rule_ids(
     """
     ids: set[str] = set()
     for native in native_rules:
-        if native.origin not in {"local", "scoped"} or not native.editable or native.sandbox_id != sandbox:
+        if (
+            native.origin not in {"local", "scoped"}
+            or not native.editable
+            or native.sandbox_id != sandbox
+        ):
             continue
         if any(native.matches(rule) for rule in desired.all_rules()):
             ids.add(native.id)
@@ -710,7 +742,10 @@ def verify_policy(
                 PolicyViolation(
                     rule=rule,
                     actual=check,
-                    reason=f"expected {rule.decision}, native decision is {check.decision} (rule: {check.rule})",
+                    reason=(
+                        f"expected {rule.decision}, native decision is {check.decision} "
+                        f"(rule: {check.rule})"
+                    ),
                 )
             )
     return violations

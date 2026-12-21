@@ -133,34 +133,32 @@ ban-relative-imports = "all"
 "**/entrypoints/cli*" = ["FBT001", "FBT002"]
 # Per-file ignores for legacy files.
 "src/sandboxspec/app.py" = ["T201"]
-"src/sandboxspec/cli.py" = ["E501", "PLC0415", "T201"]
-"src/sandboxspec/commands/apply.py" = ["E501"]
+"src/sandboxspec/cli.py" = ["PLC0415", "T201"]
 "src/sandboxspec/commands/backup.py" = ["T201"]
-"src/sandboxspec/commands/config.py" = ["E501", "T201"]
-"src/sandboxspec/commands/connect.py" = ["ANN001", "E501", "PLR0915", "T201"]
+"src/sandboxspec/commands/config.py" = ["T201"]
+"src/sandboxspec/commands/connect.py" = ["ANN001", "PLR0915", "T201"]
 "src/sandboxspec/commands/discover.py" = ["ANN401", "T201"]
-"src/sandboxspec/commands/plan.py" = ["E501"]
-"src/sandboxspec/commands/platform.py" = ["ARG001", "E501", "RUF100", "T201"]
-"src/sandboxspec/commands/provision.py" = ["E501", "T201"]
-"src/sandboxspec/commands/reconcile.py" = ["E501", "T201"]
-"src/sandboxspec/commands/remove.py" = ["E501", "PLR0915", "RUF100", "T201"]
-"src/sandboxspec/commands/restore.py" = ["ANN001", "E501", "PLR0915", "RUF100", "S108", "T201"]
+"src/sandboxspec/commands/platform.py" = ["ARG001", "T201"]
+"src/sandboxspec/commands/provision.py" = ["T201"]
+"src/sandboxspec/commands/reconcile.py" = ["T201"]
+"src/sandboxspec/commands/remove.py" = ["PLR0915", "T201"]
+"src/sandboxspec/commands/restore.py" = ["ANN001", "PLR0915", "S108", "T201"]
 "src/sandboxspec/commands/verify.py" = ["T201"]
-"src/sandboxspec/config.py" = ["ANN401", "C901", "E501", "PLR0911", "PLR0912", "PLR0915", "PLR2004"]
-"src/sandboxspec/environment.py" = ["ANN401", "C901", "E501", "I001", "PERF401", "PLR0912", "PLR0913", "PLR0915", "PLR2004"]
+"src/sandboxspec/config.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR0915", "PLR2004"]
+"src/sandboxspec/environment.py" = ["ANN401", "C901", "PERF401", "PLR0912", "PLR0913", "PLR0915", "PLR2004"]
 "src/sandboxspec/errors.py" = ["N818"]
-"src/sandboxspec/guest.py" = ["E501", "PERF401", "PLR0915"]
-"src/sandboxspec/opencode.py" = ["ANN401", "C901", "E501", "PLR0911", "PLR0912", "PLR0913"]
-"src/sandboxspec/policy.py" = ["C901", "E501", "PERF401", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RET504"]
-"src/sandboxspec/project.py" = ["ANN401", "E501", "PLR0913", "PLR0915", "PLR2004", "TRY301"]
-"src/sandboxspec/recovery.py" = ["C901", "E501", "I001", "PERF401", "PIE810", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PTH105", "RUF100", "S108", "TRY301"]
-"src/sandboxspec/runner.py" = ["E501", "PLR0913", "S603"]
-"src/sandboxspec/scaffold.py" = ["C901", "E501", "PLR0912", "PLR0913", "PLR0915", "T201"]
-"src/sandboxspec/security.py" = ["C901", "E501", "PERF401", "PLR0912"]
-"src/sandboxspec/settings.py" = ["ANN401", "C901", "E501", "PLR0911", "PLR0912", "PLR2004", "PLR5501", "S112"]
-"src/sandboxspec/state.py" = ["ANN401", "E501", "PTH101", "PTH105", "PTH108"]
-"src/sandboxspec/tui.py" = ["C901", "E501", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RUF001"]
-"src/sandboxspec/verify.py" = ["ANN001", "C901", "E501", "PERF401", "PLR0912", "PLR0915", "RUF100"]
+"src/sandboxspec/guest.py" = ["PERF401", "PLR0915"]
+"src/sandboxspec/opencode.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR0913"]
+"src/sandboxspec/policy.py" = ["C901", "PERF401", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RET504"]
+"src/sandboxspec/project.py" = ["ANN401", "PLR0913", "PLR0915", "PLR2004", "TRY301"]
+"src/sandboxspec/recovery.py" = ["C901", "PERF401", "PIE810", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PTH105", "S108", "TRY301"]
+"src/sandboxspec/runner.py" = ["PLR0913", "S603"]
+"src/sandboxspec/scaffold.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "T201"]
+"src/sandboxspec/security.py" = ["C901", "PERF401", "PLR0912"]
+"src/sandboxspec/settings.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR2004", "S112"]
+"src/sandboxspec/state.py" = ["ANN401", "PTH101", "PTH105", "PTH108"]
+"src/sandboxspec/tui.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RUF001"]
+"src/sandboxspec/verify.py" = ["ANN001", "C901", "PERF401", "PLR0912", "PLR0915"]
 "tests/fake_runner.py" = ["E501", "FBT003", "PLR0913"]
 "tests/integration/test_cli_fake.py" = ["E501", "PLR0913", "PLR0917", "S603"]
 "tests/integration/test_extensibility.py" = ["E501", "FBT003", "PLC0415", "PT018"]
@@ -187,32 +185,8 @@ ban-relative-imports = "all"
 "tests/unit/test_runtime_safety.py" = ["E501", "PLR0911", "RUF043", "S105"]
 
 [tool.ruff.format]
-# Existing files with legacy formatting.
+# Existing test files with legacy formatting.
 exclude = [
-  "src/sandboxspec/cli.py",
-  "src/sandboxspec/commands/apply.py",
-  "src/sandboxspec/commands/config.py",
-  "src/sandboxspec/commands/connect.py",
-  "src/sandboxspec/commands/plan.py",
-  "src/sandboxspec/commands/platform.py",
-  "src/sandboxspec/commands/provision.py",
-  "src/sandboxspec/commands/reconcile.py",
-  "src/sandboxspec/commands/remove.py",
-  "src/sandboxspec/commands/restore.py",
-  "src/sandboxspec/config.py",
-  "src/sandboxspec/environment.py",
-  "src/sandboxspec/guest.py",
-  "src/sandboxspec/opencode.py",
-  "src/sandboxspec/policy.py",
-  "src/sandboxspec/project.py",
-  "src/sandboxspec/recovery.py",
-  "src/sandboxspec/runner.py",
-  "src/sandboxspec/scaffold.py",
-  "src/sandboxspec/security.py",
-  "src/sandboxspec/settings.py",
-  "src/sandboxspec/state.py",
-  "src/sandboxspec/tui.py",
-  "src/sandboxspec/verify.py",
   "tests/fake_runner.py",
   "tests/integration/test_extensibility.py",
   "tests/unit/test_catalog_layers.py",
