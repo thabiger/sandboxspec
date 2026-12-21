@@ -17,11 +17,13 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from sandboxspec import config, environment, guest, opencode, policy, security, settings
+from sandboxspec import config, environment, guest, opencode, policy, security
 from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain import values, variables
 from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
@@ -599,7 +601,9 @@ def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]
 
 
 def _preflight_baseline(context: ProjectContext) -> None:
-    metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
+    metadata = SbxSettingsGateway(context.runner).load_metadata(
+        settings_domain.platform_keys(context.platform)
+    )
     security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
 
 

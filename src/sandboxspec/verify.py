@@ -8,9 +8,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from sandboxspec import environment, guest, opencode, policy, security, settings
+from sandboxspec import environment, guest, opencode, policy, security
 from sandboxspec import project as project_model
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.errors import AppError
 from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
@@ -159,7 +161,9 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         )
         report.add("workspace contract and loopback", "FAIL", detail)
     try:
-        metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
+        metadata = SbxSettingsGateway(context.runner).load_metadata(
+            settings_domain.platform_keys(context.platform)
+        )
         issues = security.check_platform_assertions(context.platform, metadata)
         if issues:
             report.add(

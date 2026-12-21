@@ -170,28 +170,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/settings.py",
-    "file_name": "settings.py",
-    "functions": [
-      {
-        "name": "_parse_metadata",
-        "complexity": 11
-      },
-      {
-        "name": "plan_settings",
-        "complexity": 14
-      },
-      {
-        "name": "apply_settings",
-        "complexity": 18
-      },
-      {
-        "name": "_check_desired_type",
-        "complexity": 21
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/tui.py",
     "file_name": "tui.py",
     "functions": [

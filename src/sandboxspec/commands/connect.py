@@ -6,7 +6,9 @@ import argparse
 import logging
 from collections.abc import Sequence
 
-from sandboxspec import cli, environment, guest, security, settings
+from sandboxspec import cli, environment, guest, security
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.errors import ConflictError
 
 logger = logging.getLogger(__name__)
@@ -51,7 +53,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     findings = environment.assert_project_identity(info, context.project, mode=context.mode)
     for finding in findings:
         print(f"WARNING: {finding.display()}")
-    metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
+    metadata = SbxSettingsGateway(context.runner).load_metadata(
+        settings_domain.platform_keys(context.platform)
+    )
     security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
     print(f"Sandbox {info.name} ({info.id}) is {info.state}.")
     print(f"Canonical workspace: {context.project.workspace.directory}")

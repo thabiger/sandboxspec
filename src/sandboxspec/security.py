@@ -19,8 +19,8 @@ from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import SecurityBlock
 from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.secrets import contains_secret_shape, redact_text
+from sandboxspec.domain.settings import SettingMeta, check_assertions
 from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
-from sandboxspec.settings import SettingMeta, check_assertions
 
 _MANDATORY_SETTING_ASSERTIONS: dict[str, Any] = {
     "ssh.agentForwardingEnabled": False,

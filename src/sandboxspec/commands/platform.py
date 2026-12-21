@@ -8,8 +8,10 @@ from collections.abc import Sequence
 
 from sandboxspec import cli, config, policy, security, settings
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError
 
@@ -41,16 +43,16 @@ def _host_policy_issues(runner: Runner) -> list[security.SecurityIssue]:
     ]
 
 
-def _collect() -> tuple[PlatformSpec, StateStore, Runner, dict[str, settings.SettingMeta]]:
+def _collect() -> tuple[PlatformSpec, StateStore, Runner, dict[str, settings_domain.SettingMeta]]:
     platform = cli.load_platform()
     state = cli.build_state()
     runner = cli.build_runner()
-    metadata = settings.load_metadata(runner, settings.platform_keys(platform))
+    metadata = SbxSettingsGateway(runner).load_metadata(settings_domain.platform_keys(platform))
     return platform, state, runner, metadata
 
 
 def _plan_text(
-    changes: Sequence[settings.SettingChange],
+    changes: Sequence[settings_domain.SettingChange],
     issues: Sequence[security.SecurityIssue],
 ) -> plan_model.Plan:
     platform_path = config.platform_config_path(cli.catalog_root())
@@ -82,7 +84,7 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="platform.py plan")
     parser.parse_args(argv)
     platform, _state, runner, metadata = _collect()
-    changes = settings.plan_settings(
+    changes = settings_domain.plan_settings(
         metadata, platform.sbx.settings.set, platform.sbx.settings.unset
     )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
@@ -119,7 +121,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
     platform, state, runner, metadata = _collect()
-    changes = settings.plan_settings(
+    changes = settings_domain.plan_settings(
         metadata, platform.sbx.settings.set, platform.sbx.settings.unset
     )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
@@ -133,7 +135,10 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     )
     with state.lock("host-settings"):
         result = settings.apply_settings(
-            runner, changes, confirmed=True, extra_keys=settings.platform_keys(platform)
+            runner,
+            changes,
+            confirmed=True,
+            extra_keys=settings_domain.platform_keys(platform),
         )
     post_issues = security.check_platform_assertions(
         platform, result.post_metadata

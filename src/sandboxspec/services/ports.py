@@ -8,13 +8,14 @@ structurally.
 from __future__ import annotations
 
 import builtins
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from sandboxspec.domain.project import BackupIndexEntry, Receipt
+from sandboxspec.domain.settings import SettingChange, SettingMeta
 
 Clock = Callable[[], datetime]
 
@@ -32,6 +33,20 @@ class StateSettings(Protocol):
 
 
 Settings = StateSettings
+
+
+@runtime_checkable
+class NativeSettingsGateway(Protocol):
+    """Native setting metadata and set/unset command execution gateway."""
+
+    def load_metadata(self, extra_keys: Sequence[str] = ()) -> dict[str, SettingMeta]:
+        """Load installed metadata, querying declared hidden keys per key."""
+
+    def get_metadata(self, key: str) -> SettingMeta:
+        """Load metadata for one native setting key."""
+
+    def execute(self, change: SettingChange) -> None:
+        """Execute one reviewed native setting set or unset command."""
 
 
 @runtime_checkable
