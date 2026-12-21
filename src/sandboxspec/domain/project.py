@@ -587,11 +587,12 @@ def _freeze_json(value: object) -> object:
     return value
 
 
-def _thaw_json(value: object) -> object:
+def thaw_json(value: object) -> object:
+    """Return a plain mutable JSON value from a frozen receipt value."""
     if isinstance(value, Mapping):
-        return {key: _thaw_json(child) for key, child in value.items()}
+        return {key: thaw_json(child) for key, child in value.items()}
     if isinstance(value, tuple):
-        return [_thaw_json(child) for child in value]
+        return [thaw_json(child) for child in value]
     return value
 
 
@@ -750,9 +751,9 @@ class Receipt(Mapping[str, object]):
             else:
                 include = name in present or value != _RECEIPT_DEFAULTS[name]
             if include:
-                result[name] = _thaw_json(value)
+                result[name] = thaw_json(value)
         for key, child in self.extra.items():
-            result[key] = _thaw_json(child)
+            result[key] = thaw_json(child)
         return result
 
     def __getitem__(self, key: str) -> object:
@@ -768,7 +769,7 @@ class Receipt(Mapping[str, object]):
         if isinstance(other, Receipt):
             return self._signature() == other._signature()
         if isinstance(other, Mapping):
-            return self.to_dict() == _thaw_json(other)
+            return self.to_dict() == thaw_json(other)
         return NotImplemented
 
     def __hash__(self) -> int:
@@ -803,7 +804,16 @@ def receipt_config_hashes(receipt: Receipt | None) -> Mapping[str, object]:
     if not receipt:
         return {}
     hashes = receipt.config_hashes if "config_hashes" in receipt else {}
-    return cast("Mapping[str, object]", hashes)
+    return hashes if isinstance(hashes, Mapping) else {}
+
+
+def receipt_security_mode(receipt: Receipt | None) -> str | None:
+    """Return the recorded security mode, defaulting legacy receipts to enforced."""
+    if receipt is None:
+        return None
+    if "security_mode" in receipt:
+        return receipt.security_mode
+    return "enforced"
 
 
 def _inference_reason(receipt: Receipt | None, inference: InferenceSpec) -> str | None:
@@ -944,7 +954,7 @@ class BackupIndexEntry(Mapping[str, object]):
         if include_status:
             result["restore_test_status"] = self.restore_test_status
         for key, child in self.extra.items():
-            result[key] = _thaw_json(child)
+            result[key] = thaw_json(child)
         return result
 
     def __getitem__(self, key: str) -> object:
@@ -960,7 +970,7 @@ class BackupIndexEntry(Mapping[str, object]):
         if isinstance(other, BackupIndexEntry):
             return self._signature() == other._signature()
         if isinstance(other, Mapping):
-            return self.to_dict() == _thaw_json(other)
+            return self.to_dict() == thaw_json(other)
         return NotImplemented
 
     def __hash__(self) -> int:

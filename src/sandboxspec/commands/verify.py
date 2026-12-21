@@ -8,7 +8,6 @@ from collections.abc import Sequence
 
 from sandboxspec import cli
 from sandboxspec import verify as verify_service
-from sandboxspec.adapters.state_store import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +21,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     context = cli.project_context(args.project)
     report = verify_service.verify_project(context)
     print(verify_service.format_report(report))
-    timestamp = utc_now(context.state.clock)
+    timestamp = context.state.now()
     path = context.state.write_evidence(
         f"verify-{context.project.name}-{timestamp.replace(':', '')}.json",
         {

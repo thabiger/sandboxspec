@@ -1,7 +1,7 @@
-"""Pure CLI presentation helpers: plan/result rendering, printing and confirmation.
+"""Pure CLI presentation helpers: plan/report/result rendering, printing and confirmation.
 
-Safety note: plan text and prompts are redacted before display; confirmation
-errors remain entry-point concerns and never mutate state.
+Safety note: plan and report text and prompts are redacted before display;
+confirmation errors remain entry-point concerns and never mutate state.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from sandboxspec.domain.security import SecurityIssue
 from sandboxspec.domain.settings import SettingChange
 from sandboxspec.domain.templates import BootstrapPlan, TemplateChain
 from sandboxspec.domain.variables import ResolvedValue
+from sandboxspec.domain.verification import VerifyReport
 
 
 class HostIssueView(Protocol):
@@ -570,6 +571,14 @@ def format_host_apply_output(result: HostApplyResultView) -> str:
         lines.extend(f"[{issue.code}] {issue.message}" for issue in result.post_issues)
     else:
         lines.append("Host baseline assertions passed.")
+    return "\n".join(lines)
+
+
+def format_report(report: VerifyReport) -> str:
+    """Render a verification report with redacted warning lines."""
+    lines = [f"Verification report for {report.project}:"]
+    lines.extend(f"  [{check.status}] {check.name}: {check.detail}" for check in report.checks)
+    lines.extend(f"  WARNING: {redact_text(warning)}" for warning in report.warnings)
     return "\n".join(lines)
 
 

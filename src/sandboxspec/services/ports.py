@@ -201,6 +201,14 @@ Settings = StateSettings
 
 
 @runtime_checkable
+class SecretMetadataGateway(Protocol):
+    """Read-only native custom secret metadata command gateway."""
+
+    def read_secret_metadata(self) -> CommandResultView:
+        """Run the native read-only custom secret listing and return its result."""
+
+
+@runtime_checkable
 class NativeSettingsGateway(Protocol):
     """Native setting metadata and set/unset command execution gateway."""
 

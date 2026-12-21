@@ -20,6 +20,7 @@ from sandboxspec.adapters.opencode_store import OpenCodeStore
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
+from sandboxspec.adapters.sbx_secrets import SbxSecretGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain.catalog import PlatformSpec
@@ -37,6 +38,7 @@ from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
 from sandboxspec.services.project_context import ProjectContext
 from sandboxspec.services.provision_project import ProvisionProjectService
 from sandboxspec.services.reconcile_project import ReconcileProjectService
+from sandboxspec.services.verify_project import VerificationPorts, VerifyProjectService
 
 logger = logging.getLogger(__name__)
 
@@ -259,3 +261,27 @@ def build_reconcile_project_service(
     """Build the project reconciliation use case from one loaded project context."""
     resolved = ports if ports is not None else build_project_commissioning_ports(context)
     return ReconcileProjectService(resolved)
+
+
+def build_verification_ports(context: ProjectContext) -> VerificationPorts:
+    """Build native, secret-metadata, hashing and state ports for verification."""
+    runner = context.runner
+    return VerificationPorts(
+        environment=SbxEnvironmentGateway(runner),
+        settings=SbxSettingsGateway(runner),
+        policy=SbxPolicyGateway(runner),
+        guest=SbxGuestGateway(runner),
+        secrets=SbxSecretGateway(runner),
+        hasher=ConfigFileHasher(),
+        state=context.state,
+    )
+
+
+def build_verify_project_service(
+    context: ProjectContext,
+    *,
+    ports: VerificationPorts | None = None,
+) -> VerifyProjectService:
+    """Build the read-only project verification use case from a loaded project context."""
+    resolved = ports if ports is not None else build_verification_ports(context)
+    return VerifyProjectService(resolved)

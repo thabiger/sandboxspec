@@ -157,7 +157,6 @@ ban-relative-imports = "all"
 "src/sandboxspec/settings.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "S112"]
 "src/sandboxspec/state.py" = ["ANN401"]
 "src/sandboxspec/tui.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RUF001"]
-"src/sandboxspec/verify.py" = ["C901", "PLR0912", "PLR0915"]
 "tests/fake_runner.py" = ["PLR0913"]
 "tests/integration/test_cli_fake.py" = ["PLR0913", "PLR0917", "S603"]
 "tests/unit/test_config.py" = ["S104"]

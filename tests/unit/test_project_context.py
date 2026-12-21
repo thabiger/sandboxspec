@@ -825,7 +825,7 @@ def test_sources_use_shared_receipt_builder_and_no_private_project_access() -> N
         source = path.read_text(encoding="utf-8")
         assert "_receipt_safe" not in source
         assert "project_model._" not in source
-    verify_source = (_ROOT / "verify.py").read_text(encoding="utf-8")
+    verify_source = (_ROOT / "services" / "verify_project.py").read_text(encoding="utf-8")
     assert "safe_receipt_value" in verify_source
     assert "workspace_contract_record" in verify_source
 
@@ -1328,13 +1328,16 @@ def test_adapters_and_entry_helpers_accept_runner_and_state_ports() -> None:
         "sbx_environment.py",
         "sbx_guest.py",
         "sbx_policy.py",
+        "sbx_secrets.py",
         "sbx_settings.py",
     ):
         text = (_ROOT / "adapters" / name).read_text(encoding="utf-8")
         assert "CommandRunner" in text
         assert "from sandboxspec.adapters.native_runner import Runner" not in text
     assert "CommandRunner" in (_ROOT / "commands" / "connect.py").read_text(encoding="utf-8")
-    assert "CommandRunner" in (_ROOT / "verify.py").read_text(encoding="utf-8")
+    assert "StateRepository" in (_ROOT / "services" / "verify_project.py").read_text(
+        encoding="utf-8"
+    )
     assert "CommandRunner" in (_ROOT / "recovery.py").read_text(encoding="utf-8")
     assert "StateRepository" in (_ROOT / "commands" / "restore.py").read_text(encoding="utf-8")
     assert "StateRepository" in (_ROOT / "recovery.py").read_text(encoding="utf-8")

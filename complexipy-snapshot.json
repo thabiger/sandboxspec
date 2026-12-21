@@ -84,19 +84,5 @@
         "complexity": 25
       }
     ]
-  },
-  {
-    "path": "src/sandboxspec/verify.py",
-    "file_name": "verify.py",
-    "functions": [
-      {
-        "name": "_secret_warnings",
-        "complexity": 11
-      },
-      {
-        "name": "verify_project",
-        "complexity": 67
-      }
-    ]
   }
 ]
