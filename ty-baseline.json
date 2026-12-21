@@ -1,0 +1,75 @@
+{
+  "version": 0,
+  "files": {
+    "src/sandboxspec/app.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 23,
+        "endColumn": 32,
+        "lineCount": 1
+      }
+    ],
+    "src/sandboxspec/commands/connect.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 7,
+        "endColumn": 52,
+        "lineCount": 1
+      }
+    ],
+    "src/sandboxspec/config.py": [
+      {
+        "rule": "possibly-missing-submodule",
+        "startColumn": 34,
+        "endColumn": 47,
+        "lineCount": 1
+      }
+    ],
+    "src/sandboxspec/environment.py": [
+      {
+        "rule": "invalid-argument-type",
+        "startColumn": 81,
+        "endColumn": 86,
+        "lineCount": 1
+      }
+    ],
+    "src/sandboxspec/project.py": [
+      {
+        "rule": "missing-attribute",
+        "startColumn": 36,
+        "endColumn": 59,
+        "lineCount": 1
+      }
+    ],
+    "src/sandboxspec/recovery.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 11,
+        "endColumn": 23,
+        "lineCount": 1
+      }
+    ],
+    "src/sandboxspec/state.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 26,
+        "lineCount": 1
+      },
+      {
+        "rule": "deprecated",
+        "startColumn": 5,
+        "endColumn": 30,
+        "lineCount": 1
+      }
+    ],
+    "src/sandboxspec/tui.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 15,
+        "lineCount": 1
+      }
+    ]
+  }
+}

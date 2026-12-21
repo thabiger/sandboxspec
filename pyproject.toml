@@ -33,9 +33,12 @@ Issues = "https://github.com/thabiger/sandboxspec/issues"
 
 [project.optional-dependencies]
 dev = [
+  "complexipy>=9,<10",
+  "import-linter>=2.18,<3",
   "pytest>=8.3,<9",
   "pytest-cov>=6,<7",
   "ruff>=0.8,<1",
+  "ty>=1.5,<2",
 ]
 
 [project.scripts]
@@ -60,24 +63,310 @@ sandboxspec = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-q"
+addopts = ["-q", "--strict-markers", "--import-mode=importlib"]
 markers = [
   "live: opt-in tests that touch the real Mac, Docker Sandboxes, SSH or network",
 ]
 
 [tool.ruff]
+line-length = 100
 target-version = "py312"
-line-length = 120
+src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "D"]
-ignore = ["D105"]
+select = [
+  "E", "W", "F",   # pycodestyle, pyflakes
+  "I",             # import sorting
+  "N",             # PEP 8 naming
+  "UP",            # use modern syntax for the target version
+  "B",             # bugbear: likely bugs
+  "A",             # shadowing builtins
+  "C4",            # comprehensions
+  "C90",           # McCabe complexity
+  "SIM",           # simplifiable code
+  "RET",           # return statements
+  "PTH",           # pathlib over os.path
+  "PL",            # pylint (incl. too-many-* limits below)
+  "RUF",           # ruff-specific
+  "ERA",           # commented-out code
+  "T20",           # print statements
+  "S",             # security (bandit)
+  "PIE", "PERF",   # misc. simplifications, performance anti-patterns
+  "TRY",           # exception handling anti-patterns
+  "ARG",           # unused arguments
+  "FBT",           # boolean positional "flag" arguments
+  "DTZ",           # naive datetimes
+  "LOG", "G",      # logging misuse
+  "PT",            # pytest style
+  "TID",           # banned/relative imports
+  "ANN",           # missing type annotations
+  "FAST",          # FastAPI
+  "D",             # pydocstyle (project convention)
+]
+ignore = [
+  "TRY003",        # long messages in exceptions are fine for domain errors
+  "D105",          # magic methods do not need docstrings (existing convention)
+]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
-[tool.ruff.lint.per-file-ignores]
-"tests/**" = ["D"]
-
 [tool.ruff.lint.isort]
 known-first-party = ["sandboxspec"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 8
+max-returns = 4
+max-statements = 30
+max-nested-blocks = 3
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004", "ANN", "ARG", "D"]
+# Typer boolean options are CLI flags, not flag arguments in our own API.
+"**/entrypoints/cli*" = ["FBT001", "FBT002"]
+# Per-file ignores for legacy files.
+"src/sandboxspec/app.py" = ["T201"]
+"src/sandboxspec/cli.py" = ["E501", "PLC0415", "T201"]
+"src/sandboxspec/commands/apply.py" = ["E501"]
+"src/sandboxspec/commands/backup.py" = ["T201"]
+"src/sandboxspec/commands/config.py" = ["E501", "T201"]
+"src/sandboxspec/commands/connect.py" = ["ANN001", "E501", "PLR0915", "T201"]
+"src/sandboxspec/commands/discover.py" = ["ANN401", "T201"]
+"src/sandboxspec/commands/plan.py" = ["E501"]
+"src/sandboxspec/commands/platform.py" = ["ARG001", "E501", "RUF100", "T201"]
+"src/sandboxspec/commands/provision.py" = ["E501", "T201"]
+"src/sandboxspec/commands/reconcile.py" = ["E501", "T201"]
+"src/sandboxspec/commands/remove.py" = ["E501", "PLR0915", "RUF100", "T201"]
+"src/sandboxspec/commands/restore.py" = ["ANN001", "E501", "PLR0915", "RUF100", "S108", "T201"]
+"src/sandboxspec/commands/verify.py" = ["T201"]
+"src/sandboxspec/config.py" = ["ANN401", "C901", "E501", "PLR0911", "PLR0912", "PLR0915", "PLR2004"]
+"src/sandboxspec/environment.py" = ["ANN401", "C901", "E501", "I001", "PERF401", "PLR0912", "PLR0913", "PLR0915", "PLR2004"]
+"src/sandboxspec/errors.py" = ["N818"]
+"src/sandboxspec/guest.py" = ["E501", "PERF401", "PLR0915"]
+"src/sandboxspec/opencode.py" = ["ANN401", "C901", "E501", "PLR0911", "PLR0912", "PLR0913"]
+"src/sandboxspec/policy.py" = ["C901", "E501", "PERF401", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RET504"]
+"src/sandboxspec/project.py" = ["ANN401", "E501", "PLR0913", "PLR0915", "PLR2004", "TRY301"]
+"src/sandboxspec/recovery.py" = ["C901", "E501", "I001", "PERF401", "PIE810", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PTH105", "RUF100", "S108", "TRY301"]
+"src/sandboxspec/runner.py" = ["E501", "PLR0913", "S603"]
+"src/sandboxspec/scaffold.py" = ["C901", "E501", "PLR0912", "PLR0913", "PLR0915", "T201"]
+"src/sandboxspec/security.py" = ["C901", "E501", "PERF401", "PLR0912"]
+"src/sandboxspec/settings.py" = ["ANN401", "C901", "E501", "PLR0911", "PLR0912", "PLR2004", "PLR5501", "S112"]
+"src/sandboxspec/state.py" = ["ANN401", "E501", "PTH101", "PTH105", "PTH108"]
+"src/sandboxspec/tui.py" = ["C901", "E501", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RUF001"]
+"src/sandboxspec/verify.py" = ["ANN001", "C901", "E501", "PERF401", "PLR0912", "PLR0915", "RUF100"]
+"tests/fake_runner.py" = ["E501", "FBT003", "PLR0913"]
+"tests/integration/test_cli_fake.py" = ["E501", "PLR0913", "PLR0917", "S603"]
+"tests/integration/test_extensibility.py" = ["E501", "FBT003", "PLC0415", "PT018"]
+"tests/unit/test_catalog_layers.py" = ["E501", "PT018"]
+"tests/unit/test_config.py" = ["PLC0415", "PT006", "S104"]
+"tests/unit/test_environment.py" = ["E501", "PLC0415", "PT006", "S104", "S108"]
+"tests/unit/test_guest.py" = ["PT018"]
+"tests/unit/test_host_mount.py" = ["C901", "E501", "I001", "PLC0415", "PLR0911", "PLR0915", "PT006", "RUF100"]
+"tests/unit/test_opencode.py" = ["E501", "PLC0415", "PT018"]
+"tests/unit/test_packaging.py" = ["E501", "RUF043"]
+"tests/unit/test_policy.py" = ["E501", "PLC0415", "PLR0911", "PT018"]
+"tests/unit/test_project.py" = ["C901", "E501", "PLC0415", "PLR0911", "RUF100"]
+"tests/unit/test_project_inference.py" = ["E501", "RUF043"]
+"tests/unit/test_scaffold_init.py" = ["E501"]
+"tests/unit/test_security.py" = ["E501", "PLC0415", "RUF100"]
+"tests/unit/test_settings.py" = ["C901", "E501", "FBT003", "PLR0911", "PLR0912", "PT018"]
+"tests/unit/test_tui.py" = ["E501", "FBT001", "FBT003", "PLW0108"]
+"tests/unit/test_variables.py" = ["E501"]
+"tests/unit/test_workspace.py" = ["E501", "I001", "PLR0915"]
+"tests/contracts/cli_harness.py" = ["C901", "E501", "PLR0911", "PLR0912", "PLR0915", "S105"]
+"tests/contracts/test_cli_contract.py" = ["E501", "PLR0911", "PLR0915", "S105"]
+"tests/unit/test_backup_restore.py" = ["C901", "E501", "I001", "PLR0911", "PLR0912", "PLR0915", "S108"]
+"tests/unit/test_project_lifecycle.py" = ["C901", "E501", "I001", "PLR0911", "PLR0912", "PLR0915", "S105"]
+"tests/unit/test_runtime_safety.py" = ["E501", "PLR0911", "RUF043", "S105"]
+
+[tool.ruff.format]
+# Existing files with legacy formatting.
+exclude = [
+  "src/sandboxspec/cli.py",
+  "src/sandboxspec/commands/apply.py",
+  "src/sandboxspec/commands/config.py",
+  "src/sandboxspec/commands/connect.py",
+  "src/sandboxspec/commands/plan.py",
+  "src/sandboxspec/commands/platform.py",
+  "src/sandboxspec/commands/provision.py",
+  "src/sandboxspec/commands/reconcile.py",
+  "src/sandboxspec/commands/remove.py",
+  "src/sandboxspec/commands/restore.py",
+  "src/sandboxspec/config.py",
+  "src/sandboxspec/environment.py",
+  "src/sandboxspec/guest.py",
+  "src/sandboxspec/opencode.py",
+  "src/sandboxspec/policy.py",
+  "src/sandboxspec/project.py",
+  "src/sandboxspec/recovery.py",
+  "src/sandboxspec/runner.py",
+  "src/sandboxspec/scaffold.py",
+  "src/sandboxspec/security.py",
+  "src/sandboxspec/settings.py",
+  "src/sandboxspec/state.py",
+  "src/sandboxspec/tui.py",
+  "src/sandboxspec/verify.py",
+  "tests/fake_runner.py",
+  "tests/integration/test_extensibility.py",
+  "tests/unit/test_catalog_layers.py",
+  "tests/unit/test_environment.py",
+  "tests/unit/test_host_mount.py",
+  "tests/unit/test_opencode.py",
+  "tests/unit/test_packaging.py",
+  "tests/unit/test_policy.py",
+  "tests/unit/test_project.py",
+  "tests/unit/test_project_inference.py",
+  "tests/unit/test_scaffold_init.py",
+  "tests/unit/test_security.py",
+  "tests/unit/test_settings.py",
+  "tests/unit/test_tui.py",
+  "tests/unit/test_variables.py",
+  "tests/unit/test_workspace.py",
+  "tests/contracts/cli_harness.py",
+  "tests/contracts/test_cli_contract.py",
+  "tests/integration/test_cli_fake.py",
+  "tests/unit/test_backup_restore.py",
+  "tests/unit/test_project_lifecycle.py",
+  "tests/unit/test_runtime_safety.py",
+]
+
+[tool.complexipy]
+paths = ["src"]
+max-complexity-allowed = 10
+
+[tool.ty]
+baseline = "ty-baseline.json"
+
+[tool.importlinter]
+root_package = "sandboxspec"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layer boundaries: entry points do not reach adapters directly"
+type = "forbidden"
+source_modules = ["sandboxspec.app", "sandboxspec.commands", "sandboxspec.scaffold"]
+forbidden_modules = [
+  "sandboxspec.config", "sandboxspec.runner", "sandboxspec.state", "yaml", "subprocess",
+]
+ignore_imports = [
+  "sandboxspec.app -> sandboxspec.cli",
+  "sandboxspec.cli -> sandboxspec.config",
+  "sandboxspec.cli -> sandboxspec.runner",
+  "sandboxspec.cli -> sandboxspec.state",
+  "sandboxspec.commands.apply -> sandboxspec.config",
+  "sandboxspec.commands.backup -> sandboxspec.cli",
+  "sandboxspec.commands.backup -> sandboxspec.recovery",
+  "sandboxspec.commands.config -> sandboxspec.config",
+  "sandboxspec.commands.connect -> sandboxspec.guest",
+  "sandboxspec.commands.discover -> sandboxspec.runner",
+  "sandboxspec.commands.discover -> sandboxspec.state",
+  "sandboxspec.commands.init -> sandboxspec.scaffold",
+  "sandboxspec.commands.plan -> sandboxspec.config",
+  "sandboxspec.commands.platform -> sandboxspec.config",
+  "sandboxspec.commands.platform -> sandboxspec.policy",
+  "sandboxspec.commands.platform -> sandboxspec.runner",
+  "sandboxspec.commands.platform -> sandboxspec.security",
+  "sandboxspec.commands.platform -> sandboxspec.settings",
+  "sandboxspec.commands.platform -> sandboxspec.state",
+  "sandboxspec.commands.provision -> sandboxspec.project",
+  "sandboxspec.commands.remove -> sandboxspec.environment",
+  "sandboxspec.commands.remove -> sandboxspec.recovery",
+  "sandboxspec.commands.remove -> sandboxspec.state",
+  "sandboxspec.commands.restore -> sandboxspec.config",
+  "sandboxspec.commands.restore -> sandboxspec.state",
+  "sandboxspec.commands.verify -> sandboxspec.state",
+  "sandboxspec.commands.verify -> sandboxspec.verify",
+  "sandboxspec.config -> sandboxspec.guardrails",
+  "sandboxspec.config -> yaml",
+  "sandboxspec.environment -> sandboxspec.config",
+  "sandboxspec.environment -> sandboxspec.runner",
+  "sandboxspec.guardrails -> sandboxspec.runner",
+  "sandboxspec.guest -> sandboxspec.config",
+  "sandboxspec.guest -> sandboxspec.runner",
+  "sandboxspec.opencode -> sandboxspec.config",
+  "sandboxspec.opencode -> sandboxspec.runner",
+  "sandboxspec.policy -> sandboxspec.config",
+  "sandboxspec.policy -> sandboxspec.runner",
+  "sandboxspec.project -> sandboxspec.config",
+  "sandboxspec.project -> sandboxspec.runner",
+  "sandboxspec.project -> sandboxspec.state",
+  "sandboxspec.recovery -> sandboxspec.config",
+  "sandboxspec.recovery -> sandboxspec.opencode",
+  "sandboxspec.recovery -> sandboxspec.runner",
+  "sandboxspec.recovery -> sandboxspec.state",
+  "sandboxspec.runner -> subprocess",
+  "sandboxspec.scaffold -> sandboxspec.cli",
+  "sandboxspec.scaffold -> sandboxspec.config",
+  "sandboxspec.scaffold -> sandboxspec.guest",
+  "sandboxspec.scaffold -> yaml",
+  "sandboxspec.security -> sandboxspec.config",
+  "sandboxspec.security -> sandboxspec.runner",
+  "sandboxspec.settings -> sandboxspec.runner",
+  "sandboxspec.verify -> sandboxspec.runner",
+]
+
+[[tool.importlinter.contracts]]
+name = "Layer boundaries: domain and services do not import adapters or entry points"
+type = "forbidden"
+source_modules = [
+  "sandboxspec.errors", "sandboxspec.guardrails", "sandboxspec.variables", "sandboxspec.plan",
+  "sandboxspec.config", "sandboxspec.environment", "sandboxspec.guest", "sandboxspec.opencode",
+  "sandboxspec.policy", "sandboxspec.project", "sandboxspec.recovery", "sandboxspec.security",
+  "sandboxspec.settings", "sandboxspec.verify",
+]
+forbidden_modules = [
+  "sandboxspec.app", "sandboxspec.cli", "sandboxspec.commands", "sandboxspec.scaffold",
+  "sandboxspec.tui", "sandboxspec.runner", "sandboxspec.state", "yaml", "subprocess",
+]
+ignore_imports = [
+  "sandboxspec.config -> sandboxspec.guardrails",
+  "sandboxspec.config -> yaml",
+  "sandboxspec.environment -> sandboxspec.config",
+  "sandboxspec.environment -> sandboxspec.guardrails",
+  "sandboxspec.environment -> sandboxspec.runner",
+  "sandboxspec.guardrails -> sandboxspec.runner",
+  "sandboxspec.guest -> sandboxspec.config",
+  "sandboxspec.guest -> sandboxspec.runner",
+  "sandboxspec.opencode -> sandboxspec.config",
+  "sandboxspec.opencode -> sandboxspec.guest",
+  "sandboxspec.opencode -> sandboxspec.runner",
+  "sandboxspec.policy -> sandboxspec.config",
+  "sandboxspec.policy -> sandboxspec.runner",
+  "sandboxspec.project -> sandboxspec.config",
+  "sandboxspec.project -> sandboxspec.environment",
+  "sandboxspec.project -> sandboxspec.guardrails",
+  "sandboxspec.project -> sandboxspec.guest",
+  "sandboxspec.project -> sandboxspec.opencode",
+  "sandboxspec.project -> sandboxspec.policy",
+  "sandboxspec.project -> sandboxspec.runner",
+  "sandboxspec.project -> sandboxspec.security",
+  "sandboxspec.project -> sandboxspec.settings",
+  "sandboxspec.project -> sandboxspec.state",
+  "sandboxspec.recovery -> sandboxspec.config",
+  "sandboxspec.recovery -> sandboxspec.environment",
+  "sandboxspec.recovery -> sandboxspec.guest",
+  "sandboxspec.recovery -> sandboxspec.opencode",
+  "sandboxspec.recovery -> sandboxspec.runner",
+  "sandboxspec.recovery -> sandboxspec.state",
+  "sandboxspec.runner -> subprocess",
+  "sandboxspec.security -> sandboxspec.config",
+  "sandboxspec.security -> sandboxspec.policy",
+  "sandboxspec.security -> sandboxspec.runner",
+  "sandboxspec.security -> sandboxspec.settings",
+  "sandboxspec.settings -> sandboxspec.runner",
+  "sandboxspec.verify -> sandboxspec.environment",
+  "sandboxspec.verify -> sandboxspec.guest",
+  "sandboxspec.verify -> sandboxspec.opencode",
+  "sandboxspec.verify -> sandboxspec.policy",
+  "sandboxspec.verify -> sandboxspec.project",
+  "sandboxspec.verify -> sandboxspec.runner",
+  "sandboxspec.verify -> sandboxspec.security",
+  "sandboxspec.verify -> sandboxspec.settings",
+]

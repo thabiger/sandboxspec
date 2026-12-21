@@ -1,0 +1,280 @@
+[
+  {
+    "path": "src/sandboxspec/cli.py",
+    "file_name": "cli.py",
+    "functions": [
+      {
+        "name": "resolve_project_target",
+        "complexity": 12
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/commands/remove.py",
+    "file_name": "remove.py",
+    "functions": [
+      {
+        "name": "main",
+        "complexity": 14
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/config.py",
+    "file_name": "config.py",
+    "functions": [
+      {
+        "name": "load_platform",
+        "complexity": 12
+      },
+      {
+        "name": "resolve_named_config",
+        "complexity": 12
+      },
+      {
+        "name": "validate_rule",
+        "complexity": 15
+      },
+      {
+        "name": "load_secrets_catalog",
+        "complexity": 16
+      },
+      {
+        "name": "validate_native_value",
+        "complexity": 18
+      },
+      {
+        "name": "_validate_destination",
+        "complexity": 21
+      },
+      {
+        "name": "load_template",
+        "complexity": 21
+      },
+      {
+        "name": "_validate_tree",
+        "complexity": 23
+      },
+      {
+        "name": "list_named_configs",
+        "complexity": 40
+      },
+      {
+        "name": "load_project",
+        "complexity": 67
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/environment.py",
+    "file_name": "environment.py",
+    "functions": [
+      {
+        "name": "_validate_host_workspace_declaration",
+        "complexity": 14
+      },
+      {
+        "name": "collect_variables",
+        "complexity": 14
+      },
+      {
+        "name": "validate_native_environment",
+        "complexity": 14
+      },
+      {
+        "name": "_collect_port_findings",
+        "complexity": 16
+      },
+      {
+        "name": "_collect_secrets_findings",
+        "complexity": 18
+      },
+      {
+        "name": "_collect_registry_findings",
+        "complexity": 20
+      },
+      {
+        "name": "_collect_port_and_mcp_findings",
+        "complexity": 22
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/opencode.py",
+    "file_name": "opencode.py",
+    "functions": [
+      {
+        "name": "_find_local_provider_base_urls",
+        "complexity": 11
+      },
+      {
+        "name": "managed_config_matches",
+        "complexity": 22
+      },
+      {
+        "name": "compose_config",
+        "complexity": 26
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/policy.py",
+    "file_name": "policy.py",
+    "functions": [
+      {
+        "name": "NativeRule::matches",
+        "complexity": 11
+      },
+      {
+        "name": "apply_policy",
+        "complexity": 22
+      },
+      {
+        "name": "load_native_rules",
+        "complexity": 23
+      },
+      {
+        "name": "format_policy_plan",
+        "complexity": 25
+      },
+      {
+        "name": "plan_policy",
+        "complexity": 26
+      },
+      {
+        "name": "compose_profiles",
+        "complexity": 29
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/project.py",
+    "file_name": "project.py",
+    "functions": [
+      {
+        "name": "provision_plan",
+        "complexity": 11
+      },
+      {
+        "name": "reconcile",
+        "complexity": 11
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/recovery.py",
+    "file_name": "recovery.py",
+    "functions": [
+      {
+        "name": "validate_backup",
+        "complexity": 14
+      },
+      {
+        "name": "create_backup",
+        "complexity": 16
+      },
+      {
+        "name": "validate_archive",
+        "complexity": 17
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/scaffold.py",
+    "file_name": "scaffold.py",
+    "functions": [
+      {
+        "name": "main",
+        "complexity": 13
+      },
+      {
+        "name": "scaffold_project",
+        "complexity": 17
+      },
+      {
+        "name": "starter_profiles",
+        "complexity": 18
+      },
+      {
+        "name": "starter_manifest",
+        "complexity": 22
+      },
+      {
+        "name": "_interactive_selection",
+        "complexity": 100
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/security.py",
+    "file_name": "security.py",
+    "functions": [
+      {
+        "name": "_deny_covers",
+        "complexity": 17
+      },
+      {
+        "name": "check_local_only",
+        "complexity": 34
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/settings.py",
+    "file_name": "settings.py",
+    "functions": [
+      {
+        "name": "_parse_metadata",
+        "complexity": 11
+      },
+      {
+        "name": "plan_settings",
+        "complexity": 14
+      },
+      {
+        "name": "_check_desired_type",
+        "complexity": 21
+      },
+      {
+        "name": "apply_settings",
+        "complexity": 21
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/tui.py",
+    "file_name": "tui.py",
+    "functions": [
+      {
+        "name": "_visible_window",
+        "complexity": 11
+      },
+      {
+        "name": "_option_rows",
+        "complexity": 17
+      },
+      {
+        "name": "select_many",
+        "complexity": 23
+      },
+      {
+        "name": "_read_key",
+        "complexity": 25
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/verify.py",
+    "file_name": "verify.py",
+    "functions": [
+      {
+        "name": "_secret_warnings",
+        "complexity": 11
+      },
+      {
+        "name": "verify_project",
+        "complexity": 69
+      }
+    ]
+  }
+]
