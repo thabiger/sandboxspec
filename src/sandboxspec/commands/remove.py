@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from sandboxspec import cli, environment, recovery
 from sandboxspec import plan as plan_model
-from sandboxspec.errors import ConflictError, SecurityBlock
+from sandboxspec.errors import BackupError, ConflictError, SecurityBlock
 from sandboxspec.state import utc_now
 
 
@@ -39,7 +39,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 latest["path"],
                 max_uncompressed_gib=int(context.platform["backup"]["max_archive_gib"]),
             )
-        except Exception as exc:
+        except (BackupError, OSError) as exc:
             warnings.append(f"latest backup failed validation: {exc}")
         if latest.get("restore_test_status") != "passed":
             warnings.append("latest backup has not passed a restore test")

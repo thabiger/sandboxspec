@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import app, config, environment, guest, scaffold
-from sandboxspec.errors import Cancelled, ConfigError, ExitCode
+from sandboxspec import app, cli, config, environment, guest, scaffold
+from sandboxspec.errors import Cancelled, ConfigError
 
 
 def _write_yaml(path: Path, data: dict[str, Any]) -> Path:
@@ -388,7 +388,7 @@ def test_interactive_tui_cancel_writes_nothing(
 ) -> None:
     project = _project(tmp_path, marker=None, name="interactive-tui-cancel")
     _patch_raw_picker(monkeypatch, [["enter"], ["enter"], ["q"]])
-    assert app.main(["init", "--dir", str(project), "--interactive"]) == int(ExitCode.CANCELLED)
+    assert app.main(["init", "--dir", str(project), "--interactive"]) == int(cli.ExitCode.CANCELLED)
     assert not (project / ".sandbox").exists()
 
 
@@ -424,7 +424,7 @@ def test_interactive_tui_uses_flag_defaults(
 def test_interactive_requires_tty(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     project = _project(tmp_path, marker=None, name="non-tty-project")
     monkeypatch.setattr(scaffold, "_interactive_available", lambda: False)
-    assert app.main(["init", "--dir", str(project), "--interactive"]) == int(ExitCode.CANCELLED)
+    assert app.main(["init", "--dir", str(project), "--interactive"]) == int(cli.ExitCode.CANCELLED)
     captured = capsys.readouterr()
     assert "requires a TTY" in captured.err
     assert not (project / ".sandbox").exists()

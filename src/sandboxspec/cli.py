@@ -6,6 +6,7 @@ import sys
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import IntEnum
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,43 @@ from typing import Any
 from sandboxspec import config
 from sandboxspec import plan as plan_model
 from sandboxspec import project as project_model
-from sandboxspec.errors import AppError, Cancelled, ConfigError, ExitCode
+from sandboxspec.errors import (
+    AppError,
+    BackupError,
+    Cancelled,
+    CapabilityError,
+    ConfigError,
+    ConflictError,
+    RuntimeFailure,
+    SecurityBlock,
+)
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import StateStore
+
+
+class ExitCode(IntEnum):
+    """Stable process exit codes shared by all CLI entry points."""
+
+    SUCCESS = 0
+    INVALID_CONFIG = 2
+    MISSING_CAPABILITY = 3
+    SECURITY_BLOCK = 4
+    CONFLICT_OR_DRIFT = 5
+    RUNTIME_FAILURE = 6
+    BACKUP_FAILURE = 7
+    CANCELLED = 8
+
+
+_ERROR_EXIT_CODE_BY_TYPE: dict[type[AppError], ExitCode] = {
+    ConfigError: ExitCode.INVALID_CONFIG,
+    CapabilityError: ExitCode.MISSING_CAPABILITY,
+    SecurityBlock: ExitCode.SECURITY_BLOCK,
+    ConflictError: ExitCode.CONFLICT_OR_DRIFT,
+    RuntimeFailure: ExitCode.RUNTIME_FAILURE,
+    BackupError: ExitCode.BACKUP_FAILURE,
+    Cancelled: ExitCode.CANCELLED,
+    AppError: ExitCode.RUNTIME_FAILURE,
+}
 
 
 @dataclass(frozen=True)
@@ -181,6 +216,29 @@ def settings_bound[**P, R](function: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
+def exit_code_for(error: AppError) -> int:
+    """Return the stable CLI exit code for a domain error.
+
+    Explicit legacy ``exit_code=`` overrides win for the CLI contract;
+    otherwise the most specific registered type in the error's MRO selects the
+    code, preserving subclass inheritance.
+
+    Args:
+        error: Domain error raised by a command or use case.
+
+    Returns:
+        Process exit code for the CLI edge.
+    """
+    override = getattr(error, "_exit_code_override", None)
+    if override is not None:
+        return int(override)
+    for error_type in type(error).__mro__:
+        code = _ERROR_EXIT_CODE_BY_TYPE.get(error_type)
+        if code is not None:
+            return int(code)
+    return int(ExitCode.RUNTIME_FAILURE)
+
+
 def run_cli(main: Callable[[Sequence[str] | None], int], argv: Sequence[str] | None = None) -> int:
     """Run a CLI entry point inside one settings snapshot and map AppError codes."""
     try:
@@ -188,7 +246,7 @@ def run_cli(main: Callable[[Sequence[str] | None], int], argv: Sequence[str] | N
             return int(main(list(argv) if argv is not None else None))
     except AppError as exc:
         print(f"error: {redact_text(str(exc))}", file=sys.stderr)
-        return int(exc.exit_code)
+        return exit_code_for(exc)
     except KeyboardInterrupt:
         print("cancelled", file=sys.stderr)
         return int(ExitCode.CANCELLED)

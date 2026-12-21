@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
+from sandboxspec.errors import AppError, CapabilityError, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.runner import Runner, display_argv, redact_text
 
 TRUE_TEXT = "true"
@@ -101,7 +101,7 @@ def load_metadata(runner: Runner, extra_keys: Sequence[str] = ()) -> dict[str, S
             continue
         try:
             metadata[key] = get_metadata(runner, key)
-        except Exception:
+        except AppError:
             # Missing keys remain missing; callers turn that into an explicit
             # capability/security issue rather than guessing a type or default.
             continue

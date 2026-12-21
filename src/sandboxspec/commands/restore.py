@@ -10,7 +10,7 @@ from typing import Any
 from sandboxspec import cli, config, environment, guest, policy, recovery
 from sandboxspec import plan as plan_model
 from sandboxspec import project as project_model
-from sandboxspec.errors import Cancelled, ConflictError, SecurityBlock
+from sandboxspec.errors import AppError, Cancelled, ConflictError, SecurityBlock
 from sandboxspec.state import StateStore, utc_now
 
 
@@ -85,7 +85,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             runner=cli.build_runner(),
             project_root=target.project_root,
         )
-    except Exception as exc:
+    except AppError as exc:
         raise ConflictError(
             f"target project composition does not exist or is invalid: {target_project_name}; "
             "create projects/<name>.yaml or .sandbox/sandbox.yaml explicitly first"

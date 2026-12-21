@@ -8,7 +8,7 @@ from typing import Any
 
 from sandboxspec import cli, config, policy, security, settings
 from sandboxspec import plan as plan_model
-from sandboxspec.errors import SecurityBlock
+from sandboxspec.errors import AppError
 from sandboxspec.runner import Runner
 from sandboxspec.state import StateStore, utc_now
 
@@ -16,7 +16,7 @@ from sandboxspec.state import StateStore, utc_now
 def _host_policy_issues(runner: Runner) -> list[security.SecurityIssue]:
     try:
         rules = policy.load_native_rules(runner)
-    except Exception as exc:
+    except AppError as exc:
         return [security.SecurityIssue("S04", f"could not inspect native policy: {exc}")]
     for rule in rules:
         if (
@@ -95,7 +95,7 @@ def main_check(argv: Sequence[str] | None = None) -> int:
     if issues:
         for issue in issues:
             print(f"[{issue.code}] {issue.message}")
-        return int(SecurityBlock.exit_code)
+        return int(cli.ExitCode.SECURITY_BLOCK)
     print("Host baseline checks passed.")
     return 0
 
@@ -158,7 +158,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     if post_issues:
         for issue in post_issues:
             print(f"[{issue.code}] {issue.message}")
-        return int(SecurityBlock.exit_code)
+        return int(cli.ExitCode.SECURITY_BLOCK)
     print("Host baseline assertions passed.")
     return 0
 

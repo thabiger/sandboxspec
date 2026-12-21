@@ -15,8 +15,9 @@ from typing import Any
 import pytest
 
 from sandboxspec import cli, config, environment, recovery, scaffold
+from sandboxspec import project as project_model
 from sandboxspec.commands import restore as restore_command
-from sandboxspec.errors import BackupError, Cancelled, ConflictError, SecurityBlock
+from sandboxspec.errors import BackupError, Cancelled, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.state import BackupIndex, StateStore
 from tests.fake_runner import (
     FakeRunner,
@@ -773,6 +774,30 @@ def test_restore_refuses_host_skipped_same_name_and_missing_index(
 
     with pytest.raises(ConflictError, match="backup is not in the local index"):
         restore_command.main(["--backup", "missing-backup"])
+
+
+def test_restore_wraps_target_context_domain_error_with_cause(
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_state: Path,
+) -> None:
+    state = StateStore(isolated_state)
+    backup_id = "demo-backup-1"
+    _seed_backup(state, backup_id=backup_id)
+    target_dir = _restore_target(repo_root, tmp_path, "restore-target")
+    monkeypatch.chdir(target_dir)
+    cause = ConfigError("invalid target composition")
+
+    def fail_load_context(*_args: Any, **_kwargs: Any) -> Any:
+        raise cause
+
+    monkeypatch.setattr(project_model, "load_context", fail_load_context)
+    with pytest.raises(
+        ConflictError, match="target project composition does not exist or is invalid"
+    ) as exc_info:
+        restore_command.main(["--backup", backup_id])
+    assert exc_info.value.__cause__ is cause
 
 
 def test_restore_refuses_existing_target_sandbox(

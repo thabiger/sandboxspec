@@ -19,7 +19,7 @@ from sandboxspec.environment import (
     assert_workspace_contract,
     inspect_sandbox,
 )
-from sandboxspec.errors import BackupError, ConflictError, SecurityBlock
+from sandboxspec.errors import AppError, BackupError, ConflictError, SecurityBlock
 from sandboxspec.guest import run_guest
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import (
@@ -113,7 +113,7 @@ def plan_backup(
             sessions = len(
                 opencode.list_sessions(runner, project["name"], project["workspace"]["directory"])
             )
-        except Exception as exc:
+        except AppError as exc:
             warnings.append(f"session listing failed: {exc}")
     free = _disk_free_gib(state.root)
     if free < MIN_STAGING_FREE_GIB:

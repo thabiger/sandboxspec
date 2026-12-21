@@ -60,6 +60,12 @@ def test_metadata_parse_and_types() -> None:
     assert metadata["ssh.agentForwardingEnabled"].requires_restart is True
 
 
+def test_missing_hidden_setting_metadata_is_skipped() -> None:
+    state = SettingsState()
+    metadata = settings.load_metadata(FakeRunner(state.handler), ["hidden.missing"])
+    assert "hidden.missing" not in metadata
+
+
 def test_serialize_native_types() -> None:
     metadata = settings.load_metadata(FakeRunner(SettingsState().handler))
     assert settings.serialize_value(metadata["ssh.autoCreate"], value=False) == "false"

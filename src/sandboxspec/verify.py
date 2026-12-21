@@ -8,6 +8,7 @@ from typing import Any
 
 from sandboxspec import environment, guest, opencode, policy, security, settings
 from sandboxspec import project as project_model
+from sandboxspec.errors import AppError
 from sandboxspec.runner import Runner, redact_text
 
 
@@ -121,7 +122,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 f"warn mode accepts {len(inspection_warnings)} inspection finding(s); see warnings"
             )
         report.add("workspace contract and loopback", "PASS", detail)
-    except Exception as exc:
+    except AppError as exc:
         report.add("workspace contract and loopback", "FAIL", redact_text(str(exc)))
     try:
         metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
@@ -134,7 +135,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("host baseline", "PASS", "mandatory effective settings satisfied")
-    except Exception as exc:
+    except AppError as exc:
         report.add("host baseline", "FAIL", redact_text(str(exc)))
     try:
         native = policy.load_native_rules(context.runner)
@@ -186,7 +187,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("policy ownership", "PASS", "all effective managed rules are recorded")
-    except Exception as exc:
+    except AppError as exc:
         report.add("network policy", "FAIL", redact_text(str(exc)))
     if context.receipt is None:
         report.add("ownership receipt", "FAIL", "no receipt; identity cannot be established")

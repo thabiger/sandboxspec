@@ -29,7 +29,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         },
     )
     print(f"Evidence: {path}")
-    return 5 if report.failed else 0
+    return int(cli.ExitCode.CONFLICT_OR_DRIFT) if report.failed else 0
 
 
 if __name__ == "__main__":

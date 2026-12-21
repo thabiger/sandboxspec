@@ -57,7 +57,7 @@ def _dispatch(argv: Sequence[str] | None = None) -> int:
     if target is None:
         print(f"error: unknown command: {command}", file=sys.stderr)
         print(USAGE.rstrip(), file=sys.stderr)
-        return 2
+        return int(cli.ExitCode.INVALID_CONFIG)
     module_name, function_name = target
     module = __import__(module_name, fromlist=[function_name])
     return int(getattr(module, function_name)(rest))
