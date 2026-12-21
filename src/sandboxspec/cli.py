@@ -14,6 +14,7 @@ from pathlib import Path
 from sandboxspec import config
 from sandboxspec import project as project_model
 from sandboxspec.adapters import catalog_repository
+from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain import values
 from sandboxspec.domain.catalog import PlatformSpec
@@ -29,7 +30,6 @@ from sandboxspec.domain.errors import (
 )
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.runner import Runner
-from sandboxspec.state import StateStore
 
 _STDERR_HANDLER_NAME = "sandboxspec-stderr"
 

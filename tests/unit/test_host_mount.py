@@ -417,7 +417,10 @@ def test_host_provision_plan_receipt_recreation_and_workspace_init(
     assert not any(
         "workspace mount contract" in reason for reason in project.recreation_reasons(reloaded)
     )
-    reloaded.receipt["workspace"] = {"mount": "host", "directory": str(tmp_path / "other")}
+    assert reloaded.receipt is not None
+    reloaded.receipt = reloaded.receipt.with_updates(
+        workspace={"mount": "host", "directory": str(tmp_path / "other")}
+    )
     assert any(
         "workspace mount contract changed" in reason
         for reason in project.recreation_reasons(reloaded)

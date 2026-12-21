@@ -8,7 +8,7 @@ from collections.abc import Sequence
 
 from sandboxspec import cli
 from sandboxspec import verify as verify_service
-from sandboxspec.state import utc_now
+from sandboxspec.adapters.state_store import utc_now
 
 logger = logging.getLogger(__name__)
 

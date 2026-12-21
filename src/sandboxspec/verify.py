@@ -4,17 +4,37 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from sandboxspec import environment, guest, opencode, policy, security, settings
 from sandboxspec import project as project_model
 from sandboxspec.domain.errors import AppError
-from sandboxspec.domain.project import ProjectSpec
+from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.runner import Runner
 
 logger = logging.getLogger(__name__)
+
+
+def _plain(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _plain(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(child) for child in value]
+    return value
+
+
+def _receipt_mode(receipt: Receipt) -> str | None:
+    if "security_mode" in receipt:
+        return receipt.security_mode
+    return "enforced"
+
+
+def _receipt_hashes(receipt: Receipt) -> Mapping[str, object]:
+    recorded = receipt.config_hashes if "config_hashes" in receipt else {}
+    return cast("Mapping[str, object]", recorded)
 
 
 @dataclass
@@ -110,7 +130,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         inspection_warnings = environment.assert_project_identity(
             sandbox,
             context.project,
-            expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+            expected_id=project_model.receipt_sandbox_id(context.receipt),
             mode=context.mode,
         )
         for finding in inspection_warnings:
@@ -197,7 +217,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         expected_owned = policy.matching_owned_rule_ids(
             native, context.composed, context.project.name
         )
-        receipt_owned = set((context.receipt or {}).get("policy", {}).get("owned_rule_ids", []))
+        receipt_owned = set(project_model.receipt_owned_rule_ids(context.receipt))
         missing_owned = [rule_id for rule_id in expected_owned if rule_id not in receipt_owned]
         if missing_owned:
             report.add(
@@ -218,7 +238,8 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     if context.receipt is None:
         report.add("ownership receipt", "FAIL", "no receipt; identity cannot be established")
     else:
-        recorded_source = context.receipt.get("source")
+        receipt = context.receipt
+        recorded_source = receipt.source
         current_source = project_model.project_source(context)
         if recorded_source is None:
             report.add("project provenance", "SKIP", "receipt predates project provenance tracking")
@@ -226,7 +247,8 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             report.add(
                 "project provenance",
                 "FAIL",
-                f"receipt source {recorded_source!r} differs from current {current_source!r}",
+                f"receipt source {_plain(recorded_source)!r} differs from current "
+                f"{current_source!r}",
             )
         else:
             report.add(
@@ -234,7 +256,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 "PASS",
                 f"{current_source['layout']} configuration at {current_source['project_root']}",
             )
-        receipt_mode = context.receipt.get("security_mode", "enforced")
+        receipt_mode = _receipt_mode(receipt)
         if receipt_mode != context.mode:
             report.add(
                 "security mode",
@@ -248,7 +270,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             "mount": context.project.workspace.mount,
             "directory": context.project.workspace.directory,
         }
-        receipt_workspace = context.receipt.get("workspace")
+        receipt_workspace = receipt.workspace
         if receipt_workspace is None:
             if current_workspace["mount"] == "host":
                 report.add(
@@ -264,7 +286,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             report.add(
                 "workspace contract",
                 "FAIL",
-                f"receipt workspace {receipt_workspace!r} differs from current "
+                f"receipt workspace {_plain(receipt_workspace)!r} differs from current "
                 f"{current_workspace!r}",
             )
         else:
@@ -274,19 +296,19 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 f"{current_workspace['mount']} workspace at {current_workspace['directory']}",
             )
         declared = environment.declared_kits(context.files)
-        receipt_kits = context.receipt.get("kits")
+        receipt_kits = receipt.kits
         if receipt_kits is None:
             report.add(
                 "declared kits",
                 "SKIP",
                 "receipt predates kit tracking; environment file hash still applies",
             )
-        elif receipt_kits != project_model._receipt_safe(declared):
+        elif _plain(receipt_kits) != project_model._receipt_safe(declared):
             report.add("declared kits", "FAIL", "declared kits differ from the receipt")
         else:
             rendered = json.dumps(declared, sort_keys=True) if declared else "none"
             report.add("declared kits", "PASS", redact_text(rendered))
-        hashes = context.receipt.get("config_hashes", {})
+        hashes = _receipt_hashes(receipt)
         current_hashes = project_model.config_hashes(context)
         if hashes.get("project") != current_hashes["project"]:
             report.add("configuration drift", "FAIL", "project composition file hash changed")

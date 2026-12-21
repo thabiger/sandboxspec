@@ -6,22 +6,21 @@ import argparse
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 from sandboxspec import cli, environment, guest, policy, recovery
 from sandboxspec import project as project_model
+from sandboxspec.adapters.state_store import BackupIndex, StateStore
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
-from sandboxspec.state import StateStore
+from sandboxspec.domain.project import BackupIndexEntry, Receipt
 
 logger = logging.getLogger(__name__)
 
 
-def _backup_entry(state: StateStore, backup_id: str) -> dict[str, Any]:
-    entries = recovery.BackupIndex(state).load()
-    for entry in entries:
-        if entry.get("backup_id") == backup_id:
-            return entry
+def _backup_entry(state: StateStore, backup_id: str) -> BackupIndexEntry:
+    entry = BackupIndex(state).find(backup_id)
+    if entry is not None:
+        return entry
     raise ConflictError(f"backup is not in the local index: {backup_id}")
 
 
@@ -70,7 +69,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     state = cli.build_state()
     entry = _backup_entry(state, args.backup)
     manifest = recovery.validate_backup(
-        entry["path"], max_uncompressed_gib=int(platform.backup.max_archive_gib)
+        entry.path, max_uncompressed_gib=int(platform.backup.max_archive_gib)
     )
     if manifest.get("workspace_backup") == "host-skipped":
         raise SecurityBlock(
@@ -118,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"Source project: {manifest.get('project')}",
         f"Target project: {target_project_name}",
         f"Target workspace: {target_context.project.workspace.directory}",
-        f"Archive: {entry['path']}/backup.tar.gz",
+        f"Archive: {entry.path}/backup.tar.gz",
         "Native target environment plan:",
         native_output or "(no output)",
         "",
@@ -167,33 +166,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         project_model.deploy_config(target_context)
         _extract_restore(
             target_context,
-            Path(entry["path"]) / "backup.tar.gz",
-            Path(entry["path"]) / "sessions" if manifest.get("sessions", {}).get("count") else None,
+            Path(entry.path) / "backup.tar.gz",
+            Path(entry.path) / "sessions" if manifest.get("sessions", {}).get("count") else None,
         )
         warnings = [*target_context.warnings, *creation_warnings, *inspection_warnings]
-        receipt = {
-            "schema_version": 1,
-            "project": target_project_name,
-            "status": "restored-unverified",
-            "updated_at": target_context.state.now(),
-            "security_mode": target_context.mode,
-            "workspace": project_model._workspace_contract(target_context),
-            "source": project_model.project_source(target_context),
-            "config_hashes": project_model.config_hashes(target_context),
-            "kits": project_model._receipt_kits(target_context),
-            "accepted_warnings": project_model._receipt_warnings(warnings),
-            "sandbox": {"name": target_project_name, "id": info.id},
-            "restore": {
+        receipt = Receipt(
+            schema_version=1,
+            project=target_project_name,
+            status="restored-unverified",
+            updated_at=target_context.state.now(),
+            security_mode=target_context.mode,
+            workspace=project_model._workspace_contract(target_context),
+            source=project_model.project_source(target_context),
+            config_hashes=project_model.config_hashes(target_context),
+            kits=tuple(project_model._receipt_kits(target_context)),
+            accepted_warnings=tuple(project_model._receipt_warnings(warnings)),
+            sandbox={"name": target_project_name, "id": info.id},
+            restore={
                 "backup_id": args.backup,
                 "source_project": manifest.get("project"),
                 "archive_sha256": manifest.get("archive", {}).get("sha256"),
                 "session_count": manifest.get("sessions", {}).get("count"),
             },
-            "notes": [
+            notes=(
                 "Application tests and GUI checks remain required before declaring "
-                "recovery verified."
-            ],
-        }
+                "recovery verified.",
+            ),
+        )
         target_context.state.write_receipt(target_project_name, receipt)
         target_context.state.journal(
             "restore.complete",

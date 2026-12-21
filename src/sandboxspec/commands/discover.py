@@ -9,10 +9,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from sandboxspec import cli
+from sandboxspec.adapters.state_store import StateStore, utc_now
 from sandboxspec.domain.errors import CapabilityError
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.runner import CommandResult, Runner, display_argv
-from sandboxspec.state import StateStore, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ def discover(runner: Runner, *, state: StateStore | None = None) -> dict[str, An
         if parsed is not None:
             record["parsed"] = _redact_json(parsed)
         records.append(record)
-    timestamp = state.now() if state is not None else utc_now()
+    timestamp = state.now() if state is not None else utc_now(cli.current_settings().clock)
     return {"at": timestamp, "read_only": True, "commands": records}
 
 

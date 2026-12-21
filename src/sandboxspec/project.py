@@ -11,23 +11,24 @@ import dataclasses
 import json
 import logging
 import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 from sandboxspec import config, environment, guest, opencode, policy, security, settings
 from sandboxspec.adapters import catalog_repository, config_files
+from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain import values, variables
 from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
 from sandboxspec.domain.guardrails import GuardrailFinding
-from sandboxspec.domain.project import ProjectSpec
+from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.variables import ResolvedValue
 from sandboxspec.runner import Runner
-from sandboxspec.state import StateStore
 
 MIN_FREE_DISK_GIB = 5
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ class ProjectContext:
     secrets_catalog: SecretCatalog
     opencode_config: dict[str, Any]
     security_issues: list[security.SecurityIssue]
-    receipt: dict[str, Any] | None
+    receipt: Receipt | None
     project_root: Path | None = None
     mode: str = "enforced"
     warnings: list[GuardrailFinding] = field(default_factory=list)
@@ -158,8 +159,8 @@ def load_context(
     issues = security.check_composition_security(project, composed, secrets_catalog=secrets_catalog)
     receipt = state.read_receipt(project.name)
     source = _source_for(root, project_root)
-    recorded = (receipt or {}).get("source")
-    if isinstance(recorded, dict) and recorded.get("project_root") != source["project_root"]:
+    recorded = receipt.source if receipt is not None else None
+    if isinstance(recorded, Mapping) and recorded.get("project_root") != source["project_root"]:
         raise ConflictError(
             f"project name {project.name!r} is already recorded for another project root: "
             f"{recorded.get('project_root')}; choose a different project name"
@@ -246,7 +247,7 @@ def policy_plan(
 ) -> policy.PolicyPlan:
     """Build a policy plan using optional preloaded native rules."""
     rules = native if native is not None else native_rules(context)
-    owned = (context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])
+    owned = receipt_owned_rule_ids(context.receipt)
     return policy.plan_policy(
         sandbox=context.project.name,
         desired=context.composed,
@@ -319,6 +320,26 @@ def _format_workspace_contract(context: ProjectContext) -> list[str]:
             "backups skip source and restore is unavailable",
         ]
     return [f"Workspace mount: mountless ({workspace.directory})"]
+
+
+def receipt_sandbox_id(receipt: Receipt | None) -> str | None:
+    """Return the recorded sandbox ID from a typed receipt, if present."""
+    if not receipt:
+        return None
+    sandbox = cast("Mapping[str, object]", receipt.sandbox if "sandbox" in receipt else {})
+    value = sandbox.get("id")
+    return value if isinstance(value, str) else None
+
+
+def receipt_owned_rule_ids(receipt: Receipt | None) -> list[str]:
+    """Return recorded owned rule IDs from a typed receipt, if present."""
+    if not receipt:
+        return []
+    policy_block = cast("Mapping[str, object]", receipt.policy if "policy" in receipt else {})
+    owned = policy_block.get("owned_rule_ids", [])
+    if isinstance(owned, (list, tuple)):
+        return list(owned)
+    return cast("list[str]", owned)
 
 
 def _receipt_safe(value: Any) -> Any:
@@ -466,32 +487,57 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
     return plan
 
 
+def _receipt_hashes(receipt: Receipt | None) -> Mapping[str, object]:
+    if not receipt:
+        return {}
+    hashes = receipt.config_hashes if "config_hashes" in receipt else {}
+    return hashes if isinstance(hashes, Mapping) else cast("Mapping[str, object]", hashes)
+
+
+def _environment_layers_changed(context: ProjectContext) -> bool:
+    env_hashes = {env.reference: env.sha256 for env in context.files}
+    return _receipt_hashes(context.receipt).get("environment") != env_hashes
+
+
+def _inference_changed(context: ProjectContext) -> bool:
+    recorded = context.receipt.inference if context.receipt else None
+    return recorded != context.project.inference.to_dict()
+
+
+def _connection_changed(context: ProjectContext) -> bool:
+    recorded = context.receipt.connection if context.receipt else None
+    expected = {
+        "strategy": context.project.opencode.connection,
+        "host_port": context.project.opencode.host_port,
+    }
+    return recorded != expected
+
+
+def _workspace_contract_changed(context: ProjectContext) -> bool:
+    if not context.receipt:
+        return False
+    expected = _workspace_contract(context)
+    recorded = context.receipt.workspace
+    if recorded is not None:
+        return recorded != expected
+    return bool(expected["mount"] == "host")
+
+
 def recreation_reasons(context: ProjectContext) -> list[str]:
     """Return reasons the project requires recreation or migration."""
     reasons: list[str] = []
-    receipt = context.receipt or {}
-    hashes = receipt.get("config_hashes", {})
-    env_hashes = {env.reference: env.sha256 for env in context.files}
-    if hashes.get("environment") != env_hashes:
+    if _environment_layers_changed(context):
         reasons.append("native environment layers changed (creation-time options or ports)")
-    if not receipt:
+    if not context.receipt:
         reasons.append("no ownership receipt exists for this sandbox")
-    if receipt.get("inference") != context.project.inference.to_dict():
+    if _inference_changed(context):
         reasons.append(
             "inference configuration changed; review policy and recreate if credential "
             "scope changed"
         )
-    if receipt.get("connection") != {
-        "strategy": context.project.opencode.connection,
-        "host_port": context.project.opencode.host_port,
-    }:
+    if _connection_changed(context):
         reasons.append("OpenCode connection strategy or host port changed")
-    expected_workspace = _workspace_contract(context)
-    recorded_workspace = receipt.get("workspace")
-    if receipt and (
-        (recorded_workspace is not None and recorded_workspace != expected_workspace)
-        or (recorded_workspace is None and expected_workspace["mount"] == "host")
-    ):
+    if _workspace_contract_changed(context):
         reasons.append("workspace mount contract changed (creation-time option)")
     return reasons
 
@@ -502,7 +548,7 @@ def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]
     inspection_warnings = environment.assert_project_identity(
         info,
         context.project,
-        expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+        expected_id=receipt_sandbox_id(context.receipt),
         mode=context.mode,
     )
     warnings = [*context.warnings, *inspection_warnings]
@@ -637,48 +683,48 @@ def write_receipt(
     """Persist project intent, identity, ownership, kits, mode and config hashes."""
     hashes = config_hashes(context)
     accepted_warnings = context.warnings if warnings is None else warnings
-    receipt = {
-        "schema_version": 1,
-        "project": context.project.name,
-        "status": status,
-        "updated_at": context.state.now(),
-        "security_mode": context.mode,
-        "workspace": _workspace_contract(context),
-        "source": project_source(context),
-        "kits": _receipt_kits(context),
-        "accepted_warnings": _receipt_warnings(accepted_warnings),
-        "config_hashes": hashes,
-        "sandbox": {"name": context.project.name, "id": sandbox_id},
-        "policy": {
+    receipt = Receipt(
+        schema_version=1,
+        project=context.project.name,
+        status=status,
+        updated_at=context.state.now(),
+        security_mode=context.mode,
+        workspace=_workspace_contract(context),
+        source=project_source(context),
+        kits=tuple(_receipt_kits(context)),
+        accepted_warnings=tuple(_receipt_warnings(accepted_warnings)),
+        config_hashes=hashes,
+        sandbox={"name": context.project.name, "id": sandbox_id},
+        policy={
             "owned_rule_ids": sorted(
                 {
-                    *((context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])),
+                    *receipt_owned_rule_ids(context.receipt),
                     *(policy_result.added_rule_ids if policy_result else []),
                     *adopted_rule_ids,
                 }
             ),
             "revoked_rule_ids": policy_result.revoked_rule_ids if policy_result else [],
         },
-        "template": {
+        template={
             "name": context.project.template,
             "order": context.template.order,
             "packages": context.template.packages,
             "checks": bootstrap.checks if bootstrap else [],
         },
-        "opencode": {
+        opencode={
             "files": list(context.project.opencode.files),
             "connection": context.project.opencode.connection,
         },
-        "connection": {
+        connection={
             "strategy": context.project.opencode.connection,
             "host_port": context.project.opencode.host_port,
         },
-        "inference": context.project.inference.to_dict(),
-        "notes": [
+        inference=context.project.inference.to_dict(),
+        notes=(
             "Native state is authoritative; this receipt records declared intent and "
             "ownership only.",
-        ],
-    }
+        ),
+    )
     context.state.write_receipt(context.project.name, receipt)
     logger.info(
         "wrote receipt: project=%s status=%s sandbox_id=%s",
@@ -853,7 +899,7 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
         inspection_warnings = environment.assert_project_identity(
             info,
             context.project,
-            expected_id=(context.receipt or {}).get("sandbox", {}).get("id"),
+            expected_id=receipt_sandbox_id(context.receipt),
             mode=context.mode,
         )
         warnings = [*context.warnings, *inspection_warnings]
@@ -884,36 +930,34 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
         adopted = policy.matching_owned_rule_ids(
             native_after, context.composed, context.project.name
         )
-        receipt = dict(context.receipt or {})
-        receipt.update(
-            {
-                "schema_version": 1,
-                "project": context.project.name,
-                "status": "reconciled",
-                "updated_at": context.state.now(),
-                "security_mode": context.mode,
-                "workspace": _workspace_contract(context),
-                "source": project_source(context),
-                "kits": _receipt_kits(context),
-                "accepted_warnings": _receipt_warnings(warnings),
-                "config_hashes": config_hashes(context),
-                "policy": {
-                    "owned_rule_ids": sorted(
-                        {
-                            *((context.receipt or {}).get("policy", {}).get("owned_rule_ids", [])),
-                            *(policy_result.added_rule_ids if policy_result else []),
-                            *adopted,
-                        }
-                        - set(policy_result.revoked_rule_ids if policy_result else [])
-                    )
-                },
-                "template": {
-                    "name": context.project.template,
-                    "order": context.template.order,
-                    "packages": context.template.packages,
-                    "checks": bootstrap.checks,
-                },
-            }
+        base_receipt = context.receipt if context.receipt is not None else Receipt.from_dict({})
+        receipt = base_receipt.with_updates(
+            schema_version=1,
+            project=context.project.name,
+            status="reconciled",
+            updated_at=context.state.now(),
+            security_mode=context.mode,
+            workspace=_workspace_contract(context),
+            source=project_source(context),
+            kits=tuple(_receipt_kits(context)),
+            accepted_warnings=tuple(_receipt_warnings(warnings)),
+            config_hashes=config_hashes(context),
+            policy={
+                "owned_rule_ids": sorted(
+                    {
+                        *receipt_owned_rule_ids(context.receipt),
+                        *(policy_result.added_rule_ids if policy_result else []),
+                        *adopted,
+                    }
+                    - set(policy_result.revoked_rule_ids if policy_result else [])
+                )
+            },
+            template={
+                "name": context.project.template,
+                "order": context.template.order,
+                "packages": context.template.packages,
+                "checks": bootstrap.checks,
+            },
         )
         context.state.write_receipt(context.project.name, receipt)
         context.state.journal("reconcile.complete", {"project": context.project.name})

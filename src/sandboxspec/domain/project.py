@@ -8,8 +8,11 @@ adapter boundary; models use the stdlib URL parser directly for validation.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
+from typing import cast
 from urllib.parse import urlparse
 
 from sandboxspec.domain import values, variables
@@ -414,3 +417,395 @@ class ProjectSpec:
             "backup": self.backup.to_dict(),
             "security": self.security.to_dict(),
         }
+
+
+RECEIPT_SCHEMA = 1
+BACKUP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+_RECEIPT_PROJECT_RE = re.compile(r"[a-z][a-z0-9-]{0,46}[a-z0-9]?")
+_RECEIPT_FIELD_ORDER = (
+    "schema_version",
+    "project",
+    "status",
+    "updated_at",
+    "security_mode",
+    "workspace",
+    "source",
+    "kits",
+    "accepted_warnings",
+    "config_hashes",
+    "sandbox",
+    "policy",
+    "template",
+    "opencode",
+    "connection",
+    "inference",
+    "notes",
+    "last_backup",
+    "restore",
+    "removed_at",
+)
+_RECEIPT_FROZEN_FIELDS = (
+    "workspace",
+    "source",
+    "kits",
+    "accepted_warnings",
+    "config_hashes",
+    "sandbox",
+    "policy",
+    "template",
+    "opencode",
+    "connection",
+    "inference",
+    "notes",
+    "last_backup",
+    "restore",
+)
+_RECEIPT_DEFAULTS: dict[str, object] = {
+    "schema_version": RECEIPT_SCHEMA,
+    "project": "",
+    "status": "",
+    "updated_at": None,
+    "security_mode": None,
+    "workspace": None,
+    "source": None,
+    "kits": None,
+    "accepted_warnings": None,
+    "config_hashes": None,
+    "sandbox": None,
+    "policy": None,
+    "template": None,
+    "opencode": None,
+    "connection": None,
+    "inference": None,
+    "notes": None,
+    "last_backup": None,
+    "restore": None,
+    "removed_at": None,
+}
+_BACKUP_ENTRY_REQUIRED = ("backup_id", "project", "path", "created_at", "complete")
+_BACKUP_ENTRY_FIELD_ORDER = (*_BACKUP_ENTRY_REQUIRED, "restore_test_status")
+
+
+def validate_backup_id(value: str) -> str:
+    """Validate a backup ID suitable for a state directory."""
+    if not isinstance(value, str) or not BACKUP_ID_RE.fullmatch(value):
+        raise ConfigError(f"invalid backup id: {value!r}")
+    return value
+
+
+def validate_receipt_project(project: str) -> str:
+    """Validate the project name used in a receipt filename."""
+    if not isinstance(project, str) or not _RECEIPT_PROJECT_RE.fullmatch(project):
+        raise ConfigError(f"invalid project name for receipt: {project!r}")
+    return project
+
+
+def _freeze_json(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze_json(child) for key, child in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_json(child) for child in value)
+    return value
+
+
+def _thaw_json(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _thaw_json(child) for key, child in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw_json(child) for child in value]
+    return value
+
+
+def _hashable_json(value: object) -> object:
+    if isinstance(value, Mapping):
+        return tuple(sorted((str(key), _hashable_json(child)) for key, child in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_hashable_json(child) for child in value)
+    return value
+
+
+def _optional_text(data: Mapping[str, object], key: str) -> str | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ConfigError(f"receipt.{key} must be a string")
+    return value
+
+
+def _optional_mapping(data: Mapping[str, object], key: str) -> Mapping[str, object] | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    return cast("Mapping[str, object]", value)
+
+
+def _optional_sequence(data: Mapping[str, object], key: str) -> tuple[object, ...] | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    return cast("tuple[object, ...]", value)
+
+
+def _validate_receipt_header(receipt: Receipt) -> None:
+    schema = receipt.schema_version
+    if isinstance(schema, bool) or not isinstance(schema, int) or schema != RECEIPT_SCHEMA:
+        raise ConfigError("receipt.schema_version must be 1")
+    if not isinstance(receipt.project, str):
+        raise ConfigError("receipt.project must be a string")
+    if receipt.project:
+        validate_receipt_project(receipt.project)
+    if not isinstance(receipt.status, str):
+        raise ConfigError("receipt.status must be a string")
+    if receipt.updated_at is not None and not isinstance(receipt.updated_at, str):
+        raise ConfigError("receipt.updated_at must be a string")
+    if receipt.removed_at is not None and not isinstance(receipt.removed_at, str):
+        raise ConfigError("receipt.removed_at must be a string")
+
+
+@dataclass(frozen=True, eq=False)
+class Receipt(Mapping[str, object]):
+    """Immutable ownership receipt with conversion to the legacy JSON mapping.
+
+    Known receipt fields are typed attributes; unknown legacy keys stay in
+    ``extra`` and round-trip unchanged. Nested JSON values are frozen into
+    read-only mappings and tuples while ``to_dict`` returns plain JSON values
+    in the legacy canonical key order.
+    """
+
+    schema_version: int = RECEIPT_SCHEMA
+    project: str = ""
+    status: str = ""
+    updated_at: str | None = None
+    security_mode: str | None = None
+    workspace: Mapping[str, object] | None = None
+    source: Mapping[str, object] | None = None
+    kits: tuple[object, ...] | None = None
+    accepted_warnings: tuple[object, ...] | None = None
+    config_hashes: Mapping[str, object] | None = None
+    sandbox: Mapping[str, object] | None = None
+    policy: Mapping[str, object] | None = None
+    template: Mapping[str, object] | None = None
+    opencode: Mapping[str, object] | None = None
+    connection: Mapping[str, object] | None = None
+    inference: Mapping[str, object] | None = None
+    notes: tuple[str, ...] | None = None
+    last_backup: Mapping[str, object] | None = None
+    restore: Mapping[str, object] | None = None
+    removed_at: str | None = None
+    extra: Mapping[str, object] = field(default_factory=dict)
+    _present_fields: frozenset[str] | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        _validate_receipt_header(self)
+        if self.security_mode is not None:
+            object.__setattr__(
+                self, "security_mode", validate_mode(self.security_mode, "receipt.security_mode")
+            )
+        for name in _RECEIPT_FROZEN_FIELDS:
+            object.__setattr__(self, name, _freeze_json(getattr(self, name)))
+        if not isinstance(self.extra, Mapping):
+            raise ConfigError("receipt.extra must be a mapping")
+        object.__setattr__(self, "extra", _freeze_json(self.extra))
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object] | Receipt) -> Receipt:
+        """Build a validated receipt from a legacy JSON mapping."""
+        if isinstance(value, Receipt):
+            return value
+        if not isinstance(value, Mapping):
+            raise ConfigError("receipt must be a mapping")
+        data = dict(value)
+        if not all(isinstance(key, str) for key in data):
+            raise ConfigError("receipt keys must be strings")
+        schema_version = data.get("schema_version", RECEIPT_SCHEMA)
+        if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+            raise ConfigError("receipt.schema_version must be 1")
+        project = data.get("project", "")
+        status = data.get("status", "")
+        if not isinstance(project, str):
+            raise ConfigError("receipt.project must be a string")
+        if not isinstance(status, str):
+            raise ConfigError("receipt.status must be a string")
+        known = set(_RECEIPT_FIELD_ORDER)
+        extras = {key: child for key, child in data.items() if key not in known}
+        return cls(
+            schema_version=schema_version,
+            project=project,
+            status=status,
+            updated_at=_optional_text(data, "updated_at"),
+            security_mode=_optional_text(data, "security_mode"),
+            workspace=_optional_mapping(data, "workspace"),
+            source=_optional_mapping(data, "source"),
+            kits=_optional_sequence(data, "kits"),
+            accepted_warnings=_optional_sequence(data, "accepted_warnings"),
+            config_hashes=_optional_mapping(data, "config_hashes"),
+            sandbox=_optional_mapping(data, "sandbox"),
+            policy=_optional_mapping(data, "policy"),
+            template=_optional_mapping(data, "template"),
+            opencode=_optional_mapping(data, "opencode"),
+            connection=_optional_mapping(data, "connection"),
+            inference=_optional_mapping(data, "inference"),
+            notes=cast("tuple[str, ...] | None", _optional_sequence(data, "notes")),
+            last_backup=_optional_mapping(data, "last_backup"),
+            restore=_optional_mapping(data, "restore"),
+            removed_at=_optional_text(data, "removed_at"),
+            extra=extras,
+            _present_fields=frozenset(data),
+        )
+
+    def with_updates(self, **changes: object) -> Receipt:
+        """Return a new receipt with legacy fields replaced or added."""
+        data = self.to_dict()
+        data.update(changes)
+        return Receipt.from_dict(data)
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the legacy plain JSON mapping with canonical field order."""
+        result: dict[str, object] = {}
+        present = self._present_fields
+        for name in _RECEIPT_FIELD_ORDER:
+            value = getattr(self, name)
+            if present is None:
+                include = value is not None
+            else:
+                include = name in present or value != _RECEIPT_DEFAULTS[name]
+            if include:
+                result[name] = _thaw_json(value)
+        for key, child in self.extra.items():
+            result[key] = _thaw_json(child)
+        return result
+
+    def __getitem__(self, key: str) -> object:
+        return self.to_dict()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.to_dict())
+
+    def __len__(self) -> int:
+        return len(self.to_dict())
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Receipt):
+            return self._signature() == other._signature()
+        if isinstance(other, Mapping):
+            return self.to_dict() == _thaw_json(other)
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(_hashable_json(self._signature()))
+
+    def _signature(self) -> tuple[object, ...]:
+        return *(getattr(self, name) for name in _RECEIPT_FIELD_ORDER), self.extra
+
+
+@dataclass(frozen=True, eq=False)
+class BackupIndexEntry(Mapping[str, object]):
+    """Immutable backup index record preserving legacy key order and unknown fields."""
+
+    backup_id: str
+    project: str
+    path: str
+    created_at: str
+    complete: bool
+    restore_test_status: str | None = None
+    extra: Mapping[str, object] = field(default_factory=dict)
+    _present_fields: frozenset[str] | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        validate_backup_id(self.backup_id)
+        for name in ("project", "path", "created_at"):
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise ConfigError(f"backup index entry {name} must be a string")
+        if not isinstance(self.complete, bool):
+            raise ConfigError("backup index entry complete must be a boolean")
+        if self.restore_test_status is not None and not isinstance(self.restore_test_status, str):
+            raise ConfigError("backup index entry restore_test_status must be a string")
+        if not isinstance(self.extra, Mapping):
+            raise ConfigError("backup index entry extra must be a mapping")
+        object.__setattr__(self, "extra", _freeze_json(self.extra))
+
+    @classmethod
+    def from_dict(cls, value: Mapping[str, object] | BackupIndexEntry) -> BackupIndexEntry:
+        """Build a backup index entry from a legacy JSON mapping."""
+        if isinstance(value, BackupIndexEntry):
+            return value
+        if not isinstance(value, Mapping):
+            raise ConfigError("backup index entry must be a mapping")
+        data = dict(value)
+        for key in _BACKUP_ENTRY_REQUIRED:
+            if key not in data:
+                raise ConfigError(f"backup index entry missing required field: {key}")
+        backup_id = data["backup_id"]
+        project = data["project"]
+        path = data["path"]
+        created_at = data["created_at"]
+        complete = data["complete"]
+        restore_test_status = data.get("restore_test_status")
+        known = set(_BACKUP_ENTRY_FIELD_ORDER)
+        extras = {key: child for key, child in data.items() if key not in known}
+        return cls(
+            backup_id=cast("str", backup_id),
+            project=cast("str", project),
+            path=cast("str", path),
+            created_at=cast("str", created_at),
+            complete=cast("bool", complete),
+            restore_test_status=cast("str | None", restore_test_status),
+            extra=extras,
+            _present_fields=frozenset(data),
+        )
+
+    def with_updates(self, **changes: object) -> BackupIndexEntry:
+        """Return a new entry with fields replaced or added."""
+        data = self.to_dict()
+        data.update(changes)
+        return BackupIndexEntry.from_dict(data)
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the legacy plain JSON mapping with canonical key order."""
+        result: dict[str, object] = {
+            "backup_id": self.backup_id,
+            "project": self.project,
+            "path": self.path,
+            "created_at": self.created_at,
+            "complete": self.complete,
+        }
+        include_status = self.restore_test_status is not None or (
+            self._present_fields is not None and "restore_test_status" in self._present_fields
+        )
+        if include_status:
+            result["restore_test_status"] = self.restore_test_status
+        for key, child in self.extra.items():
+            result[key] = _thaw_json(child)
+        return result
+
+    def __getitem__(self, key: str) -> object:
+        return self.to_dict()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.to_dict())
+
+    def __len__(self) -> int:
+        return len(self.to_dict())
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, BackupIndexEntry):
+            return self._signature() == other._signature()
+        if isinstance(other, Mapping):
+            return self.to_dict() == _thaw_json(other)
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(_hashable_json(self._signature()))
+
+    def _signature(self) -> tuple[object, ...]:
+        return (
+            self.backup_id,
+            self.project,
+            self.path,
+            self.created_at,
+            self.complete,
+            self.restore_test_status,
+            self.extra,
+        )

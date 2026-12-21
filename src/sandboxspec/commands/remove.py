@@ -7,9 +7,10 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, environment, recovery
+from sandboxspec.adapters.state_store import utc_now
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.errors import BackupError, ConflictError, SecurityBlock
-from sandboxspec.state import utc_now
+from sandboxspec.domain.project import Receipt
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         try:
             recovery.validate_backup(
-                latest["path"],
+                latest.path,
                 max_uncompressed_gib=int(context.platform.backup.max_archive_gib),
             )
         except (BackupError, OSError) as exc:
@@ -49,7 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cli.redact_text(str(exc)),
             )
             warnings.append(f"latest backup failed validation: {exc}")
-        if latest.get("restore_test_status") != "passed":
+        if latest.restore_test_status != "passed":
             warnings.append("latest backup has not passed a restore test")
     if warnings and not args.acknowledge_unverified:
         raise SecurityBlock(
@@ -59,7 +60,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     lines = [
         f"Removal plan for {name}",
         f"  Native identity: {info.name} ({info.id}), state {info.state}",
-        f"  Latest backup: {latest['backup_id'] if latest else 'NONE'}",
+        f"  Latest backup: {latest.backup_id if latest else 'NONE'}",
         *(
             [f"  Override: {warning}" for warning in warnings]
             if warnings
@@ -88,13 +89,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         typed_value=f"{name}:{info.id}",
     )
     environment.remove_environment(context.runner, context.files, name, confirmed=True)
-    receipt = dict(context.receipt or {})
-    receipt.update(
-        {
-            "status": "removed",
-            "removed_at": utc_now(context.state.clock),
-            "sandbox": {"name": name, "id": info.id},
-        }
+    base_receipt = context.receipt if context.receipt is not None else Receipt.from_dict({})
+    receipt = base_receipt.with_updates(
+        status="removed",
+        removed_at=utc_now(context.state.clock),
+        sandbox={"name": name, "id": info.id},
     )
     context.state.write_receipt(name, receipt)
     context.state.journal("remove.complete", {"project": name, "sandbox_id": info.id})

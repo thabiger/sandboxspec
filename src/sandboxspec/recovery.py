@@ -14,9 +14,16 @@ from typing import Any
 
 from sandboxspec import config, opencode
 from sandboxspec.adapters import catalog_repository, config_files
+from sandboxspec.adapters.state_store import (
+    BackupIndex,
+    StateStore,
+    atomic_write_json,
+    format_backup_timestamp,
+    validate_backup_id,
+)
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
-from sandboxspec.domain.project import ProjectSpec
+from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.environment import (
     NativeEnvFile,
@@ -26,12 +33,7 @@ from sandboxspec.environment import (
 )
 from sandboxspec.guest import run_guest
 from sandboxspec.runner import Runner
-from sandboxspec.state import (
-    BackupIndex,
-    StateStore,
-    atomic_write_json,
-    validate_backup_id,
-)
+from sandboxspec.services.ports import Clock
 
 BACKUP_SCHEMA = 1
 MIN_STAGING_FREE_GIB = 2
@@ -83,10 +85,10 @@ class BackupResult:
     session_ids: list[str]
 
 
-def new_backup_id(project: str, *, clock: config.Clock | None = None) -> str:
+def new_backup_id(project: str, *, clock: Clock | None = None) -> str:
     """Generate a lowercase timestamped backup ID from an injected UTC clock."""
     resolved = clock if clock is not None else config.current_settings().clock
-    stamp = config.format_backup_timestamp(resolved())
+    stamp = format_backup_timestamp(resolved())
     value = f"{project}-{stamp}"
     validate_backup_id(value)
     return value
@@ -457,14 +459,14 @@ def create_backup(
         staging.replace(final_dir)
         index = BackupIndex(state)
         index.add(
-            {
-                "backup_id": backup_id,
-                "project": project.name,
-                "path": str(final_dir),
-                "created_at": manifest["created_at"],
-                "complete": True,
-                "restore_test_status": "not-run",
-            }
+            BackupIndexEntry(
+                backup_id=backup_id,
+                project=project.name,
+                path=str(final_dir),
+                created_at=str(manifest["created_at"]),
+                complete=True,
+                restore_test_status="not-run",
+            )
         )
         state.journal("backup.created", {"project": project.name, "backup_id": backup_id})
         logger.info(
@@ -542,13 +544,6 @@ def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dic
     return manifest
 
 
-def latest_backup_for_project(state: StateStore, project: str) -> dict[str, Any] | None:
+def latest_backup_for_project(state: StateStore, project: str) -> BackupIndexEntry | None:
     """Return the newest complete backup index entry."""
-    entries = [
-        entry
-        for entry in BackupIndex(state).load()
-        if entry.get("project") == project and entry.get("complete")
-    ]
-    if not entries:
-        return None
-    return sorted(entries, key=lambda entry: entry.get("created_at", ""))[-1]
+    return BackupIndex(state).latest(project)

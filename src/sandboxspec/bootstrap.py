@@ -11,8 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from sandboxspec import config
+from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.runner import Runner
-from sandboxspec.state import StateStore
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> config.AppSettings:
