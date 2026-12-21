@@ -91,9 +91,9 @@ class Runner:
         env: Mapping[str, str] | None = None,
         timeout: float = 120.0,
     ) -> None:
-        """Create a runner with a PATH, environment and default timeout."""
-        self.path_env = path_env if path_env is not None else os.environ.get("PATH", "")
-        self.base_env = dict(env if env is not None else os.environ)
+        """Create a runner with an explicit PATH, environment and default timeout."""
+        self.path_env = path_env if path_env is not None else ""
+        self.base_env = dict(env) if env is not None else {}
         self.timeout = timeout
         self._assert_no_cloud_environment(self.base_env)
 

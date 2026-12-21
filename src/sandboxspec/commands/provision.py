@@ -14,6 +14,7 @@ def _context(project_name: str | None) -> project_model.ProjectContext:
     return cli.project_context(project_name)
 
 
+@cli.settings_bound
 def main_plan(project_name: str | None = None) -> int:
     """Print the reviewed project provisioning plan."""
     plan = project_model.provision_plan(_context(project_name))
@@ -21,6 +22,7 @@ def main_plan(project_name: str | None = None) -> int:
     return 0
 
 
+@cli.settings_bound
 def main_apply(
     project_name: str | None = None,
     *,
@@ -63,6 +65,7 @@ def main_apply(
     return 0
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse project provisioning arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="provision.py")

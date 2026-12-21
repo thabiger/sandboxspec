@@ -52,6 +52,7 @@ def _extract_restore(
             guest.run_guest(runner, project_name, ["rm", "-f", remote])
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Confirm and restore a backup into a new project."""
     parser = argparse.ArgumentParser(prog="restore.py")

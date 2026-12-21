@@ -10,6 +10,7 @@ from sandboxspec import verify as verify_service
 from sandboxspec.state import utc_now
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Run read-only project verification and write evidence."""
     parser = argparse.ArgumentParser(prog="verify.py")

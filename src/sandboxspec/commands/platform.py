@@ -70,6 +70,7 @@ def _plan_text(
     )
 
 
+@cli.settings_bound
 def main_plan(argv: Sequence[str] | None = None) -> int:
     """Print the reviewed host baseline plan."""
     parser = argparse.ArgumentParser(prog="platform.py plan")
@@ -84,6 +85,7 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+@cli.settings_bound
 def main_check(argv: Sequence[str] | None = None) -> int:
     """Check the host baseline without mutation."""
     parser = argparse.ArgumentParser(prog="platform.py check")
@@ -98,6 +100,7 @@ def main_check(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+@cli.settings_bound
 def main_apply(argv: Sequence[str] | None = None) -> int:
     """Apply the reviewed host baseline after confirmation."""
     parser = argparse.ArgumentParser(prog="platform.py apply")
@@ -160,6 +163,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch host platform plan, check or apply."""
     parser = argparse.ArgumentParser(prog="platform.py")

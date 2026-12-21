@@ -9,6 +9,7 @@ from sandboxspec import cli, recovery
 from sandboxspec import plan as plan_model
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Create a reviewed project backup."""
     parser = argparse.ArgumentParser(prog="backup.py")

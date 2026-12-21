@@ -80,6 +80,7 @@ def discover(runner: Runner) -> dict[str, Any]:
     return {"at": utc_now(), "read_only": True, "commands": records}
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Write discovery evidence without mutating native state."""
     parser = argparse.ArgumentParser(prog="discover.py")

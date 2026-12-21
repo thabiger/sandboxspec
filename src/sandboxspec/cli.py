@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,11 @@ class ProjectTarget:
 def catalog_root() -> Path:
     """Return the active package or overridden catalog root."""
     return config.catalog_root()
+
+
+def current_settings() -> config.AppSettings:
+    """Return the active settings snapshot for presentation helpers."""
+    return config.current_settings()
 
 
 def resolve_project_target(
@@ -82,26 +88,29 @@ def project_context(
     )
 
 
-def project_from_environment() -> str | None:
-    """Return the PROJECT environment variable when set."""
-    value = os.environ.get("PROJECT", "").strip()
+def project_from_environment(settings: config.AppSettings | None = None) -> str | None:
+    """Return the PROJECT value from explicit settings or the active snapshot."""
+    resolved = settings if settings is not None else config.current_settings()
+    value = (resolved.project or "").strip()
     return value or None
 
 
-def backup_from_environment() -> str | None:
-    """Return the BACKUP environment variable when set."""
-    value = os.environ.get("BACKUP", "").strip()
+def backup_from_environment(settings: config.AppSettings | None = None) -> str | None:
+    """Return the BACKUP value from explicit settings or the active snapshot."""
+    resolved = settings if settings is not None else config.current_settings()
+    value = (resolved.backup or "").strip()
     return value or None
 
 
 def build_state(root: Path | None = None) -> StateStore:
     """Create the runtime state store, refusing state inside the repository."""
-    return StateStore(root, repo_root=catalog_root())
+    return StateStore(root, repo_root=catalog_root(), settings=config.current_settings())
 
 
 def build_runner() -> Runner:
-    """Create a trusted native command runner."""
-    return Runner()
+    """Create a trusted native command runner from the active settings snapshot."""
+    settings = config.current_settings()
+    return Runner(path_env=settings.path_env, env=settings.base_env)
 
 
 def load_platform() -> dict[str, Any]:
@@ -152,10 +161,31 @@ def require_confirmation(
         raise Cancelled("plan hash confirmation did not match")
 
 
+@contextmanager
+def settings_scope(
+    settings: config.AppSettings | None = None,
+) -> Generator[config.AppSettings, None, None]:
+    """Bind one environment snapshot for a CLI invocation or direct command call."""
+    with config.settings_scope(settings) as resolved:
+        yield resolved
+
+
+def settings_bound[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+    """Wrap a command entry function so it runs inside one settings snapshot."""
+
+    @wraps(function)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        with settings_scope():
+            return function(*args, **kwargs)
+
+    return wrapper
+
+
 def run_cli(main: Callable[[Sequence[str] | None], int], argv: Sequence[str] | None = None) -> int:
-    """Run a CLI entry point and map AppError to a stable exit code."""
+    """Run a CLI entry point inside one settings snapshot and map AppError codes."""
     try:
-        return int(main(list(argv) if argv is not None else None))
+        with settings_scope():
+            return int(main(list(argv) if argv is not None else None))
     except AppError as exc:
         print(f"error: {redact_text(str(exc))}", file=sys.stderr)
         return int(exc.exit_code)

@@ -10,6 +10,7 @@ from sandboxspec import cli, config
 from sandboxspec.commands import platform, reconcile
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Apply the reviewed host or project plan."""
     parser = argparse.ArgumentParser(prog="apply.py")

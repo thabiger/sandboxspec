@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from sandboxspec import bootstrap
 from sandboxspec.errors import CapabilityError, RuntimeFailure, SecurityBlock
 from sandboxspec.runner import Runner, display_argv, redact_text
 
@@ -35,8 +36,9 @@ def test_cloud_argv_rejected(tmp_path: Path) -> None:
 
 def test_cloud_environment_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SBX_CLOUD", "1")
+    settings = bootstrap.load_settings()
     with pytest.raises(SecurityBlock):
-        Runner()
+        bootstrap.build_runner(settings)
 
 
 def test_missing_executable_is_a_capability_error(tmp_path: Path) -> None:

@@ -12,9 +12,12 @@ import json
 import math
 import os
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Generator, Iterable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlparse
 
@@ -209,23 +212,171 @@ def resolve_repo_path(
     return resolved
 
 
-def catalog_root() -> Path:
+@dataclass(frozen=True)
+class AppSettings:
+    """Immutable snapshot of environment-derived application settings.
+
+    Fields preserve the legacy trim, default and precedence rules for catalog,
+    user-config, state, project, backup, terminal and process environment
+    values. Build one snapshot at a CLI entry point and bind it for the whole
+    invocation instead of re-reading ``os.environ`` in lower layers.
+    """
+
+    catalog_override: str | None = None
+    config_override: str | None = None
+    xdg_config_home: str | None = None
+    state_override: str | None = None
+    xdg_state_home: str | None = None
+    project: str | None = None
+    backup: str | None = None
+    term: str = ""
+    path_env: str = ""
+    base_env: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "base_env", MappingProxyType(dict(self.base_env)))
+
+    @classmethod
+    def from_environ(cls, environ: Mapping[str, str]) -> AppSettings:
+        """Build a settings snapshot from an environment mapping.
+
+        Args:
+            environ: Injected environment mapping such as ``os.environ`` or a
+                test fixture. It is copied into a read-only base snapshot.
+
+        Returns:
+            Frozen settings preserving legacy trim and precedence behaviour.
+        """
+        return cls(
+            catalog_override=environ.get("SANDBOXSPEC_CATALOG", "").strip() or None,
+            config_override=environ.get("SANDBOXSPEC_CONFIG", "").strip() or None,
+            xdg_config_home=environ.get("XDG_CONFIG_HOME", "").strip() or None,
+            # Legacy state override tested raw truthiness; whitespace stays an override.
+            state_override=environ.get("SANDBOXSPEC_STATE") or None,
+            xdg_state_home=environ.get("XDG_STATE_HOME", "").strip() or None,
+            project=environ.get("PROJECT", "").strip() or None,
+            backup=environ.get("BACKUP", "").strip() or None,
+            term=environ.get("TERM", "").lower(),
+            path_env=environ.get("PATH", ""),
+            base_env=environ,
+        )
+
+    def catalog_root(self) -> Path:
+        """Return the validated catalog root for this snapshot."""
+        override = self.catalog_override
+        root = Path(override).expanduser().resolve() if override else DEFAULT_CATALOG_ROOT
+        if not (root / "config/platform.yaml").is_file():
+            raise ConfigError(f"catalog root is missing config/platform.yaml: {root}")
+        return root
+
+    def user_config_root(self) -> Path:
+        """Return the user configuration directory for this snapshot."""
+        if self.config_override:
+            return Path(self.config_override).expanduser().resolve()
+        base = (
+            Path(self.xdg_config_home).expanduser()
+            if self.xdg_config_home
+            else Path.home() / ".config"
+        )
+        return base / "sandboxspec"
+
+    def state_root(self) -> Path:
+        """Return the default runtime state root for this snapshot."""
+        if self.state_override:
+            return Path(self.state_override).expanduser()
+        base = (
+            Path(self.xdg_state_home).expanduser()
+            if self.xdg_state_home
+            else Path.home() / ".local" / "state"
+        )
+        return base / "sandboxspec"
+
+
+_ACTIVE_SETTINGS: ContextVar[AppSettings | None] = ContextVar("sandboxspec_settings", default=None)
+
+
+def active_settings() -> AppSettings | None:
+    """Return the settings snapshot bound to the current execution context."""
+    return _ACTIVE_SETTINGS.get()
+
+
+@contextmanager
+def use_settings(settings: AppSettings) -> Generator[AppSettings, None, None]:
+    """Bind an explicit settings snapshot for the current execution context."""
+    token = _ACTIVE_SETTINGS.set(settings)
+    try:
+        yield settings
+    finally:
+        _ACTIVE_SETTINGS.reset(token)
+
+
+@contextmanager
+def _settings_override(settings: AppSettings | None) -> Generator[None, None, None]:
+    """Temporarily bind explicit settings when a compatibility helper passes them."""
+    if settings is None:
+        yield
+        return
+    with use_settings(settings):
+        yield
+
+
+def load_settings(environ: Mapping[str, str] | None = None) -> AppSettings:
+    """Read one immutable settings snapshot from an injected environment mapping.
+
+    Args:
+        environ: Environment mapping to snapshot; defaults to ``os.environ``.
+
+    Returns:
+        Frozen settings preserving legacy trim, defaults and precedence.
+    """
+    source = os.environ if environ is None else environ
+    return AppSettings.from_environ(source)
+
+
+@contextmanager
+def settings_scope(settings: AppSettings | None = None) -> Generator[AppSettings, None, None]:
+    """Bind one settings snapshot for a CLI invocation, reusing an active one.
+
+    Args:
+        settings: Optional explicit snapshot; otherwise reuse the active
+            snapshot or read the process environment once.
+
+    Yields:
+        The settings snapshot bound to the current execution context.
+    """
+    active = _ACTIVE_SETTINGS.get()
+    if settings is None:
+        if active is not None:
+            yield active
+            return
+        settings = load_settings()
+    with use_settings(settings):
+        yield settings
+
+
+def current_settings() -> AppSettings:
+    """Return the active snapshot, or snapshot the process environment directly.
+
+    CLI entry points bind one snapshot through ``settings_scope``. Direct helper
+    and test calls outside that boundary keep observing the current process
+    environment for compatibility.
+    """
+    active = _ACTIVE_SETTINGS.get()
+    if active is not None:
+        return active
+    return load_settings()
+
+
+def catalog_root(settings: AppSettings | None = None) -> Path:
     """Return the active catalog root from package data or environment override."""
-    override = os.environ.get("SANDBOXSPEC_CATALOG", "").strip()
-    root = Path(override).expanduser().resolve() if override else DEFAULT_CATALOG_ROOT
-    if not (root / "config/platform.yaml").is_file():
-        raise ConfigError(f"catalog root is missing config/platform.yaml: {root}")
-    return root
+    resolved = settings if settings is not None else current_settings()
+    return resolved.catalog_root()
 
 
-def user_config_root() -> Path:
+def user_config_root(settings: AppSettings | None = None) -> Path:
     """Return the user configuration directory for host overrides."""
-    override = os.environ.get("SANDBOXSPEC_CONFIG", "").strip()
-    if override:
-        return Path(override).expanduser().resolve()
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
-    return base / "sandboxspec"
+    resolved = settings if settings is not None else current_settings()
+    return resolved.user_config_root()
 
 
 @dataclass(frozen=True)
@@ -252,10 +403,11 @@ def _catalog_layers(
     *,
     project_root: str | Path | None = None,
     include_project: bool = True,
+    settings: AppSettings | None = None,
 ) -> list[CatalogLayer]:
     layers = [
         CatalogLayer("shipped", Path(repo_root) / "config"),
-        CatalogLayer("user", user_config_root()),
+        CatalogLayer("user", user_config_root(settings)),
     ]
     if include_project and project_root is not None:
         layers.append(CatalogLayer("project", workspace_config_dir(project_root)))
@@ -296,8 +448,9 @@ def _effective_catalog_file(
     relative: str,
     *,
     allowed_suffixes: tuple[str, ...] | None = None,
+    settings: AppSettings | None = None,
 ) -> Path | None:
-    for layer in reversed(_catalog_layers(repo_root, include_project=False)):
+    for layer in reversed(_catalog_layers(repo_root, include_project=False, settings=settings)):
         found = _layer_file(layer, relative, allowed_suffixes=allowed_suffixes)
         if found is not None:
             return found
@@ -310,8 +463,14 @@ def _catalog_reference_path(
     *,
     must_exist: bool,
     allowed_suffixes: tuple[str, ...] | None = None,
+    settings: AppSettings | None = None,
 ) -> Path:
-    found = _effective_catalog_file(repo_root, relative, allowed_suffixes=allowed_suffixes)
+    found = _effective_catalog_file(
+        repo_root,
+        relative,
+        allowed_suffixes=allowed_suffixes,
+        settings=settings,
+    )
     if found is not None:
         return found
     return resolve_repo_path(
@@ -327,10 +486,17 @@ def catalog_reference_exists(
     relative: str,
     *,
     allowed_suffixes: tuple[str, ...] | None = None,
+    settings: AppSettings | None = None,
 ) -> bool:
     """Return whether a catalog-relative file exists in shipped or user layers."""
     return (
-        _effective_catalog_file(repo_root, relative, allowed_suffixes=allowed_suffixes) is not None
+        _effective_catalog_file(
+            repo_root,
+            relative,
+            allowed_suffixes=allowed_suffixes,
+            settings=settings,
+        )
+        is not None
     )
 
 
@@ -339,12 +505,15 @@ def list_named_configs(
     kind: str,
     *,
     project_root: str | Path | None = None,
+    settings: AppSettings | None = None,
 ) -> list[CatalogEntry]:
     """List effective named profiles or templates with layer provenance."""
     if kind not in NAMED_CONFIG_KINDS:
         raise ConfigError(f"unsupported named configuration kind: {kind!r}")
     effective: dict[str, CatalogEntry] = {}
-    for layer in _catalog_layers(repo_root, project_root=project_root, include_project=True):
+    for layer in _catalog_layers(
+        repo_root, project_root=project_root, include_project=True, settings=settings
+    ):
         root = layer.root
         if not root.exists() and not root.is_symlink():
             continue
@@ -384,10 +553,13 @@ def list_named_configs(
     return [effective[name] for name in sorted(effective)]
 
 
-def platform_config_path(repo_root: str | Path) -> Path:
+def platform_config_path(repo_root: str | Path, *, settings: AppSettings | None = None) -> Path:
     """Return the effective platform configuration path."""
     override = _effective_catalog_file(
-        repo_root, "platform.yaml", allowed_suffixes=(".yaml", ".yml")
+        repo_root,
+        "platform.yaml",
+        allowed_suffixes=(".yaml", ".yml"),
+        settings=settings,
     )
     if override is not None:
         return override
@@ -482,6 +654,7 @@ def resolve_named_config(
     name: str,
     *,
     project_root: str | Path | None = None,
+    settings: AppSettings | None = None,
 ) -> Path:
     """Resolve a named profile or template from catalog or project-local config.
 
@@ -495,7 +668,7 @@ def resolve_named_config(
         raise ConfigError(f"invalid {singular} name: {name!r}")
     root = Path(repo_root)
     relative = f"{kind}/{name}.yaml"
-    layers = _catalog_layers(root, include_project=False)
+    layers = _catalog_layers(root, include_project=False, settings=settings)
     shipped_path = _layer_file(layers[0], relative, allowed_suffixes=(".yaml",))
     user_path = _layer_file(layers[1], relative, allowed_suffixes=(".yaml",))
     effective_catalog = user_path if user_path is not None else shipped_path
@@ -766,9 +939,9 @@ def validate_rule(
     return result
 
 
-def load_platform(repo_root: str | Path) -> dict[str, Any]:
+def load_platform(repo_root: str | Path, *, settings: AppSettings | None = None) -> dict[str, Any]:
     """Load and validate the platform baseline envelope."""
-    raw = load_yaml(platform_config_path(repo_root))
+    raw = load_yaml(platform_config_path(repo_root, settings=settings))
     if isinstance(raw, dict) and "inference" in raw:
         raise ConfigError(
             "platform.inference was removed; declare inference.local.endpoint in "
@@ -786,13 +959,13 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
     if platform.get("schema_version") != 1:
         raise ConfigError("platform.schema_version must be 1")
     sbx = _mapping(platform.get("sbx"), "platform.sbx", allowed={"settings", "policy"})
-    settings = _mapping(sbx.get("settings"), "platform.sbx.settings", allowed={"set", "unset"})
-    set_values = _mapping(settings.get("set", {}), "platform.sbx.settings.set")
+    sbx_settings = _mapping(sbx.get("settings"), "platform.sbx.settings", allowed={"set", "unset"})
+    set_values = _mapping(sbx_settings.get("set", {}), "platform.sbx.settings.set")
     normalized_set: dict[str, Any] = {}
     for key, value in set_values.items():
         normalized_set[validate_setting_key(key, "platform.sbx.settings.set key")] = value
         validate_native_value(value, f"platform.sbx.settings.set.{key}")
-    unset_values = _list(settings.get("unset", []), "platform.sbx.settings.unset")
+    unset_values = _list(sbx_settings.get("unset", []), "platform.sbx.settings.unset")
     normalized_unset: list[str] = []
     for index, key in enumerate(unset_values):
         normalized_unset.append(validate_setting_key(key, f"platform.sbx.settings.unset[{index}]"))
@@ -880,19 +1053,26 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
 
 
 def load_profile(
-    repo_root: str | Path, reference: str, *, project_root: str | Path | None = None
+    repo_root: str | Path,
+    reference: str,
+    *,
+    project_root: str | Path | None = None,
+    settings: AppSettings | None = None,
 ) -> dict[str, Any]:
     """Load and validate a network profile by name or configuration reference."""
     root = Path(repo_root)
     if reference.endswith((".yaml", ".yml")) or "/" in reference:
-        path = resolve_config_reference(
-            root,
-            reference,
-            project_root=project_root,
-            allowed_suffixes=(".yaml", ".yml"),
-        )
+        with _settings_override(settings):
+            path = resolve_config_reference(
+                root,
+                reference,
+                project_root=project_root,
+                allowed_suffixes=(".yaml", ".yml"),
+            )
     else:
-        path = resolve_named_config(root, "profiles", reference, project_root=project_root)
+        path = resolve_named_config(
+            root, "profiles", reference, project_root=project_root, settings=settings
+        )
     raw = load_yaml(path)
     allowed = {"schema_version", "description", "extends", "sbx"}
     profile = _mapping(raw, f"profile {reference}", allowed=allowed)
@@ -949,19 +1129,26 @@ def _validate_detect_pattern(value: Any, where: str) -> str:
 
 
 def load_template(
-    repo_root: str | Path, reference: str, *, project_root: str | Path | None = None
+    repo_root: str | Path,
+    reference: str,
+    *,
+    project_root: str | Path | None = None,
+    settings: AppSettings | None = None,
 ) -> dict[str, Any]:
     """Load and validate a guest template manifest by name or configuration reference."""
     root = Path(repo_root)
     if reference.endswith((".yaml", ".yml")) or "/" in reference:
-        path = resolve_config_reference(
-            root,
-            reference,
-            project_root=project_root,
-            allowed_suffixes=(".yaml", ".yml"),
-        )
+        with _settings_override(settings):
+            path = resolve_config_reference(
+                root,
+                reference,
+                project_root=project_root,
+                allowed_suffixes=(".yaml", ".yml"),
+            )
     else:
-        path = resolve_named_config(root, "templates", reference, project_root=project_root)
+        path = resolve_named_config(
+            root, "templates", reference, project_root=project_root, settings=settings
+        )
     raw = load_yaml(path)
     allowed = {
         "schema_version",
@@ -1076,6 +1263,7 @@ def load_project(
     name: str | None = None,
     *,
     project_root: str | Path | None = None,
+    settings: AppSettings | None = None,
 ) -> dict[str, Any]:
     """Load and validate a legacy or project-owned project composition."""
     root = Path(repo_root)
@@ -1126,12 +1314,13 @@ def load_project(
     env_files: list[str] = []
     for index, reference in enumerate(files):
         ref = _str(reference, f"project.environment.files[{index}]")
-        resolve_config_reference(
-            root,
-            ref,
-            project_root=project_root,
-            allowed_suffixes=(".yaml", ".yml"),
-        )
+        with _settings_override(settings):
+            resolve_config_reference(
+                root,
+                ref,
+                project_root=project_root,
+                allowed_suffixes=(".yaml", ".yml"),
+            )
         if not ref.endswith(".sbxenv.yaml"):
             raise ConfigError(f"native environment files must end with .sbxenv.yaml: {ref}")
         env_files.append(ref)
@@ -1236,12 +1425,13 @@ def load_project(
                 raise ConfigError("catalog opencode files must live under config/opencode/")
         elif not ref.startswith("opencode/"):
             raise ConfigError("project-local opencode files must live under .sandbox/opencode/")
-        resolve_config_reference(
-            root,
-            ref,
-            project_root=project_root,
-            allowed_suffixes=(".json", ".jsonc"),
-        )
+        with _settings_override(settings):
+            resolve_config_reference(
+                root,
+                ref,
+                project_root=project_root,
+                allowed_suffixes=(".json", ".jsonc"),
+            )
         normalized_opencode_files.append(ref)
     connection = _enum(
         opencode.get("connection"), "project.opencode.connection", {"managed-server", "desktop-ssh"}
@@ -1330,11 +1520,16 @@ def load_project(
     }
 
 
-def load_secrets_catalog(repo_root: str | Path) -> dict[str, Any]:
+def load_secrets_catalog(
+    repo_root: str | Path, *, settings: AppSettings | None = None
+) -> dict[str, Any]:
     """Load and validate secret catalog metadata without values."""
     root = Path(repo_root)
     override = _effective_catalog_file(
-        root, "secrets.example.yaml", allowed_suffixes=(".yaml", ".yml")
+        root,
+        "secrets.example.yaml",
+        allowed_suffixes=(".yaml", ".yml"),
+        settings=settings,
     )
     if override is not None:
         path = override

@@ -14,6 +14,7 @@ def _context(project_name: str | None) -> project_model.ProjectContext:
     return cli.project_context(project_name)
 
 
+@cli.settings_bound
 def main_apply(project_name: str | None = None, *, confirm_hash: str | None = None) -> int:
     """Confirm and apply supported mutable project changes."""
     context = _context(project_name)
@@ -43,6 +44,7 @@ def main_apply(project_name: str | None = None, *, confirm_hash: str | None = No
     return 0
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse reconciliation arguments and dispatch."""
     parser = argparse.ArgumentParser(prog="reconcile.py")

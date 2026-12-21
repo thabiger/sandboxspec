@@ -11,6 +11,7 @@ from sandboxspec.errors import ConflictError, SecurityBlock
 from sandboxspec.state import utc_now
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Confirm and execute backup-gated project removal."""
     parser = argparse.ArgumentParser(prog="remove.py")

@@ -19,20 +19,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from sandboxspec import config
 from sandboxspec.errors import ConfigError, RuntimeFailure
 
 BACKUP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 RECEIPT_SCHEMA = 1
 
 
-def default_state_root() -> Path:
+def default_state_root(settings: config.AppSettings | None = None) -> Path:
     """Return the default runtime state root outside the repository."""
-    override = os.environ.get("SANDBOXSPEC_STATE")
-    if override:
-        return Path(override).expanduser()
-    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
-    base = Path(xdg_state).expanduser() if xdg_state else Path.home() / ".local" / "state"
-    return base / "sandboxspec"
+    resolved = settings if settings is not None else config.current_settings()
+    return resolved.state_root()
 
 
 @contextlib.contextmanager
@@ -114,13 +111,17 @@ class StateStore:
     """Private runtime state directories, receipts, evidence and locks."""
 
     def __init__(
-        self, root: str | Path | None = None, *, repo_root: str | Path | None = None
+        self,
+        root: str | Path | None = None,
+        *,
+        repo_root: str | Path | None = None,
+        settings: config.AppSettings | None = None,
     ) -> None:
         """Create private state directories, refusing state inside the repository."""
         self.root = (
             Path(root).expanduser().resolve()
             if root is not None
-            else default_state_root().resolve()
+            else default_state_root(settings).resolve()
         )
         if repo_root is not None:
             repo = Path(repo_root).resolve()

@@ -26,6 +26,7 @@ def _check_ssh(name: str, runner: cli.Runner) -> list[str]:
     return issues
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Print or prepare the selected OpenCode connection strategy."""
     parser = argparse.ArgumentParser(prog="connect.py")

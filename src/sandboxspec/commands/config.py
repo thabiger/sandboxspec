@@ -33,6 +33,7 @@ def _seed_user_config(catalog: Path, *, force: bool) -> list[Path]:
     return created
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the ``sandboxspec config`` subcommands."""
     parser = argparse.ArgumentParser(prog="sandboxspec config")

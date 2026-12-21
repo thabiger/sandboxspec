@@ -16,8 +16,9 @@ import tty
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TextIO
+from typing import Protocol, TextIO
 
+from sandboxspec import cli
 from sandboxspec.errors import Cancelled
 
 _HIDE_CURSOR = "\x1b[?25l"
@@ -45,10 +46,16 @@ class Option:
     disabled: bool = False
 
 
-def raw_mode_supported() -> bool:
+class _TermSettings(Protocol):
+    """Minimal settings surface needed to decide terminal picker support."""
+
+    term: str
+
+
+def raw_mode_supported(settings: _TermSettings | None = None) -> bool:
     """Return whether both ends of the terminal can host an in-place picker."""
-    term = os.environ.get("TERM", "").lower()
-    return sys.stdin.isatty() and sys.stdout.isatty() and term != "dumb"
+    term = cli.current_settings().term if settings is None else settings.term
+    return sys.stdin.isatty() and sys.stdout.isatty() and term.lower() != "dumb"
 
 
 @contextmanager

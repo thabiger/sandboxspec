@@ -10,6 +10,7 @@ from sandboxspec import cli, config
 from sandboxspec.commands import platform, provision
 
 
+@cli.settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Print the reviewed host or project plan."""
     parser = argparse.ArgumentParser(prog="plan.py")
