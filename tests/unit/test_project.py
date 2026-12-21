@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from sandboxspec import policy, project, verify
 from sandboxspec.state import StateStore
@@ -33,7 +36,9 @@ def _runner(policy_rules: list[dict[str, Any]] | None = None) -> FakeRunner:
     return FakeRunner(handler)
 
 
-def _context(repo_root: Path, tmp_path: Path, runner: FakeRunner | None = None) -> project.ProjectContext:
+def _context(
+    repo_root: Path, tmp_path: Path, runner: FakeRunner | None = None
+) -> project.ProjectContext:
     state = StateStore(tmp_path / "state")
     return project.load_context(
         "demo-api",
@@ -69,10 +74,6 @@ def test_reconcile_plan_requires_identity(repo_root: Path, tmp_path: Path) -> No
 
 
 def _warn_repo(repo_root: Path, tmp_path: Path) -> Path:
-    import shutil
-
-    import yaml
-
     root = tmp_path / "repo"
     shutil.copytree(repo_root / "config", root / "config")
     shutil.copytree(repo_root / "projects", root / "projects")
@@ -121,7 +122,7 @@ def test_verify_warn_mode_reports_warnings_not_failures(repo_root: Path, tmp_pat
     desired = context.composed
     expected: dict[str, bool] = {}
     for rule in desired.all_rules():
-        target = policy._probe_target(rule.destination)  # noqa: SLF001
+        target = policy._probe_target(rule.destination)
         expected[target] = rule.decision == "allow"
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from sandboxspec import opencode, variables
-from sandboxspec.errors import SecurityBlock
+from sandboxspec.errors import ConfigError, SecurityBlock
 from tests.fake_runner import FakeRunner, result
 
 
@@ -67,11 +67,11 @@ def test_provider_settings_undefined_variable_rejected(tmp_path: Path) -> None:
     target = root / "config" / "opencode"
     target.mkdir(parents=True)
     (target / "provider.json").write_text(
-        json.dumps({"providers": {"external": {"settings": {"baseURL": "http://${MISSING}:1/v1"}}}}),
+        json.dumps(
+            {"providers": {"external": {"settings": {"baseURL": "http://${MISSING}:1/v1"}}}}
+        ),
         encoding="utf-8",
     )
-    from sandboxspec.errors import ConfigError
-
     with pytest.raises(ConfigError, match="undefined variable: MISSING"):
         opencode.compose_config(
             root,
@@ -87,7 +87,12 @@ def test_secret_in_json_rejected(tmp_path: Path) -> None:
     target = root / "config" / "opencode"
     target.mkdir(parents=True)
     (target / "bad.json").write_text(
-        json.dumps({"$schema": "https://opencode.ai/config.json", "apiKey": "sk-abcdefghijklmnopqrstuvwxyz"}),
+        json.dumps(
+            {
+                "$schema": "https://opencode.ai/config.json",
+                "apiKey": "sk-abcdefghijklmnopqrstuvwxyz",
+            }
+        ),
         encoding="utf-8",
     )
     with pytest.raises(SecurityBlock, match="credential"):
@@ -106,7 +111,10 @@ def test_merge_arrays_replace_and_objects_merge() -> None:
 
 
 def test_managed_subset_allows_preserved_native_keys() -> None:
-    desired = {"model": "local/llama", "providers": {"local": {"settings": {"baseURL": "http://x"}}}}
+    desired = {
+        "model": "local/llama",
+        "providers": {"local": {"settings": {"baseURL": "http://x"}}},
+    }
     actual = {
         **desired,
         "mcp": {"mcp-gateway": {"type": "remote"}},
@@ -128,7 +136,8 @@ def test_deploy_config_normalizes_guest_ownership(tmp_path: Path) -> None:
 
     opencode.deploy_config(FakeRunner(handler), "demo-api", composed, confirmed=True)
     chown = next(call for call in calls if "chown" in call)
-    assert "-u" in chown and "root" in chown
+    assert "-u" in chown
+    assert "root" in chown
     assert "agent:agent" in chown
 
 
@@ -143,7 +152,9 @@ def test_session_list_and_export(tmp_path: Path) -> None:
     runner = FakeRunner(handler)
     sessions = opencode.list_sessions(runner, "demo-api", "/home/agent/workspace/demo-api")
     assert sessions == ["s1", "s2"]
-    exported = opencode.export_sessions(runner, "demo-api", "/home/agent/workspace/demo-api", tmp_path)
+    exported = opencode.export_sessions(
+        runner, "demo-api", "/home/agent/workspace/demo-api", tmp_path
+    )
     assert exported == ["s1", "s2"]
     assert (tmp_path / "session-s1.json").exists()
     assert oct((tmp_path / "session-s1.json").stat().st_mode & 0o777) == "0o600"

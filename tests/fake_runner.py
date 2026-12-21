@@ -9,7 +9,9 @@ from sandboxspec.runner import CommandResult
 class FakeRunner:
     """Small deterministic native-tool fake for unit tests."""
 
-    def __init__(self, handler: Callable[[list[str], dict[str, Any]], CommandResult | None] | None = None):
+    def __init__(
+        self, handler: Callable[[list[str], dict[str, Any]], CommandResult | None] | None = None
+    ):
         self.handler = handler or (lambda _argv, _kwargs: None)
         self.calls: list[list[str]] = []
 
@@ -65,15 +67,22 @@ def settings_payload() -> list[dict[str, Any]]:
             source="override",
             requires_restart=True,
         ),
-        setting("ssh.agentForwardingEnabled", "bool", False, default=True, source="override", requires_restart=True),
-        setting("ssh.autoCreate", "bool", False, default=False),
-        setting("browser.enabled", "bool", False, default=True, source="override"),
-        setting("clipboard.imagePaste", "bool", False, default=False),
+        setting(
+            "ssh.agentForwardingEnabled",
+            "bool",
+            value=False,
+            default=True,
+            source="override",
+            requires_restart=True,
+        ),
+        setting("ssh.autoCreate", "bool", value=False, default=False),
+        setting("browser.enabled", "bool", value=False, default=True, source="override"),
+        setting("clipboard.imagePaste", "bool", value=False, default=False),
         setting("skills.defaultMode", "string", "off", default="readonly", source="override"),
-        setting("sandbox.fuse", "bool", False, default=True, source="override"),
-        setting("mounts.allowSensitiveState", "bool", False, default=False),
-        setting("model.server.enabled", "bool", True, default=True),
-        setting("env.rememberHostCommands", "bool", False, default=False),
+        setting("sandbox.fuse", "bool", value=False, default=True, source="override"),
+        setting("mounts.allowSensitiveState", "bool", value=False, default=False),
+        setting("model.server.enabled", "bool", value=True, default=True),
+        setting("env.rememberHostCommands", "bool", value=False, default=False),
         setting("kit.allowedSources", "json", ["docker.io/"], default=["docker.io/"]),
         setting("new.setting", "int", 1, default=0),
     ]

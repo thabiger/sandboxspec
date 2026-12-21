@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import config, environment, guest, opencode, policy, settings, variables
+from sandboxspec import config, environment, guest, opencode, policy, scaffold, settings, variables
 from sandboxspec.errors import ConfigError, RuntimeFailure, SecurityBlock
 from sandboxspec.runner import CommandResult
 from tests.fake_runner import FakeRunner, result, settings_payload
@@ -32,24 +32,28 @@ def _env_file(path: Path, data: dict[str, Any]) -> Path:
     return path
 
 
-def test_e01_new_supported_setting_requires_no_python_mapping(repo_root: Path, tmp_path: Path) -> None:
+def test_e01_new_supported_setting_requires_no_python_mapping(
+    repo_root: Path, tmp_path: Path
+) -> None:
     root = _temp_repo(repo_root, tmp_path)
     platform = config.load_platform(root)
     metadata = _metadata(settings_payload())
-    changes = settings.plan_settings(metadata, {**platform["sbx"]["settings"]["set"], "new.setting": 7}, [])
+    changes = settings.plan_settings(
+        metadata, {**platform["sbx"]["settings"]["set"], "new.setting": 7}, []
+    )
     change = next(item for item in changes if item.key == "new.setting")
     assert change.argv == ("sbx", "settings", "set", "new.setting", "7")
 
 
 def test_e02_typed_values_are_single_literal_argv() -> None:
     metadata = {
-        "b": settings.SettingMeta("b", "bool", True, True, "default"),
+        "b": settings.SettingMeta("b", "bool", value=True, default=True, source="default"),
         "i": settings.SettingMeta("i", "int", 1, 1, "default"),
         "f": settings.SettingMeta("f", "float", 1.0, 1.0, "default"),
         "s": settings.SettingMeta("s", "string", "x", "x", "default"),
         "j": settings.SettingMeta("j", "json", [], [], "default"),
     }
-    assert settings.serialize_value(metadata["b"], False) == "false"
+    assert settings.serialize_value(metadata["b"], value=False) == "false"
     assert settings.serialize_value(metadata["i"], 42) == "42"
     assert settings.serialize_value(metadata["f"], 1.5) == "1.5"
     assert settings.serialize_value(metadata["s"], "a b") == "a b"
@@ -115,7 +119,8 @@ def test_e07_resource_and_port_changes_use_native_plan(repo_root: Path, tmp_path
     argv, _ = environment.plan_environment(runner, files, "demo-api")
     assert argv[1:4] == ["env", "plan", "--name"]
     assert "--force" not in argv
-    assert str(files[0].path) in argv and str(files[-1].path) in argv
+    assert str(files[0].path) in argv
+    assert str(files[-1].path) in argv
 
 
 def test_e08_native_opencode_property_preserved(repo_root: Path, tmp_path: Path) -> None:
@@ -157,8 +162,12 @@ def test_e10_new_template_extends_and_cycle(repo_root: Path, tmp_path: Path) -> 
     chain = guest.resolve_template(root, "extra")
     assert chain.order == ["base", "python", "extra"]
     assert "sqlite3" in chain.packages
-    (root / "config/templates/loop-a.yaml").write_text("schema_version: 1\nextends: [loop-b]\n", encoding="utf-8")
-    (root / "config/templates/loop-b.yaml").write_text("schema_version: 1\nextends: [loop-a]\n", encoding="utf-8")
+    (root / "config/templates/loop-a.yaml").write_text(
+        "schema_version: 1\nextends: [loop-b]\n", encoding="utf-8"
+    )
+    (root / "config/templates/loop-b.yaml").write_text(
+        "schema_version: 1\nextends: [loop-a]\n", encoding="utf-8"
+    )
     with pytest.raises(ConfigError, match="cycle"):
         guest.resolve_template(root, "loop-a")
 
@@ -261,9 +270,9 @@ def test_e18_warn_mode_accepts_host_exposing_fields(repo_root: Path, tmp_path: P
         environment.load_native_env(root, reference, mode="enforced")
 
 
-def test_e19_host_workspace_contract_accepted_under_enforced(repo_root: Path, tmp_path: Path) -> None:
-    from sandboxspec import scaffold
-
+def test_e19_host_workspace_contract_accepted_under_enforced(
+    repo_root: Path, tmp_path: Path
+) -> None:
     root = _temp_repo(repo_root, tmp_path)
     project_dir = tmp_path / "host-workspace"
     project_dir.mkdir()
@@ -281,7 +290,9 @@ def test_e15_native_failure_is_clear_and_no_fallback(repo_root: Path, tmp_path: 
     root = _temp_repo(repo_root, tmp_path)
     project = config.load_project(root, "demo-api")
     files = environment.load_composition(root, project)
-    runner = FakeRunner(lambda argv, _kwargs: CommandResult(tuple(argv), 1, "", "unsupported option", 0.0))
+    runner = FakeRunner(
+        lambda argv, _kwargs: CommandResult(tuple(argv), 1, "", "unsupported option", 0.0)
+    )
     with pytest.raises(RuntimeFailure, match="unsupported option"):
         environment.plan_environment(runner, files, "demo-api")
     assert all("--cloud" not in call for call in runner.calls)
@@ -322,6 +333,8 @@ def test_e16_direct_native_rule_is_drift_not_adopted(repo_root: Path, tmp_path: 
     rules = policy.load_native_rules(
         FakeRunner(lambda argv, _kwargs: result(argv, stdout=json.dumps({"rules": native})))
     )
-    plan = policy.plan_policy(sandbox="demo-api", desired=composed, native_rules=rules, owned_rule_ids=[])
+    plan = policy.plan_policy(
+        sandbox="demo-api", desired=composed, native_rules=rules, owned_rule_ids=[]
+    )
     assert [rule.id for rule in plan.unmanaged] == ["manual"]
     assert all(operation.native_rule_id != "manual" for operation in plan.operations)

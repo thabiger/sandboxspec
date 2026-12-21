@@ -8,7 +8,18 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import app, cli, config, environment, guest, opencode, policy, project, scaffold, variables
+from sandboxspec import (
+    app,
+    cli,
+    config,
+    environment,
+    guest,
+    opencode,
+    policy,
+    project,
+    scaffold,
+    variables,
+)
 from sandboxspec.errors import ConfigError, ConflictError
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
@@ -30,7 +41,9 @@ def _runner() -> FakeRunner:
 def _project_dir(tmp_path: Path, name: str = "workspace-api") -> Path:
     directory = tmp_path / name
     directory.mkdir(parents=True)
-    (directory / "pyproject.toml").write_text("[project]\nname = 'workspace-api'\n", encoding="utf-8")
+    (directory / "pyproject.toml").write_text(
+        "[project]\nname = 'workspace-api'\n", encoding="utf-8"
+    )
     return directory
 
 
@@ -128,7 +141,9 @@ def test_workspace_discovery_and_cli_target_resolution(repo_root: Path, tmp_path
         cli.resolve_project_target("other-project", start_dir=nested, catalog_root=repo_root)
 
 
-def test_project_references_cannot_escape_or_shadow_catalog(repo_root: Path, tmp_path: Path) -> None:
+def test_project_references_cannot_escape_or_shadow_catalog(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _project_dir(tmp_path)
     scaffold.scaffold_project(project_dir, catalog_root=repo_root)
     outside = tmp_path / "outside.sbxenv.yaml"
@@ -181,10 +196,7 @@ def test_project_references_cannot_escape_or_shadow_catalog(repo_root: Path, tmp
     local_templates = project_dir / ".sandbox/templates"
     local_templates.mkdir(parents=True)
     (local_templates / "local-python.yaml").write_text(
-        "schema_version: 1\n"
-        "extends: [python]\n"
-        "packages:\n"
-        "  apt: [sqlite3]\n",
+        "schema_version: 1\nextends: [python]\npackages:\n  apt: [sqlite3]\n",
         encoding="utf-8",
     )
     chain = guest.resolve_template(repo_root, "local-python", project_root=project_dir)
@@ -195,7 +207,9 @@ def test_project_references_cannot_escape_or_shadow_catalog(repo_root: Path, tmp
         guest.resolve_template(repo_root, "base", project_root=project_dir)
 
 
-def test_project_local_opencode_fragment_and_reference_rules(repo_root: Path, tmp_path: Path) -> None:
+def test_project_local_opencode_fragment_and_reference_rules(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _project_dir(tmp_path)
     scaffold.scaffold_project(project_dir, catalog_root=repo_root)
     fragments = project_dir / ".sandbox/opencode"
@@ -234,7 +248,9 @@ def test_app_reads_process_argv(monkeypatch, capsys) -> None:
     assert "usage: sandboxspec" in capsys.readouterr().out
 
 
-def test_scaffold_refuses_overwrite_and_cli_init(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+def test_scaffold_refuses_overwrite_and_cli_init(
+    repo_root: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
     project_dir = tmp_path / "go-service"
     project_dir.mkdir()
     (project_dir / "go.mod").write_text("module example.com/go-service\n", encoding="utf-8")
@@ -248,7 +264,9 @@ def test_scaffold_refuses_overwrite_and_cli_init(repo_root: Path, tmp_path: Path
         scaffold.scaffold_project(project_dir, catalog_root=repo_root)
 
 
-def test_receipt_provenance_blocks_cross_project_name_reuse(repo_root: Path, tmp_path: Path) -> None:
+def test_receipt_provenance_blocks_cross_project_name_reuse(
+    repo_root: Path, tmp_path: Path
+) -> None:
     first = _project_dir(tmp_path / "one", "shared-name")
     second = tmp_path / "two" / "shared-name"
     second.mkdir(parents=True)

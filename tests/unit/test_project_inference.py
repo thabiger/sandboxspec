@@ -108,7 +108,9 @@ def test_sbxenv_variable_change_changes_plan_and_hashes(repo_root: Path, tmp_pat
     assert first_hashes["opencode"] != second_hashes["opencode"]
 
 
-def test_profile_destination_variable_resolution_and_invalidation(repo_root: Path, tmp_path: Path) -> None:
+def test_profile_destination_variable_resolution_and_invalidation(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _scaffolded_project(repo_root, tmp_path, name="profile-vars")
     profile_path = project_dir / ".sandbox/profiles/extra.yaml"
     profile_path.parent.mkdir(parents=True)
@@ -119,7 +121,7 @@ def test_profile_destination_variable_resolution_and_invalidation(repo_root: Pat
         "  policy:\n"
         "    allow:\n"
         "      network:\n"
-        "        - destination: \"${EXTRA_HOST}:443\"\n"
+        '        - destination: "${EXTRA_HOST}:443"\n'
         "          reason: Test endpoint\n",
         encoding="utf-8",
     )
@@ -134,7 +136,9 @@ def test_profile_destination_variable_resolution_and_invalidation(repo_root: Pat
     )
     context = _context(repo_root, project_dir, tmp_path)
     assert any(rule.destination == "extra.example.com:443" for rule in context.composed.allows)
-    assert any(resolution.template == "${EXTRA_HOST}:443" for _, resolution in context.composed.resolutions)
+    assert any(
+        resolution.template == "${EXTRA_HOST}:443" for _, resolution in context.composed.resolutions
+    )
     plan = project.provision_plan(context)
     assert "${EXTRA_HOST}:443" in plan.body
     assert "extra.example.com:443" in plan.body
@@ -157,7 +161,9 @@ def test_profile_destination_variable_resolution_and_invalidation(repo_root: Pat
 
 
 def test_hosted_project_loads_without_local_endpoint(repo_root: Path, tmp_path: Path) -> None:
-    project_dir = _scaffolded_project(repo_root, tmp_path, name="hosted-project", inference_mode="hosted")
+    project_dir = _scaffolded_project(
+        repo_root, tmp_path, name="hosted-project", inference_mode="hosted"
+    )
     context = _context(repo_root, project_dir, tmp_path)
     assert context.local_endpoint is None
     assert context.project["inference"]["mode"] == "hosted"
@@ -176,7 +182,7 @@ def test_local_only_requires_local_endpoint_in_manifest(repo_root: Path, tmp_pat
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     del manifest["inference"]["local"]
     manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
-    with pytest.raises(ConfigError, match="inference.local.endpoint is required for local-only"):
+    with pytest.raises(ConfigError, match=r"inference.local.endpoint is required for local-only"):
         config.load_project(repo_root, None, project_root=directory)
 
 
@@ -188,7 +194,8 @@ def test_local_endpoint_supports_hosted_path_but_security_blocks_hosted_target(
     _set_env(project_dir, "hosted-target", {"OLLAMA_ENDPOINT": "https://api.openai.com/v1"})
     context = _context(repo_root, project_dir, tmp_path)
     assert any(
-        issue.code == "S11" and "local endpoint targets hosted inference host api.openai.com" in issue.message
+        issue.code == "S11"
+        and "local endpoint targets hosted inference host api.openai.com" in issue.message
         for issue in context.security_issues
     )
 

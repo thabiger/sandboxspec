@@ -112,7 +112,9 @@ def test_compose_config_merges_files_and_resolves_nested_settings_variables(tmp_
         encoding="utf-8",
     )
     (directory / "override.json").write_text(
-        json.dumps({"model": "external/override", "providers": {"p": {"settings": {"extra": True}}}}),
+        json.dumps(
+            {"model": "external/override", "providers": {"p": {"settings": {"extra": True}}}}
+        ),
         encoding="utf-8",
     )
 
@@ -146,9 +148,13 @@ def test_compose_config_local_only_requires_endpoint_model_and_base_url(tmp_path
     )
     (directory / "no-base.json").write_text(json.dumps({"model": "local/llama"}), encoding="utf-8")
 
-    with pytest.raises(SecurityBlock, match="no project inference.local.endpoint"):
-        opencode.compose_config(root, ["config/opencode/no-model.json"], inference_mode="local-only")
-    with pytest.raises(SecurityBlock, match="must select a model under the native 'local' provider"):
+    with pytest.raises(SecurityBlock, match=r"no project inference.local.endpoint"):
+        opencode.compose_config(
+            root, ["config/opencode/no-model.json"], inference_mode="local-only"
+        )
+    with pytest.raises(
+        SecurityBlock, match="must select a model under the native 'local' provider"
+    ):
         opencode.compose_config(
             root,
             ["config/opencode/no-model.json"],
@@ -164,7 +170,9 @@ def test_compose_config_local_only_requires_endpoint_model_and_base_url(tmp_path
         )
 
 
-def test_compose_config_does_not_rescan_variable_resolved_secret(tmp_path: Path) -> None:
+def test_compose_config_does_not_rescan_variable_resolved_secret(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "root"
     directory = root / "config/opencode"
     directory.mkdir(parents=True)
@@ -192,7 +200,8 @@ def test_compose_config_does_not_rescan_variable_resolved_secret(tmp_path: Path)
         variables={"API_KEY": secret},
     )
 
-    # compose_config scans raw text before ${NAME} substitution, so resolved values are not rescanned.
+    # compose_config scans raw text before ${NAME} substitution, so resolved
+    # values are not rescanned.
     assert composed["providers"]["local"]["settings"]["apiKey"] == secret
 
 
@@ -218,7 +227,9 @@ def test_deploy_config_requires_confirmation(tmp_path: Path) -> None:
         opencode.deploy_config(FakeRunner(), "demo-api", composed, confirmed=False)
 
 
-def test_deploy_config_merges_existing_guest_config_and_preserves_native_keys(tmp_path: Path) -> None:
+def test_deploy_config_merges_existing_guest_config_and_preserves_native_keys(
+    tmp_path: Path,
+) -> None:
     composed = _composed_file(tmp_path)
     state = {
         "guest": json.dumps({"model": "other/model", "mcp": {"mcp-gateway": {"type": "remote"}}}),
@@ -300,7 +311,9 @@ def test_deploy_config_reports_copy_and_readback_failures(tmp_path: Path) -> Non
         opencode.deploy_config(FakeRunner(readback_failure), "demo-api", composed, confirmed=True)
 
 
-def test_deploy_config_ignores_guest_chown_and_chmod_failures(tmp_path: Path) -> None:
+def test_deploy_config_ignores_guest_chown_and_chmod_failures(
+    tmp_path: Path,
+) -> None:
     composed = _composed_file(tmp_path)
     state = {"copied": False}
 
@@ -320,7 +333,8 @@ def test_deploy_config_ignores_guest_chown_and_chmod_failures(tmp_path: Path) ->
 
     deployed = opencode.deploy_config(FakeRunner(handler), "demo-api", composed, confirmed=True)
 
-    # guest chown/chmod return codes are ignored, so deployment still reports success.
+    # guest chown/chmod return codes are ignored, so deployment still reports
+    # success.
     assert deployed.returncode == 0
     assert json.loads(deployed.stdout)["model"] == "local/llama"
 
@@ -345,11 +359,16 @@ class _PolicyNative:
     def handle(self, argv: list[str], _kwargs: dict[str, Any]):
         if argv[:3] == ["sbx", "policy", "ls"]:
             return result(argv, stdout=json.dumps(policy_payload(self.rules)))
-        if argv[:4] in (["sbx", "policy", "allow", "network"], ["sbx", "policy", "deny", "network"]):
+        if argv[:4] in (
+            ["sbx", "policy", "allow", "network"],
+            ["sbx", "policy", "deny", "network"],
+        ):
             if not self.suppress_add:
                 self._generated += 1
                 sandbox = self._option(argv, "--sandbox") or "demo-api"
-                protocols = [self._option(argv, "--protocol") or "tcp"] if "--protocol" in argv else ["tcp"]
+                protocols = (
+                    [self._option(argv, "--protocol") or "tcp"] if "--protocol" in argv else ["tcp"]
+                )
                 record = native_rule(
                     f"generated-{self._generated}",
                     argv[2],
@@ -384,10 +403,14 @@ def test_apply_policy_revokes_before_adds_and_reports_observed_ids() -> None:
     applied = policy.apply_policy(native.runner, plan, confirmed=True)
 
     revoke_index = next(
-        index for index, call in enumerate(native.runner.calls) if call[:4] == ["sbx", "policy", "rm", "network"]
+        index
+        for index, call in enumerate(native.runner.calls)
+        if call[:4] == ["sbx", "policy", "rm", "network"]
     )
     add_index = next(
-        index for index, call in enumerate(native.runner.calls) if call[:4] == ["sbx", "policy", "allow", "network"]
+        index
+        for index, call in enumerate(native.runner.calls)
+        if call[:4] == ["sbx", "policy", "allow", "network"]
     )
     assert revoke_index < add_index
     assert applied.revoked_rule_ids == ["owned-old"]
@@ -421,7 +444,9 @@ def test_apply_policy_rejects_unobservable_add_and_surviving_revoke() -> None:
 
 def test_apply_policy_rejects_conflicts_without_native_calls() -> None:
     runner = FakeRunner()
-    plan = policy.PolicyPlan(sandbox="demo-api", conflicts=["desired allow conflicts with local rule"])
+    plan = policy.PolicyPlan(
+        sandbox="demo-api", conflicts=["desired allow conflicts with local rule"]
+    )
     with pytest.raises(ConflictError, match="conflicts must be resolved"):
         policy.apply_policy(runner, plan, confirmed=True)
     assert runner.calls == []
@@ -430,13 +455,16 @@ def test_apply_policy_rejects_conflicts_without_native_calls() -> None:
 def test_apply_policy_does_not_reject_stale_reviewed_plan() -> None:
     native = _PolicyNative()
     desired = ComposedRules(allows=[NetworkRule("pypi.org:443", "allow")])
-    plan = policy.plan_policy(sandbox="demo-api", desired=desired, native_rules=[], owned_rule_ids=[])
+    plan = policy.plan_policy(
+        sandbox="demo-api", desired=desired, native_rules=[], owned_rule_ids=[]
+    )
     assert [operation.action for operation in plan.operations] == ["add"]
     native.rules.append(native_rule("external", "allow", "pypi.org:443"))
 
     applied = policy.apply_policy(native.runner, plan, confirmed=True)
 
-    # apply_policy does not reject a stale reviewed plan; external drift is not checked.
+    # apply_policy does not reject a stale reviewed plan; external drift is not
+    # checked.
     assert any(call[:4] == ["sbx", "policy", "allow", "network"] for call in native.runner.calls)
     assert applied.added_rule_ids == ["generated-1"]
     assert {rule.id for rule in applied.native_rules} == {"external", "generated-1"}
@@ -467,7 +495,11 @@ def test_verify_policy_matches_expected_decisions_and_probe_targets() -> None:
     violations = policy.verify_policy(FakeRunner(handler), "demo-api", desired)
 
     assert violations == []
-    assert [call[-1] for call in calls] == ["dns.example:53", "probe.example.com:443", "pypi.org:443"]
+    assert [call[-1] for call in calls] == [
+        "dns.example:53",
+        "probe.example.com:443",
+        "pypi.org:443",
+    ]
     assert calls[0][calls[0].index("--protocol") + 1] == "udp"
     assert "--protocol" not in calls[1]
 

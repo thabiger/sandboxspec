@@ -62,14 +62,16 @@ def test_metadata_parse_and_types() -> None:
 
 def test_serialize_native_types() -> None:
     metadata = settings.load_metadata(FakeRunner(SettingsState().handler))
-    assert settings.serialize_value(metadata["ssh.autoCreate"], False) == "false"
+    assert settings.serialize_value(metadata["ssh.autoCreate"], value=False) == "false"
     assert settings.serialize_value(metadata["new.setting"], 4) == "4"
     assert settings.serialize_value(metadata["skills.defaultMode"], "off") == "off"
-    assert settings.serialize_value(metadata["kit.allowedSources"], ["docker.io/"]) == '["docker.io/"]'
+    assert (
+        settings.serialize_value(metadata["kit.allowedSources"], ["docker.io/"]) == '["docker.io/"]'
+    )
     with pytest.raises(ConfigError):
         settings.serialize_value(metadata["ssh.autoCreate"], "false")
     with pytest.raises(ConfigError):
-        settings.serialize_value(metadata["new.setting"], True)
+        settings.serialize_value(metadata["new.setting"], value=True)
 
 
 def test_plan_set_and_unset() -> None:
@@ -127,6 +129,8 @@ def test_missing_setting_is_capability_error() -> None:
 def test_assertions_report_env_override() -> None:
     metadata = settings.load_metadata(FakeRunner(SettingsState().handler))
     violations = settings.check_assertions(metadata, {"new.setting": 2})
-    assert violations and violations[0].key == "new.setting"
+    assert violations
+    assert violations[0].key == "new.setting"
     violations = settings.check_assertions(metadata, {"missing.key": True})
-    assert violations and violations[0].source == "missing"
+    assert violations
+    assert violations[0].source == "missing"

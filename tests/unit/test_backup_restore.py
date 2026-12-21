@@ -18,7 +18,14 @@ from sandboxspec import cli, config, environment, recovery, scaffold
 from sandboxspec.commands import restore as restore_command
 from sandboxspec.errors import BackupError, Cancelled, ConflictError, SecurityBlock
 from sandboxspec.state import BackupIndex, StateStore
-from tests.fake_runner import FakeRunner, inspect_payload, native_rule, result, sandbox_list, settings_payload
+from tests.fake_runner import (
+    FakeRunner,
+    inspect_payload,
+    native_rule,
+    result,
+    sandbox_list,
+    settings_payload,
+)
 
 _GIB = 1024**3
 _PROBE_OUTPUT = "\n".join(
@@ -201,7 +208,10 @@ class _BackupNative:
             return result(argv, stdout=json.dumps(record))
         if argv[:3] == ["sbx", "policy", "ls"]:
             return result(argv, stdout=json.dumps({"rules": self.rules}))
-        if argv[:4] in (["sbx", "policy", "allow", "network"], ["sbx", "policy", "deny", "network"]):
+        if argv[:4] in (
+            ["sbx", "policy", "allow", "network"],
+            ["sbx", "policy", "deny", "network"],
+        ):
             sandbox = self._option(argv, "--sandbox") or self.name
             self.add_rule(argv[2], argv[-1], sandbox)
             return result(argv)
@@ -232,7 +242,9 @@ class _BackupNative:
         if argv[:2] == ["sbx", "inspect"]:
             if not self.sandbox_exists:
                 return result(argv, code=1, stderr=f"sandbox not found: {self.name}")
-            return result(argv, stdout=json.dumps(inspect_payload(self.name, **self.inspect_overrides)))
+            return result(
+                argv, stdout=json.dumps(inspect_payload(self.name, **self.inspect_overrides))
+            )
         if argv[:2] == ["sbx", "cp"]:
             return self._copy(argv)
         if argv[:2] == ["sbx", "exec"]:
@@ -333,7 +345,9 @@ def _restore_plan_and_apply(capsys: pytest.CaptureFixture[str], backup_id: str) 
     return plan_output, capsys.readouterr().out
 
 
-def test_create_backup_success_writes_manifest_sessions_and_index(repo_root: Path, tmp_path: Path) -> None:
+def test_create_backup_success_writes_manifest_sessions_and_index(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_data, files, platform = _demo_inputs(repo_root)
     state = StateStore(tmp_path / "state")
     native = _BackupNative()
@@ -479,12 +493,16 @@ def test_create_backup_copy_failure_cleans_host_staging(repo_root: Path, tmp_pat
         )
 
     assert list(state.path("backups").iterdir()) == []
-    guest_tar = next(call for call in native.runner.calls if call[:2] == ["sbx", "exec"] and "tar" in call)
+    guest_tar = next(
+        call for call in native.runner.calls if call[:2] == ["sbx", "exec"] and "tar" in call
+    )
     guest_archive = guest_tar[guest_tar.index("-czf") + 1]
-    # the guest /tmp archive is left behind when sbx cp fails; host staging is cleaned.
+    # the guest /tmp archive is left behind when sbx cp fails;
+    # host staging is cleaned.
     assert guest_archive.startswith("/tmp/sandboxspec-")
     assert not any(
-        call[:2] == ["sbx", "exec"] and "rm" in call and guest_archive in call for call in native.runner.calls
+        call[:2] == ["sbx", "exec"] and "rm" in call and guest_archive in call
+        for call in native.runner.calls
     )
 
 
@@ -524,7 +542,10 @@ def test_create_backup_host_mounted_skips_source_archive(repo_root: Path, tmp_pa
     assert not (result_obj.directory / "backup.tar.gz").exists()
     assert not any(call[:2] == ["sbx", "cp"] for call in native.runner.calls)
     assert not any(call[:2] == ["sbx", "exec"] and "tar" in call for call in native.runner.calls)
-    assert recovery.validate_backup(result_obj.directory, max_uncompressed_gib=5) == result_obj.manifest
+    assert (
+        recovery.validate_backup(result_obj.directory, max_uncompressed_gib=5)
+        == result_obj.manifest
+    )
 
 
 @pytest.mark.parametrize(
@@ -558,12 +579,17 @@ def _valid_manifest(directory: Path) -> dict[str, Any]:
         "project": "demo-api",
         "workspace_backup": "guest-archive",
         "complete": True,
-        "archive": {"path": "backup.tar.gz", "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()},
+        "archive": {
+            "path": "backup.tar.gz",
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        },
         "sessions": {"count": 0, "ids": [], "path": None},
     }
 
 
-def test_validate_backup_rejects_incomplete_missing_and_unsupported_archive_cases(tmp_path: Path) -> None:
+def test_validate_backup_rejects_incomplete_missing_and_unsupported_archive_cases(
+    tmp_path: Path,
+) -> None:
     directory = tmp_path / "backup"
     directory.mkdir()
 
@@ -609,7 +635,10 @@ def test_validate_backup_host_skipped_manifest_rules(tmp_path: Path) -> None:
 
     invalid_cases = [
         ({**manifest, "archive": {"path": "backup.tar.gz"}}, "must not declare an archive"),
-        ({**manifest, "categories_included": ["source", "sessions"]}, "must not include source or git categories"),
+        (
+            {**manifest, "categories_included": ["source", "sessions"]},
+            "must not include source or git categories",
+        ),
         ({**manifest, "complete": False}, "backup is not marked complete"),
     ]
     for invalid, message in invalid_cases:
@@ -643,17 +672,31 @@ def test_restore_flow_success_writes_receipt_and_journal(
     assert f"Target project: {target_name}" in plan_output
     assert f"Target workspace: /home/agent/workspace/{target_name}" in plan_output
     assert f"Archive: {backup_dir}/backup.tar.gz" in plan_output
-    assert "Restore re-applies current trusted policy and configuration, not old policy." in plan_output
+    assert (
+        "Restore re-applies current trusted policy and configuration, not old policy."
+        in plan_output
+    )
     assert f"\nRestored {backup_id} into {target_name} (sandbox-id-123)." in apply_output
-    assert "Restore is not verified until tests, hashes and application checks pass." in apply_output
+    assert (
+        "Restore is not verified until tests, hashes and application checks pass." in apply_output
+    )
 
     create_calls = [call for call in native.runner.calls if call[:3] == ["sbx", "env", "create"]]
     assert len(create_calls) == 1
     assert create_calls[0][:5] == ["sbx", "env", "create", "--name", target_name]
     assert any(call[:4] == ["sbx", "policy", "allow", "network"] for call in native.runner.calls)
-    assert any(call[:2] == ["sbx", "cp"] and "sandboxspec-restore-" in call[3] for call in native.runner.calls)
-    assert any(call[:2] == ["sbx", "exec"] and "tar" in call and "-xzf" in call for call in native.runner.calls)
-    assert any(call[:2] == ["sbx", "exec"] and "session" in call and "import" in call for call in native.runner.calls)
+    assert any(
+        call[:2] == ["sbx", "cp"] and "sandboxspec-restore-" in call[3]
+        for call in native.runner.calls
+    )
+    assert any(
+        call[:2] == ["sbx", "exec"] and "tar" in call and "-xzf" in call
+        for call in native.runner.calls
+    )
+    assert any(
+        call[:2] == ["sbx", "exec"] and "session" in call and "import" in call
+        for call in native.runner.calls
+    )
 
     receipt = state.read_receipt(target_name)
     assert receipt is not None
@@ -665,13 +708,15 @@ def test_restore_flow_success_writes_receipt_and_journal(
         "archive_sha256": manifest["archive"]["sha256"],
         "session_count": 1,
     }
-    # restore writes an incomplete receipt without policy, connection, inference or opencode.
+    # restore writes an incomplete receipt without policy, connection, inference
+    # or opencode.
     for missing in ("policy", "connection", "inference", "opencode"):
         assert missing not in receipt
     events = _journal_events(state)
     assert any(
         entry["event"] == "restore.complete"
-        and entry["details"] == {
+        and entry["details"]
+        == {
             "project": target_name,
             "backup_id": backup_id,
             "sandbox_id": "sandbox-id-123",
@@ -699,9 +744,13 @@ def test_restore_ignores_guest_extraction_failure(
 
     _, apply_output = _restore_plan_and_apply(capsys, backup_id)
 
-    # the failed guest `tar -xzf` return code is ignored and restore still reports success.
+    # the failed guest `tar -xzf` return code is ignored and restore still
+    # reports success.
     assert f"Restored {backup_id} into {target_name} (sandbox-id-123)." in apply_output
-    assert any(call[:2] == ["sbx", "exec"] and "tar" in call and "-xzf" in call for call in native.runner.calls)
+    assert any(
+        call[:2] == ["sbx", "exec"] and "tar" in call and "-xzf" in call
+        for call in native.runner.calls
+    )
     receipt = state.read_receipt(target_name)
     assert receipt is not None
     assert receipt["status"] == "restored-unverified"

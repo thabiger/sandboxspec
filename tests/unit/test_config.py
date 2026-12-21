@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
-from sandboxspec import config
+from sandboxspec import config, environment
 from sandboxspec.errors import ConfigError, SecurityBlock
 
 
@@ -69,12 +71,8 @@ def test_native_env_allowed_and_forbidden(tmp_path: Path) -> None:
         "sandboxOptions": {"cpus": 2, "memory": "4g", "skills": "off", "fuse": False},
     }
     config_path = tmp_path / "allowed.sbxenv.yaml"
-    import yaml
-
     config_path.write_text(yaml.safe_dump(allowed), encoding="utf-8")
     loaded = config.load_yaml(config_path)
-    from sandboxspec import environment
-
     environment.validate_native_environment(loaded, "allowed.sbxenv.yaml")
 
     forbidden = dict(allowed)
@@ -84,7 +82,7 @@ def test_native_env_allowed_and_forbidden(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "mutation, message",
+    ("mutation", "message"),
     [
         ({"lifecycle": {"initialize": []}}, "host lifecycle"),
         ({"mcp": {"servers": []}}, "MCP"),
@@ -101,8 +99,6 @@ def test_native_env_allowed_and_forbidden(tmp_path: Path) -> None:
     ],
 )
 def test_native_env_forbidden_fields(mutation: dict, message: str) -> None:
-    from sandboxspec import environment
-
     data = {"schemaVersion": "1", "agent": "opencode", **mutation}
     with pytest.raises(SecurityBlock, match=message):
         environment.validate_native_environment(data, "test.sbxenv.yaml")
@@ -121,10 +117,6 @@ def test_rule_requires_explicit_port_for_allow() -> None:
 
 
 def test_project_security_mode_defaults_and_validates(repo_root: Path, tmp_path: Path) -> None:
-    import shutil
-
-    import yaml
-
     project = config.load_project(repo_root, "demo-api")
     assert project["security"]["mode"] == "enforced"
     root = tmp_path / "repo"

@@ -75,7 +75,11 @@ def test_same_name_user_override_replaces_shipped_entirely(repo_root: Path) -> N
 
     _write_yaml(
         root / "templates/python.yaml",
-        {"schema_version": 1, "description": "Replacement python", "packages": {"apt": ["sqlite3"]}},
+        {
+            "schema_version": 1,
+            "description": "Replacement python",
+            "packages": {"apt": ["sqlite3"]},
+        },
     )
     chain = guest.resolve_template(repo_root, "python")
     assert chain.order == ["python"]
@@ -125,9 +129,13 @@ def test_cross_layer_extends_and_project_local_extension(repo_root: Path, tmp_pa
     )
     chain = guest.resolve_template(repo_root, "rust-local", project_root=project)
     assert chain.order == ["base", "rust", "rust-local"]
-    assert "rustc" in chain.packages and "cargo" in chain.packages
+    assert "rustc" in chain.packages
+    assert "cargo" in chain.packages
     composed = policy.compose_profiles(repo_root, ["rust-local"], [], [], project_root=project)
-    assert {rule.destination for rule in composed.allows} == {"crates.io:443", "static.crates.io:443"}
+    assert {rule.destination for rule in composed.allows} == {
+        "crates.io:443",
+        "static.crates.io:443",
+    }
 
     _write_yaml(
         project / ".sandbox/templates/rust.yaml",

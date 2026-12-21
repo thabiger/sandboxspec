@@ -26,7 +26,7 @@ def test_packaged_catalog_root_and_override(repo_root: Path, tmp_path: Path, mon
 
     missing = tmp_path / "missing-catalog"
     monkeypatch.setenv("SANDBOXSPEC_CATALOG", str(missing))
-    with pytest.raises(ConfigError, match="missing config/platform.yaml"):
+    with pytest.raises(ConfigError, match=r"missing config/platform.yaml"):
         config.catalog_root()
 
 
@@ -35,13 +35,15 @@ def test_user_config_overrides_platform_and_catalog_files(repo_root: Path, tmp_p
     user_root.mkdir(parents=True)
     platform = yaml.safe_load((repo_root / "config/platform.yaml").read_text(encoding="utf-8"))
     platform["backup"]["retention_count"] = 9
-    (user_root / "platform.yaml").write_text(yaml.safe_dump(platform, sort_keys=False), encoding="utf-8")
+    (user_root / "platform.yaml").write_text(
+        yaml.safe_dump(platform, sort_keys=False), encoding="utf-8"
+    )
 
     assert config.platform_config_path(repo_root) == (user_root / "platform.yaml").resolve()
     assert config.load_platform(repo_root)["backup"]["retention_count"] == 9
 
     (user_root / "environments").mkdir()
-    override_env = (user_root / "environments/base.sbxenv.yaml")
+    override_env = user_root / "environments/base.sbxenv.yaml"
     shutil.copyfile(repo_root / "config/environments/base.sbxenv.yaml", override_env)
     resolved = config.resolve_config_reference(
         repo_root,
@@ -102,8 +104,10 @@ def test_platform_legacy_inference_block_rejected(repo_root: Path, tmp_path: Pat
     user_root.mkdir(parents=True)
     platform = yaml.safe_load((repo_root / "config/platform.yaml").read_text(encoding="utf-8"))
     platform["inference"] = {"local": {"endpoint": "http://192.0.2.20:1234/v1"}}
-    (user_root / "platform.yaml").write_text(yaml.safe_dump(platform, sort_keys=False), encoding="utf-8")
-    with pytest.raises(ConfigError, match="platform.inference was removed"):
+    (user_root / "platform.yaml").write_text(
+        yaml.safe_dump(platform, sort_keys=False), encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=r"platform.inference was removed"):
         config.load_platform(repo_root)
 
 

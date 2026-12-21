@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -12,9 +13,17 @@ import pytest
 import yaml
 
 from sandboxspec import app, config, environment, policy, project, recovery, scaffold, verify
+from sandboxspec.commands import restore
 from sandboxspec.errors import BackupError, ConfigError, SecurityBlock
 from sandboxspec.state import BackupIndex, StateStore
-from tests.fake_runner import FakeRunner, inspect_payload, policy_payload, result, sandbox_list, settings_payload
+from tests.fake_runner import (
+    FakeRunner,
+    inspect_payload,
+    policy_payload,
+    result,
+    sandbox_list,
+    settings_payload,
+)
 
 
 def _host_project(repo_root: Path, tmp_path: Path, name: str = "host-api") -> Path:
@@ -52,7 +61,9 @@ def _context_runner(project_dir: Path, name: str = "host-api") -> FakeRunner:
 
 def test_scaffold_host_workspace_manifest_and_composition(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _host_project(repo_root, tmp_path)
-    raw_manifest = yaml.safe_load(config.workspace_manifest_path(project_dir).read_text(encoding="utf-8"))
+    raw_manifest = yaml.safe_load(
+        config.workspace_manifest_path(project_dir).read_text(encoding="utf-8")
+    )
     assert raw_manifest["workspace"] == {"mount": "host", "git": {"mode": "existing"}}
     raw_env = yaml.safe_load(
         (project_dir / ".sandbox/host-api.sbxenv.yaml").read_text(encoding="utf-8"),
@@ -84,7 +95,7 @@ def test_scaffold_cli_host_workspace(repo_root: Path, tmp_path: Path, monkeypatc
 
 
 @pytest.mark.parametrize(
-    "workspace, message",
+    ("workspace", "message"),
     [
         (
             {"directory": "/home/agent/workspace/x", "mount": "host", "git": {"mode": "existing"}},
@@ -128,7 +139,7 @@ def test_host_workspace_rejected_for_legacy_project(repo_root: Path, tmp_path: P
 
 
 @pytest.mark.parametrize(
-    "workspace, message",
+    ("workspace", "message"),
     [
         (".", "must resolve to the project root"),
         (
@@ -165,7 +176,9 @@ def test_host_workspace_valid_declaration_accepted_in_enforced_and_other_finding
     env_path = project_dir / ".sandbox" / "project.sbxenv.yaml"
     data = {"schemaVersion": "1", "name": "project", "agent": "opencode", "workspace": ".."}
     assert (
-        environment.validate_native_environment(data, "project.sbxenv.yaml", host_root=project_dir, env_path=env_path)
+        environment.validate_native_environment(
+            data, "project.sbxenv.yaml", host_root=project_dir, env_path=env_path
+        )
         == []
     )
     data["additionalWorkspaces"] = [{"path": "../other"}]
@@ -187,7 +200,9 @@ def test_host_workspace_valid_declaration_accepted_in_enforced_and_other_finding
     assert [finding.field for finding in findings] == ["additionalWorkspaces"]
 
 
-def test_host_composition_requires_exact_workspace_declaration(repo_root: Path, tmp_path: Path) -> None:
+def test_host_composition_requires_exact_workspace_declaration(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     env_path = project_dir / ".sandbox/host-api.sbxenv.yaml"
     data = yaml.safe_load(env_path.read_text(encoding="utf-8"))
@@ -272,13 +287,24 @@ def test_workspace_contract_host_mismatches_are_hard_in_warn_mode(tmp_path: Path
     cases = [
         (_info(workspace=None), "is mountless"),
         (_info(workspace=str(other), effective_working_dir=str(project_dir)), "does not match"),
-        (_info(workspace=str(project_dir), effective_working_dir=str(other)), "effective working directory"),
         (
-            _info(workspace=str(project_dir), effective_working_dir=str(project_dir), host_mounts=(str(other),)),
+            _info(workspace=str(project_dir), effective_working_dir=str(other)),
+            "effective working directory",
+        ),
+        (
+            _info(
+                workspace=str(project_dir),
+                effective_working_dir=str(project_dir),
+                host_mounts=(str(other),),
+            ),
             "unexpected host mounts",
         ),
         (
-            _info(workspace=str(project_dir), effective_working_dir=str(project_dir), runtime_mounts=("/run",)),
+            _info(
+                workspace=str(project_dir),
+                effective_working_dir=str(project_dir),
+                runtime_mounts=("/run",),
+            ),
             "runtime mounts",
         ),
     ]
@@ -287,7 +313,9 @@ def test_workspace_contract_host_mismatches_are_hard_in_warn_mode(tmp_path: Path
             environment.assert_workspace_contract(info, contract, mode="warn")
 
 
-def test_create_environment_host_contract_inspects_expected_mount(repo_root: Path, tmp_path: Path) -> None:
+def test_create_environment_host_contract_inspects_expected_mount(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     loaded = config.load_project(repo_root, None, project_root=project_dir)
     files = environment.load_composition(repo_root, loaded, project_root=project_dir)
@@ -337,7 +365,9 @@ def test_create_environment_host_contract_inspects_expected_mount(repo_root: Pat
         )
 
 
-def test_host_provision_plan_receipt_recreation_and_workspace_init(repo_root: Path, tmp_path: Path) -> None:
+def test_host_provision_plan_receipt_recreation_and_workspace_init(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     state = StateStore(tmp_path / "state")
     runner = _context_runner(project_dir)
@@ -354,7 +384,7 @@ def test_host_provision_plan_receipt_recreation_and_workspace_init(repo_root: Pa
     assert "WARN host-mounted workspace" in plan.body
 
     runner.calls.clear()
-    project._init_workspace(context)  # noqa: SLF001
+    project._init_workspace(context)
     assert runner.calls == []
 
     project.write_receipt(
@@ -374,9 +404,14 @@ def test_host_provision_plan_receipt_recreation_and_workspace_init(repo_root: Pa
         runner=runner,
         project_root=project_dir,
     )
-    assert not any("workspace mount contract" in reason for reason in project.recreation_reasons(reloaded))
+    assert not any(
+        "workspace mount contract" in reason for reason in project.recreation_reasons(reloaded)
+    )
     reloaded.receipt["workspace"] = {"mount": "host", "directory": str(tmp_path / "other")}
-    assert any("workspace mount contract changed" in reason for reason in project.recreation_reasons(reloaded))
+    assert any(
+        "workspace mount contract changed" in reason
+        for reason in project.recreation_reasons(reloaded)
+    )
 
 
 def test_host_preflight_requires_existing_project_root(repo_root: Path, tmp_path: Path) -> None:
@@ -391,7 +426,7 @@ def test_host_preflight_requires_existing_project_root(repo_root: Path, tmp_path
     missing = tmp_path / "missing"
     context.project["workspace"]["directory"] = str(missing)
     with pytest.raises(SecurityBlock, match="does not exist or is not a directory"):
-        project._workspace_preflight(context)  # noqa: SLF001
+        project._workspace_preflight(context)
 
 
 def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_path: Path) -> None:
@@ -407,7 +442,7 @@ def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_pa
     desired = context.composed
     expected: dict[str, bool] = {}
     for rule in desired.all_rules():
-        target = policy._probe_target(rule.destination)  # noqa: SLF001
+        target = policy._probe_target(rule.destination)
         expected[target] = rule.decision == "allow"
     observed_workspace = {"value": str(project_dir)}
 
@@ -486,7 +521,9 @@ def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_pa
     assert checks["workspace contract and loopback"].status == "FAIL"
 
 
-def test_host_backup_skips_source_and_validates_without_archive(repo_root: Path, tmp_path: Path) -> None:
+def test_host_backup_skips_source_and_validates_without_archive(
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     loaded = config.load_project(repo_root, None, project_root=project_dir)
     loaded["backup"]["sessions"] = False
@@ -547,8 +584,6 @@ def _guest_backup_fixture(state: StateStore, project: str = "other") -> str:
         info = tarfile.TarInfo("workspace/a.txt")
         data = b"hello"
         info.size = len(data)
-        import io
-
         handle.addfile(info, io.BytesIO(data))
     manifest = {
         "schema_version": 1,
@@ -573,9 +608,9 @@ def _guest_backup_fixture(state: StateStore, project: str = "other") -> str:
     return backup_id
 
 
-def test_restore_refuses_host_skipped_backup_and_host_target(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
-    from sandboxspec.commands import restore
-
+def test_restore_refuses_host_skipped_backup_and_host_target(
+    repo_root: Path, tmp_path: Path, monkeypatch
+) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     state_root = tmp_path / "state"
     monkeypatch.setenv("SANDBOXSPEC_STATE", str(state_root))

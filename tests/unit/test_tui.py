@@ -153,9 +153,11 @@ def test_raw_session_restores_terminal_on_error(monkeypatch) -> None:
     monkeypatch.setattr(sys, "stdin", FakeInput())
     monkeypatch.setattr(sys, "stdout", output)
     monkeypatch.setattr(tui.termios, "tcgetattr", lambda fd: original)
-    monkeypatch.setattr(tui.termios, "tcsetattr", lambda fd, when, attrs: restored.append((fd, when, attrs)))
+    monkeypatch.setattr(
+        tui.termios, "tcsetattr", lambda fd, when, attrs: restored.append((fd, when, attrs))
+    )
     raw_calls: list[int] = []
-    monkeypatch.setattr(tui.tty, "setcbreak", lambda fd: raw_calls.append(fd))
+    monkeypatch.setattr(tui.tty, "setcbreak", raw_calls.append)
 
     with pytest.raises(RuntimeError, match="render failed"), tui._raw_session():
         raise RuntimeError("render failed")
@@ -170,18 +172,18 @@ def test_raw_session_restores_terminal_on_error(monkeypatch) -> None:
 
 def test_raw_mode_supported_requires_terminals_and_non_dumb_term(monkeypatch) -> None:
     class Stream:
-        def __init__(self, tty: bool) -> None:
+        def __init__(self, *, tty: bool) -> None:
             self._tty = tty
 
         def isatty(self) -> bool:
             return self._tty
 
-    monkeypatch.setattr(sys, "stdin", Stream(True))
-    monkeypatch.setattr(sys, "stdout", Stream(True))
+    monkeypatch.setattr(sys, "stdin", Stream(tty=True))
+    monkeypatch.setattr(sys, "stdout", Stream(tty=True))
     monkeypatch.setenv("TERM", "xterm-256color")
     assert tui.raw_mode_supported() is True
     monkeypatch.setenv("TERM", "dumb")
     assert tui.raw_mode_supported() is False
     monkeypatch.setenv("TERM", "xterm-256color")
-    monkeypatch.setattr(sys, "stdout", Stream(False))
+    monkeypatch.setattr(sys, "stdout", Stream(tty=False))
     assert tui.raw_mode_supported() is False

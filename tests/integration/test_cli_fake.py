@@ -26,7 +26,16 @@ elif args[:2] == ["settings", "get"]:
 elif args[:2] == ["policy", "ls"]:
     print(json.dumps(scenario["policy"]))
 elif args[:2] == ["policy", "check"]:
-    print(json.dumps({"allowed": False, "target": args[-1], "context": "sandbox", "rule": "default-deny"}))
+    print(
+        json.dumps(
+            {
+                "allowed": False,
+                "target": args[-1],
+                "context": "sandbox",
+                "rule": "default-deny",
+            }
+        )
+    )
 elif args[:2] == ["env", "plan"]:
     print(scenario["env_plan"])
 elif args[:2] == ["ls", "--format"]:
@@ -187,11 +196,14 @@ def test_host_check_and_verify_contract_with_fake_native_tool(tmp_path: Path) ->
 
 def test_invalid_project_and_init_list_with_fake_native_tool(tmp_path: Path) -> None:
     scenario, bin_dir, calls = _scenario(tmp_path)
-    missing = _invoke(tmp_path, scenario, bin_dir, calls, {}, ["plan", "--project", "missing-project"])
+    missing = _invoke(
+        tmp_path, scenario, bin_dir, calls, {}, ["plan", "--project", "missing-project"]
+    )
     assert missing.returncode == 2
     assert missing.stdout == ""
     assert missing.stderr == (
-        "error: project composition not found: projects/missing-project.yaml or .sandbox/sandbox.yaml\n"
+        "error: project composition not found: projects/missing-project.yaml or "
+        ".sandbox/sandbox.yaml\n"
     )
 
     listing = _invoke(tmp_path, scenario, bin_dir, calls, {}, ["init", "--list-templates"])

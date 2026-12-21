@@ -40,7 +40,8 @@ def test_probe_and_validate_debian_agent() -> None:
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout=PROBE))
     info = guest.probe_guest(runner, "demo-api")
     assert info.user == "agent"
-    assert info.is_debian and info.is_arm64
+    assert info.is_debian
+    assert info.is_arm64
     guest.validate_guest_platform(info)
     assert info.tools["docker"] == "/usr/bin/docker"
 

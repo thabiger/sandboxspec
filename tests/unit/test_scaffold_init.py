@@ -23,7 +23,9 @@ def _user_root() -> Path:
     return root
 
 
-def _project(tmp_path: Path, marker: str | None = "pyproject.toml", name: str = "demo-project") -> Path:
+def _project(
+    tmp_path: Path, marker: str | None = "pyproject.toml", name: str = "demo-project"
+) -> Path:
     directory = tmp_path / name
     directory.mkdir(parents=True)
     if marker is not None:
@@ -42,7 +44,9 @@ def _write_profile(path: Path, destination: str, *, description: str = "") -> Pa
     )
 
 
-def test_custom_user_template_detected_and_env_layer_included(repo_root: Path, tmp_path: Path) -> None:
+def test_custom_user_template_detected_and_env_layer_included(
+    repo_root: Path, tmp_path: Path
+) -> None:
     user_root = _user_root()
     _write_yaml(
         user_root / "templates/rust.yaml",
@@ -54,7 +58,9 @@ def test_custom_user_template_detected_and_env_layer_included(repo_root: Path, t
             "recommended_profiles": ["rust"],
         },
     )
-    _write_profile(user_root / "profiles/rust.yaml", "crates.io:443", description="Rust package hosts")
+    _write_profile(
+        user_root / "profiles/rust.yaml", "crates.io:443", description="Rust package hosts"
+    )
     _write_yaml(
         user_root / "environments/rust.sbxenv.yaml",
         {"schemaVersion": "1", "agent": "opencode", "sandboxOptions": {"cpus": 4}},
@@ -74,7 +80,9 @@ def test_custom_user_template_detected_and_env_layer_included(repo_root: Path, t
     assert guest.resolve_template(repo_root, "rust", project_root=project).order == ["rust"]
 
 
-def test_detection_glob_priority_tie_fallback_and_non_inheritance(repo_root: Path, tmp_path: Path) -> None:
+def test_detection_glob_priority_tie_fallback_and_non_inheritance(
+    repo_root: Path, tmp_path: Path
+) -> None:
     user_root = _user_root()
     project = _project(tmp_path, marker=None, name="glob-project")
     (project / "App.csproj").write_text("<Project />\n", encoding="utf-8")
@@ -128,10 +136,15 @@ def test_detection_glob_priority_tie_fallback_and_non_inheritance(repo_root: Pat
         scaffold.detect_template(empty_project, missing_catalog)
 
 
-def test_cli_profile_flags_and_default_profiles(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+def test_cli_profile_flags_and_default_profiles(
+    repo_root: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
     project_dir = _project(tmp_path, name="flag-project")
     monkeypatch.chdir(project_dir)
-    assert app.main(["init", "--profile", "git", "--profile", "git", "--without-profile", "vscode"]) == 0
+    assert (
+        app.main(["init", "--profile", "git", "--profile", "git", "--without-profile", "vscode"])
+        == 0
+    )
     loaded = config.load_project(repo_root, None, project_root=project_dir)
     assert loaded["network"]["profiles"] == [
         "base",
@@ -202,7 +215,9 @@ def test_list_commands_include_user_entries_and_create_nothing(
             "detect": {"files": ["Cargo.toml"], "priority": 7},
         },
     )
-    _write_profile(user_root / "profiles/rust.yaml", "crates.io:443", description="Rust package hosts")
+    _write_profile(
+        user_root / "profiles/rust.yaml", "crates.io:443", description="Rust package hosts"
+    )
     project = _project(tmp_path, marker=None, name="list-project")
     monkeypatch.chdir(project)
 

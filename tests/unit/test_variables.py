@@ -45,7 +45,9 @@ def test_resolve_is_single_pass_and_rejects_nested_placeholder() -> None:
 
 
 def test_collect_variables_merges_layers_and_rejects_reserved_names(tmp_path) -> None:
-    first = NativeEnvFile("one", tmp_path / "one.yaml", {"env": {"HOST": "192.0.2.1", "OTHER": "x"}}, "0")
+    first = NativeEnvFile(
+        "one", tmp_path / "one.yaml", {"env": {"HOST": "192.0.2.1", "OTHER": "x"}}, "0"
+    )
     second = NativeEnvFile("two", tmp_path / "two.yaml", {"env": {"HOST": "192.0.2.2"}}, "0")
     assert environment.collect_variables([first, second]) == {"HOST": "192.0.2.2", "OTHER": "x"}
 

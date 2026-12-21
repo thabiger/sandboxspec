@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import policy, security, settings, variables
+from sandboxspec import config, policy, security, settings, variables
 from sandboxspec.errors import SecurityBlock
 from sandboxspec.policy import NetworkRule
 from tests.fake_runner import FakeRunner, settings_payload
@@ -41,8 +41,6 @@ def test_mandatory_settings_fail_fuse_and_feature_ssh_shape() -> None:
 
 
 def test_platform_contradiction_rejected(repo_root: Path) -> None:
-    from sandboxspec import config
-
     platform = config.load_platform(repo_root)
     broken = copy.deepcopy(platform)
     broken["security"]["assertions"]["sandbox"]["local_only"] = False
@@ -51,8 +49,6 @@ def test_platform_contradiction_rejected(repo_root: Path) -> None:
 
 
 def test_local_only_denies_required(repo_root: Path) -> None:
-    from sandboxspec import config
-
     project = config.load_project(repo_root, "demo-api")
     endpoint = project["inference"]["local"]["endpoint"]
     local_vars = {
@@ -61,7 +57,16 @@ def test_local_only_denies_required(repo_root: Path) -> None:
     }
     composed = policy.compose_profiles(
         repo_root,
-        ["base", "os-packages", "python", "containers", "vscode", "opencode", "local-llm", "local-only"],
+        [
+            "base",
+            "os-packages",
+            "python",
+            "containers",
+            "vscode",
+            "opencode",
+            "local-llm",
+            "local-only",
+        ],
         [],
         [],
         variables=local_vars,
@@ -88,9 +93,9 @@ def test_local_only_denies_required(repo_root: Path) -> None:
 
 def test_deny_wildcard_coverage() -> None:
     denies = [NetworkRule("*.example.com:443", "deny")]
-    assert security._deny_covers(denies, "api.example.com:443")  # noqa: SLF001
-    assert not security._deny_covers(denies, "example.com:443")  # noqa: SLF001
-    assert security._deny_covers([NetworkRule("**.example.com:443", "deny")], "a.b.example.com:443")  # noqa: SLF001
+    assert security._deny_covers(denies, "api.example.com:443")
+    assert not security._deny_covers(denies, "example.com:443")
+    assert security._deny_covers([NetworkRule("**.example.com:443", "deny")], "a.b.example.com:443")
 
 
 def test_secret_shape_detection() -> None:
