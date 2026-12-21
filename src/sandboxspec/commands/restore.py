@@ -12,7 +12,7 @@ from sandboxspec import cli, config, environment, guest, policy, recovery
 from sandboxspec import plan as plan_model
 from sandboxspec import project as project_model
 from sandboxspec.errors import AppError, Cancelled, ConflictError, SecurityBlock
-from sandboxspec.state import StateStore, utc_now
+from sandboxspec.state import StateStore
 
 logger = logging.getLogger(__name__)
 
@@ -26,14 +26,15 @@ def _backup_entry(state: StateStore, backup_id: str) -> dict[str, Any]:
 
 
 def _extract_restore(
-    runner: cli.Runner,
-    project_name: str,
-    workspace: str,
+    context: project_model.ProjectContext,
     archive: Path,
     session_dir: Path | None,
 ) -> None:
+    runner = context.runner
+    project_name = context.project["name"]
+    workspace = context.project["workspace"]["directory"]
     guest.run_guest(runner, project_name, ["mkdir", "-p", workspace])
-    guest_archive = f"/tmp/sandboxspec-restore-{utc_now().replace(':', '')}.tar.gz"
+    guest_archive = f"/tmp/sandboxspec-restore-{context.state.now().replace(':', '')}.tar.gz"
     copy = runner.run(["sbx", "cp", str(archive), f"{project_name}:{guest_archive}"], check=False)
     if copy.returncode != 0:
         raise ConflictError("native archive transfer failed")
@@ -165,9 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         project_model.deploy_config(target_context)
         _extract_restore(
-            target_context.runner,
-            target_project_name,
-            target_context.project["workspace"]["directory"],
+            target_context,
             Path(entry["path"]) / "backup.tar.gz",
             Path(entry["path"]) / "sessions" if manifest.get("sessions", {}).get("count") else None,
         )
@@ -176,7 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "schema_version": 1,
             "project": target_project_name,
             "status": "restored-unverified",
-            "updated_at": utc_now(),
+            "updated_at": target_context.state.now(),
             "security_mode": target_context.mode,
             "workspace": project_model._workspace_contract(target_context),
             "source": project_model.project_source(target_context),

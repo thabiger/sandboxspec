@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
 import re
 import shutil
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -419,6 +421,33 @@ def test_create_backup_success_writes_manifest_sessions_and_index(
     assert events[-1]["details"] == {"project": "demo-api", "backup_id": result_obj.backup_id}
     assert any(call[:2] == ["sbx", "cp"] for call in native.runner.calls)
     assert any(call[:2] == ["sbx", "exec"] and "tar" in call for call in native.runner.calls)
+
+
+def test_create_backup_uses_injected_clock_for_id_manifest_and_journal(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    fixed = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
+    project_data, files, platform = _demo_inputs(repo_root)
+    settings = dataclasses.replace(config.AppSettings.from_environ({}), clock=lambda: fixed)
+    state = StateStore(tmp_path / "state", settings=settings)
+    native = _BackupNative()
+
+    result_obj = recovery.create_backup(
+        native.runner,
+        state=state,
+        project=project_data,
+        files=files,
+        platform=platform,
+        repo_root=repo_root,
+        confirmed=True,
+    )
+
+    assert result_obj.backup_id == "demo-api-20310203t040506z"
+    assert result_obj.directory == state.path("backups", result_obj.backup_id)
+    assert result_obj.manifest["created_at"] == "2031-02-03T04:05:06Z"
+    assert BackupIndex(state).load()[0]["created_at"] == "2031-02-03T04:05:06Z"
+    events = _journal_events(state)
+    assert events[-1]["at"] == "2031-02-03T04:05:06Z"
 
 
 def test_create_backup_requires_confirmation(repo_root: Path, tmp_path: Path) -> None:

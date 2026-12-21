@@ -79,7 +79,7 @@ class CommandResult:
 
 
 class Runner:
-    """Execute trusted native tools as argv, with cloud and shell guards."""
+    """Execute trusted native tools as argv, with cloud, timeout and shell guards."""
 
     _CLOUD_ENV_NAMES = (
         "SBX_CLOUD",
@@ -94,7 +94,12 @@ class Runner:
         env: Mapping[str, str] | None = None,
         timeout: float = 120.0,
     ) -> None:
-        """Create a runner with an explicit PATH, environment and default timeout."""
+        """Create a runner with an explicit PATH, environment and default timeout.
+
+        Non-interactive native commands use ``timeout`` seconds unless a
+        per-command override is supplied. Interactive approval commands
+        intentionally have no timeout; see :meth:`run_interactive`.
+        """
         self.path_env = path_env if path_env is not None else ""
         self.base_env = dict(env) if env is not None else {}
         self.timeout = timeout
@@ -234,6 +239,10 @@ class Runner:
         This is used only for commands whose approval must remain native, such as
         `sbx env create` and `sbx env rm`. The caller is responsible for the
         automation-level confirmation before invoking this method.
+
+        Interactive native commands intentionally wait for operator approval
+        with no timeout, so the non-interactive command timeout policy does not
+        apply here.
         """
         command = self.validate_argv(argv)
         command[0] = self.resolve(command[0])

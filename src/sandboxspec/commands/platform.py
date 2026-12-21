@@ -11,7 +11,7 @@ from sandboxspec import cli, config, policy, security, settings
 from sandboxspec import plan as plan_model
 from sandboxspec.errors import AppError
 from sandboxspec.runner import Runner
-from sandboxspec.state import StateStore, utc_now
+from sandboxspec.state import StateStore
 
 logger = logging.getLogger(__name__)
 
@@ -139,9 +139,10 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     post_issues = security.check_platform_assertions(
         platform, result.post_metadata
     ) + _host_policy_issues(runner)
+    timestamp = state.now()
     evidence = {
         "schema_version": 1,
-        "at": utc_now(),
+        "at": timestamp,
         "platform_file_sha256": config.file_sha256(config.platform_config_path(cli.catalog_root())),
         "plan_digest": reviewed.digest,
         "applied": [
@@ -159,7 +160,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
             {"code": issue.code, "message": issue.message} for issue in post_issues
         ],
     }
-    path = state.write_evidence(f"platform-apply-{utc_now().replace(':', '')}.json", evidence)
+    path = state.write_evidence(f"platform-apply-{timestamp.replace(':', '')}.json", evidence)
     state.journal("platform.apply", {"evidence": str(path), "applied": len(result.applied)})
     logger.info(
         "applied host baseline: applied=%d skipped=%d",

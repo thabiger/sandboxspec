@@ -19,7 +19,7 @@ from sandboxspec import plan as plan_model
 from sandboxspec.errors import ConfigError, ConflictError, SecurityBlock
 from sandboxspec.guardrails import GuardrailFinding
 from sandboxspec.runner import Runner, redact_text
-from sandboxspec.state import StateStore, utc_now
+from sandboxspec.state import StateStore
 from sandboxspec.variables import ResolvedValue
 
 MIN_FREE_DISK_GIB = 5
@@ -626,7 +626,7 @@ def write_receipt(
         "schema_version": 1,
         "project": context.project["name"],
         "status": status,
-        "updated_at": utc_now(),
+        "updated_at": context.state.now(),
         "security_mode": context.mode,
         "workspace": _workspace_contract(context),
         "source": project_source(context),
@@ -877,7 +877,7 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
                 "schema_version": 1,
                 "project": context.project["name"],
                 "status": "reconciled",
-                "updated_at": utc_now(),
+                "updated_at": context.state.now(),
                 "security_mode": context.mode,
                 "workspace": _workspace_contract(context),
                 "source": project_source(context),

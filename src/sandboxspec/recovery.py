@@ -7,7 +7,6 @@ import json
 import logging
 import shutil
 import tarfile
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,7 +26,6 @@ from sandboxspec.state import (
     BackupIndex,
     StateStore,
     atomic_write_json,
-    utc_now,
     validate_backup_id,
 )
 
@@ -81,9 +79,10 @@ class BackupResult:
     session_ids: list[str]
 
 
-def new_backup_id(project: str) -> str:
-    """Generate a lowercase timestamped backup ID."""
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()).lower()
+def new_backup_id(project: str, *, clock: config.Clock | None = None) -> str:
+    """Generate a lowercase timestamped backup ID from an injected UTC clock."""
+    resolved = clock if clock is not None else config.current_settings().clock
+    stamp = config.format_backup_timestamp(resolved())
     value = f"{project}-{stamp}"
     validate_backup_id(value)
     return value
@@ -126,7 +125,7 @@ def plan_backup(
     if free < MIN_STAGING_FREE_GIB:
         raise BackupError(f"insufficient free space for staging: {free:.1f} GiB")
     return BackupPlan(
-        backup_id=backup_id or new_backup_id(project["name"]),
+        backup_id=backup_id or new_backup_id(project["name"], clock=state.clock),
         project=project["name"],
         sandbox=info,
         workspace=project["workspace"]["directory"],
@@ -423,7 +422,7 @@ def create_backup(
             "sandbox_id": plan.sandbox.id,
             "workspace": project["workspace"]["directory"],
             "workspace_backup": "host-skipped" if host_mounted else "guest-archive",
-            "created_at": utc_now(),
+            "created_at": state.now(),
             "tool_versions": {},
             "configuration_hashes": {
                 **{env.reference: env.sha256 for env in files},

@@ -95,7 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     receipt.update(
         {
             "status": "removed",
-            "removed_at": utc_now(),
+            "removed_at": utc_now(context.state.clock),
             "sandbox": {"name": name, "id": info.id},
         }
     )

@@ -22,11 +22,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     context = cli.project_context(args.project)
     report = verify_service.verify_project(context)
     print(verify_service.format_report(report))
+    timestamp = utc_now(context.state.clock)
     path = context.state.write_evidence(
-        f"verify-{context.project['name']}-{utc_now().replace(':', '')}.json",
+        f"verify-{context.project['name']}-{timestamp.replace(':', '')}.json",
         {
             "project": report.project,
-            "at": utc_now(),
+            "at": timestamp,
             "checks": [check.__dict__ for check in report.checks],
             "warnings": report.warnings,
         },

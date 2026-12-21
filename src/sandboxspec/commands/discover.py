@@ -11,7 +11,7 @@ from typing import Any
 from sandboxspec import cli
 from sandboxspec.errors import CapabilityError
 from sandboxspec.runner import CommandResult, Runner, display_argv, redact_text
-from sandboxspec.state import utc_now
+from sandboxspec.state import StateStore, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +61,13 @@ def _parse_maybe_json(result: CommandResult) -> Any:
         return None
 
 
-def discover(runner: Runner) -> dict[str, Any]:
-    """Collect read-only native capability evidence."""
+def discover(runner: Runner, *, state: StateStore | None = None) -> dict[str, Any]:
+    """Collect read-only native capability evidence.
+
+    Args:
+        runner: Trusted native command runner.
+        state: Optional state store whose injected clock timestamps the evidence.
+    """
     records: list[dict[str, Any]] = []
     for argv in COMMANDS:
         try:
@@ -87,7 +92,8 @@ def discover(runner: Runner) -> dict[str, Any]:
         if parsed is not None:
             record["parsed"] = _redact_json(parsed)
         records.append(record)
-    return {"at": utc_now(), "read_only": True, "commands": records}
+    timestamp = state.now() if state is not None else utc_now()
+    return {"at": timestamp, "read_only": True, "commands": records}
 
 
 @cli.settings_bound
@@ -97,8 +103,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.parse_args(argv)
     state = cli.build_state()
     runner = cli.build_runner()
-    evidence = discover(runner)
-    name = f"discover-{utc_now().replace(':', '')}.json"
+    evidence = discover(runner, state=state)
+    name = f"discover-{state.now().replace(':', '')}.json"
     path = state.write_evidence(name, evidence)
     logger.info(
         "discovery evidence written: path=%s commands=%d",

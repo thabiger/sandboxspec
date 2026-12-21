@@ -13,7 +13,6 @@ import json
 import os
 import re
 import tempfile
-import time
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,9 +41,15 @@ def secure_umask() -> Generator[None, None, None]:
         os.umask(previous)
 
 
-def utc_now() -> str:
-    """Return the current UTC timestamp in ISO-8601 form."""
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def utc_now(clock: config.Clock | None = None) -> str:
+    """Return the current UTC timestamp in ISO-8601 form from an injected clock.
+
+    Args:
+        clock: Optional callable returning a timezone-aware datetime; defaults
+            to the active settings snapshot clock.
+    """
+    resolved = clock if clock is not None else config.current_settings().clock
+    return config.format_utc_timestamp(resolved())
 
 
 def validate_backup_id(value: str) -> str:
@@ -116,13 +121,16 @@ class StateStore:
         *,
         repo_root: str | Path | None = None,
         settings: config.AppSettings | None = None,
+        clock: config.Clock | None = None,
     ) -> None:
         """Create private state directories, refusing state inside the repository."""
+        resolved_settings = settings if settings is not None else config.current_settings()
         self.root = (
             Path(root).expanduser().resolve()
             if root is not None
-            else default_state_root(settings).resolve()
+            else resolved_settings.state_root().resolve()
         )
+        self.clock = clock if clock is not None else resolved_settings.clock
         if repo_root is not None:
             repo = Path(repo_root).resolve()
             if self.root.is_relative_to(repo):
@@ -134,6 +142,10 @@ class StateStore:
             _ensure_private_dir(self.root)
             for name in ("receipts", "locks", "plans", "backups", "evidence", "journal"):
                 _ensure_private_dir(self.root / name)
+
+    def now(self) -> str:
+        """Return the current UTC timestamp string from this store's clock."""
+        return config.format_utc_timestamp(self.clock())
 
     def path(self, *parts: str) -> Path:
         """Build a validated path under the state root."""
@@ -155,7 +167,7 @@ class StateStore:
         payload = dict(receipt)
         payload.setdefault("schema_version", RECEIPT_SCHEMA)
         payload.setdefault("project", project)
-        payload.setdefault("updated_at", utc_now())
+        payload.setdefault("updated_at", self.now())
         path = self.receipt_path(project)
         atomic_write_json(path, payload)
         return path
@@ -184,7 +196,7 @@ class StateStore:
 
     def journal(self, event: str, details: Mapping[str, Any]) -> None:
         """Append one event to the operation journal."""
-        line = {"at": utc_now(), "event": str(event), "details": dict(details)}
+        line = {"at": self.now(), "event": str(event), "details": dict(details)}
         path = self.path("journal", "operations.jsonl")
         with path.open("a", encoding="utf-8") as handle:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)

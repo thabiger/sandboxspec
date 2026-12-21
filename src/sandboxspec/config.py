@@ -12,10 +12,11 @@ import json
 import math
 import os
 import re
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -55,6 +56,29 @@ RESERVED_PROJECT_NAMES = {
     "host",
     "cloud",
 }
+
+Clock = Callable[[], datetime]
+
+
+def utc_clock() -> datetime:
+    """Return the current timezone-aware UTC datetime."""
+    return datetime.now(UTC)
+
+
+def _require_aware_utc(moment: datetime) -> datetime:
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ConfigError("clock must return a timezone-aware UTC datetime")
+    return moment.astimezone(UTC)
+
+
+def format_utc_timestamp(moment: datetime) -> str:
+    """Format an aware datetime as the legacy UTC ``YYYY-MM-DDTHH:MM:SSZ`` string."""
+    return _require_aware_utc(moment).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def format_backup_timestamp(moment: datetime) -> str:
+    """Format an aware datetime as the legacy lowercase compact backup stamp."""
+    return _require_aware_utc(moment).strftime("%Y%m%dT%H%M%SZ").lower()
 
 
 class _StrictSafeLoader(yaml.SafeLoader):
@@ -218,8 +242,11 @@ class AppSettings:
 
     Fields preserve the legacy trim, default and precedence rules for catalog,
     user-config, state, project, backup, terminal and process environment
-    values. Build one snapshot at a CLI entry point and bind it for the whole
-    invocation instead of re-reading ``os.environ`` in lower layers.
+    values. The injected UTC clock and default native command timeout live in
+    the same frozen snapshot so tests can control time and timeout policy
+    without new environment variables. Build one snapshot at a CLI entry point
+    and bind it for the whole invocation instead of re-reading ``os.environ``
+    in lower layers.
     """
 
     catalog_override: str | None = None
@@ -232,6 +259,10 @@ class AppSettings:
     term: str = ""
     path_env: str = ""
     base_env: Mapping[str, str] = field(default_factory=dict)
+    # Default timeout in seconds for non-interactive native commands.
+    command_timeout: float = 120.0
+    # Returns a timezone-aware UTC datetime; injectable for deterministic tests.
+    clock: Clock = utc_clock
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "base_env", MappingProxyType(dict(self.base_env)))

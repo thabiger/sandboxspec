@@ -57,14 +57,19 @@ def build_runner(settings: config.AppSettings | None = None) -> Runner:
     """Create a trusted native runner from explicit settings.
 
     Args:
-        settings: Snapshot holding PATH and the full base environment; defaults
-            to the active snapshot for direct helper calls.
+        settings: Snapshot holding PATH, the full base environment and the
+            default command timeout; defaults to the active snapshot for direct
+            helper calls.
 
     Returns:
         A runner whose child processes only see the snapshotted environment.
     """
     resolved = settings if settings is not None else config.current_settings()
-    return Runner(path_env=resolved.path_env, env=resolved.base_env)
+    return Runner(
+        path_env=resolved.path_env,
+        env=resolved.base_env,
+        timeout=resolved.command_timeout,
+    )
 
 
 def build_state(

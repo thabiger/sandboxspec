@@ -185,7 +185,11 @@ def build_state(root: Path | None = None) -> StateStore:
 def build_runner() -> Runner:
     """Create a trusted native command runner from the active settings snapshot."""
     settings = config.current_settings()
-    return Runner(path_env=settings.path_env, env=settings.base_env)
+    return Runner(
+        path_env=settings.path_env,
+        env=settings.base_env,
+        timeout=settings.command_timeout,
+    )
 
 
 def load_platform() -> dict[str, Any]:
