@@ -14,6 +14,7 @@ from typing import Any
 
 from sandboxspec import config, opencode
 from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
+from sandboxspec.domain.secrets import redact_text
 from sandboxspec.environment import (
     NativeEnvFile,
     SandboxInfo,
@@ -21,7 +22,7 @@ from sandboxspec.environment import (
     inspect_sandbox,
 )
 from sandboxspec.guest import run_guest
-from sandboxspec.runner import Runner, redact_text
+from sandboxspec.runner import Runner
 from sandboxspec.state import (
     BackupIndex,
     StateStore,

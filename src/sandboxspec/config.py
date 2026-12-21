@@ -27,7 +27,7 @@ import yaml.resolver
 
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import ConfigError
-from sandboxspec.guardrails import validate_mode
+from sandboxspec.domain.guardrails import validate_mode
 
 MAX_CONFIG_BYTES = 1_000_000
 MAX_DEPTH = 32

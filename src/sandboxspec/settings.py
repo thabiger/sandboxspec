@@ -20,7 +20,8 @@ from sandboxspec.domain.errors import (
     ConflictError,
     SecurityBlock,
 )
-from sandboxspec.runner import Runner, display_argv, redact_text
+from sandboxspec.domain.secrets import redact_text
+from sandboxspec.runner import Runner, display_argv
 
 TRUE_TEXT = "true"
 FALSE_TEXT = "false"

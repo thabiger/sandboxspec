@@ -18,9 +18,10 @@ from sandboxspec import config, environment, guest, opencode, policy, security, 
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
+from sandboxspec.domain.guardrails import GuardrailFinding
+from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.variables import ResolvedValue
-from sandboxspec.guardrails import GuardrailFinding
-from sandboxspec.runner import Runner, redact_text
+from sandboxspec.runner import Runner
 from sandboxspec.state import StateStore
 
 MIN_FREE_DISK_GIB = 5

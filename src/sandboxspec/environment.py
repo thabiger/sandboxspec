@@ -19,8 +19,9 @@ from sandboxspec.domain.errors import (
     RuntimeFailure,
     SecurityBlock,
 )
-from sandboxspec.guardrails import GuardrailFinding, apply_findings, validate_mode
-from sandboxspec.runner import Runner, redact_text
+from sandboxspec.domain.guardrails import GuardrailFinding, apply_findings, validate_mode
+from sandboxspec.domain.secrets import redact_text
+from sandboxspec.runner import Runner
 
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 logger = logging.getLogger(__name__)

@@ -17,7 +17,8 @@ from typing import Any
 from sandboxspec import config
 from sandboxspec.domain import variables as variable_resolver
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
-from sandboxspec.runner import Runner, display_argv, redact_text
+from sandboxspec.domain.secrets import redact_text
+from sandboxspec.runner import Runner, display_argv
 
 logger = logging.getLogger(__name__)
 

@@ -25,7 +25,8 @@ from sandboxspec.domain.errors import (
     RuntimeFailure,
     SecurityBlock,
 )
-from sandboxspec.runner import Runner, redact_text
+from sandboxspec.domain.secrets import redact_text
+from sandboxspec.runner import Runner
 from sandboxspec.state import StateStore
 
 _STDERR_HANDLER_NAME = "sandboxspec-stderr"

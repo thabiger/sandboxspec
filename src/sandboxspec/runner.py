@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -18,31 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sandboxspec.domain.errors import CapabilityError, RuntimeFailure, SecurityBlock
-
-_SECRET_PATTERNS = (
-    re.compile(r"sbx-cs-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"oc_sk_[A-Za-z0-9._-]{8,}"),
-    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
-    re.compile(r"(?i)(authorization\s*:\s*bearer\s+)\S+"),
-    re.compile(r"(?i)(x-api-key\s*:\s*)\S+"),
-    re.compile(r"(?i)(password\s*[=:]\s*)\S+"),
-)
-_REDACTED = "<redacted>"
+from sandboxspec.domain.secrets import redact_text
 
 logger = logging.getLogger(__name__)
 
-
-def redact_text(value: str) -> str:
-    """Redact common credential shapes from text intended for output."""
-    text = value
-    for pattern in _SECRET_PATTERNS:
-        text = (
-            pattern.sub(lambda m: m.group(1) + _REDACTED, text)
-            if pattern.groups
-            else pattern.sub(_REDACTED, text)
-        )
-    return text
+# ``redact_text`` is re-exported here for legacy imports; its canonical
+# implementation lives in ``sandboxspec.domain.secrets``.
 
 
 def display_argv(argv: Sequence[str]) -> str:

@@ -7,15 +7,15 @@ the trusted composition.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sandboxspec import config, policy
 from sandboxspec.domain.errors import SecurityBlock
+from sandboxspec.domain.secrets import contains_secret_shape, redact_text
 from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
-from sandboxspec.runner import Runner, redact_text
+from sandboxspec.runner import Runner
 from sandboxspec.settings import SettingMeta, check_assertions
 
 _MANDATORY_SETTING_ASSERTIONS: dict[str, Any] = {
@@ -47,14 +47,6 @@ HOSTED_INFERENCE_TARGETS = (
     "generativelanguage.googleapis.com:443",
     "aiplatform.googleapis.com:443",
     "vertexai.googleapis.com:443",
-)
-
-_SECRET_SHAPES = (
-    re.compile(r"sbx-cs-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"oc_sk_[A-Za-z0-9._-]{8,}"),
-    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 
 
@@ -269,9 +261,8 @@ def check_policy_effective(
 
 def assert_no_secret_text(text: str, *, where: str) -> None:
     """Reject credential-shaped text in output artifacts."""
-    for pattern in _SECRET_SHAPES:
-        if pattern.search(text):
-            raise SecurityBlock(f"credential-shaped value detected in {where}")
+    if contains_secret_shape(text):
+        raise SecurityBlock(f"credential-shaped value detected in {where}")
 
 
 def assert_native_rules_have_no_raw_secrets(rules: Sequence[NativeRule]) -> None:

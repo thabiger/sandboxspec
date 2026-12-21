@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -12,23 +11,18 @@ from typing import Any
 from sandboxspec import config
 from sandboxspec.domain import variables as variable_resolver
 from sandboxspec.domain.errors import CapabilityError, ConflictError, SecurityBlock
+from sandboxspec.domain.secrets import contains_token_shape, redact_text
 from sandboxspec.guest import GuestCommandResult, run_guest
-from sandboxspec.runner import Runner, redact_text
+from sandboxspec.runner import Runner
 
 logger = logging.getLogger(__name__)
 
-_SECRET_SHAPES = (
-    re.compile(r"sbx-cs-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"oc_sk_[A-Za-z0-9._-]{8,}"),
-    re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
-)
-
 
 def _scan_for_secrets(text: str, where: str) -> None:
-    for pattern in _SECRET_SHAPES:
-        if pattern.search(text):
-            raise SecurityBlock(f"credential-shaped value in native OpenCode config: {where}")
+    # OpenCode scanning deliberately checks token shapes
+    # only and omits private-key markers (see domain.secrets.contains_token_shape).
+    if contains_token_shape(text):
+        raise SecurityBlock(f"credential-shaped value in native OpenCode config: {where}")
 
 
 def merge_json(base: Any, override: Any) -> Any:
