@@ -13,7 +13,12 @@ from pathlib import Path
 
 from sandboxspec import config
 from sandboxspec.adapters.catalog_repository import CatalogRepository
+from sandboxspec.adapters.config_files import ConfigFileHasher
+from sandboxspec.adapters.disk_space import FilesystemDiskSpace
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.opencode_store import OpenCodeStore
+from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
@@ -28,6 +33,10 @@ from sandboxspec.services.ports import (
     HostPolicyIssueProvider,
     SettingAssertionProvider,
 )
+from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
+from sandboxspec.services.project_context import ProjectContext
+from sandboxspec.services.provision_project import ProvisionProjectService
+from sandboxspec.services.reconcile_project import ReconcileProjectService
 
 logger = logging.getLogger(__name__)
 
@@ -216,3 +225,37 @@ def build_host_baseline_service(
         security_issues=security_issues,
         policy_issues=policy_issues,
     )
+
+
+def build_project_commissioning_ports(context: ProjectContext) -> ProjectCommissioningPorts:
+    """Build native, file and disk ports for a loaded project context."""
+    runner = context.runner
+    return ProjectCommissioningPorts(
+        environment=SbxEnvironmentGateway(runner),
+        settings=SbxSettingsGateway(runner),
+        policy=SbxPolicyGateway(runner),
+        guest=SbxGuestGateway(runner),
+        opencode=OpenCodeStore(),
+        hasher=ConfigFileHasher(),
+        disk=FilesystemDiskSpace(),
+    )
+
+
+def build_provision_project_service(
+    context: ProjectContext,
+    *,
+    ports: ProjectCommissioningPorts | None = None,
+) -> ProvisionProjectService:
+    """Build the project provisioning use case from one loaded project context."""
+    resolved = ports if ports is not None else build_project_commissioning_ports(context)
+    return ProvisionProjectService(resolved)
+
+
+def build_reconcile_project_service(
+    context: ProjectContext,
+    *,
+    ports: ProjectCommissioningPorts | None = None,
+) -> ReconcileProjectService:
+    """Build the project reconciliation use case from one loaded project context."""
+    resolved = ports if ports is not None else build_project_commissioning_ports(context)
+    return ReconcileProjectService(resolved)

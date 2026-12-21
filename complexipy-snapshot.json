@@ -20,16 +20,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/project.py",
-    "file_name": "project.py",
-    "functions": [
-      {
-        "name": "provision_plan",
-        "complexity": 11
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/recovery.py",
     "file_name": "recovery.py",
     "functions": [

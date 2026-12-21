@@ -6,23 +6,20 @@ import argparse
 import logging
 from collections.abc import Sequence
 
-from sandboxspec import cli
-from sandboxspec import project as project_model
+from sandboxspec import bootstrap, cli
 from sandboxspec.domain.errors import Cancelled
+from sandboxspec.entrypoints import presentation
 
 logger = logging.getLogger(__name__)
-
-
-def _context(project_name: str | None) -> project_model.ProjectContext:
-    return cli.project_context(project_name)
 
 
 @cli.settings_bound
 def main_plan(project_name: str | None = None) -> int:
     """Print the reviewed project provisioning plan."""
-    context = _context(project_name)
-    plan = project_model.provision_plan(context)
-    cli.print_plan(plan.title, plan.body, digest=plan.digest)
+    context = cli.project_context(project_name)
+    service = bootstrap.build_provision_project_service(context)
+    plan = presentation.build_provision_plan(service.plan(context))
+    presentation.print_plan(plan.title, plan.body, digest=plan.digest)
     logger.info("presented provisioning plan: project=%s", context.project.name)
     return 0
 
@@ -36,10 +33,11 @@ def main_apply(
     resume: bool = False,
 ) -> int:
     """Confirm and execute project provisioning."""
-    context = _context(project_name)
+    context = cli.project_context(project_name)
     name = context.project.name
-    plan = project_model.provision_plan(context)
-    cli.print_plan(plan.title, plan.body, digest=plan.digest)
+    service = bootstrap.build_provision_project_service(context)
+    plan = presentation.build_provision_plan(service.plan(context))
+    presentation.print_plan(plan.title, plan.body, digest=plan.digest)
     native_text = (
         "The reviewed native `sbx env create` plan is approved for this invocation."
         if native_plan_approved
@@ -47,13 +45,13 @@ def main_apply(
     )
     mount = context.project.workspace.mount
     environment_kind = "host-mounted" if mount == "host" else "mountless"
-    cli.require_confirmation(
+    presentation.require_confirmation(
         digest=plan.digest,
         provided_hash=confirm_hash,
         prompt=f"Create and commission this {environment_kind} project environment? {native_text}",
         typed_value=name,
     )
-    result = project_model.provision(
+    result = service.provision(
         context,
         native_plan_approved=native_plan_approved,
         resume=resume,

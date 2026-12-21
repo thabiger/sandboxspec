@@ -120,6 +120,14 @@ ProjectFileHasher = FileHasher
 
 
 @runtime_checkable
+class DiskSpaceProbe(Protocol):
+    """Free-space probe used by project preflight checks."""
+
+    def free_gib(self, path: str | Path) -> float:
+        """Return available filesystem space in gibibytes for a path."""
+
+
+@runtime_checkable
 class EnvironmentCompositionLoader(Protocol):
     """Load ordered native environment layers for a project."""
 

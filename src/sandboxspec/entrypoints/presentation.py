@@ -6,17 +6,29 @@ errors remain entry-point concerns and never mutate state.
 
 from __future__ import annotations
 
+import json
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Protocol
 
+from sandboxspec.domain.environment import NativeEnvFile, SandboxInfo, declared_kits
 from sandboxspec.domain.errors import Cancelled
-from sandboxspec.domain.network import PolicyAction, PolicyOperation, PolicyPlan
+from sandboxspec.domain.guardrails import GuardrailFinding
+from sandboxspec.domain.network import (
+    ComposedRules,
+    PolicyAction,
+    PolicyOperation,
+    PolicyPlan,
+)
 from sandboxspec.domain.plan import Plan
+from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.security import SecurityIssue
 from sandboxspec.domain.settings import SettingChange
-from sandboxspec.domain.templates import BootstrapPlan
+from sandboxspec.domain.templates import BootstrapPlan, TemplateChain
+from sandboxspec.domain.variables import ResolvedValue
 
 
 class HostIssueView(Protocol):
@@ -187,6 +199,340 @@ def format_bootstrap_plan(plan: BootstrapPlan) -> str:
         lines.append("  Native commands:")
         lines.extend("    " + _display_argv(command) for command in plan.commands)
     return "\n".join(lines)
+
+
+class ProjectPlanContextView(Protocol):
+    """Project context fields needed to render provisioning and reconcile plans."""
+
+    @property
+    def project(self) -> ProjectSpec:
+        """Return the validated project specification."""
+
+    @property
+    def template(self) -> TemplateChain:
+        """Return the resolved guest template chain."""
+
+    @property
+    def files(self) -> Sequence[NativeEnvFile]:
+        """Return the ordered native environment layers."""
+
+    @property
+    def composed(self) -> ComposedRules:
+        """Return the composed network rules."""
+
+    @property
+    def mode(self) -> str:
+        """Return the project guardrail mode."""
+
+    @property
+    def warnings(self) -> Sequence[GuardrailFinding]:
+        """Return accepted project warnings."""
+
+    @property
+    def security_issues(self) -> Sequence[SecurityIssue]:
+        """Return independent composition security issues."""
+
+    @property
+    def variable_resolutions(self) -> Mapping[str, ResolvedValue]:
+        """Return named variable resolutions used for plan provenance."""
+
+    @property
+    def local_endpoint(self) -> str | None:
+        """Return the resolved local inference endpoint, if any."""
+
+    @property
+    def receipt(self) -> Receipt | None:
+        """Return the loaded ownership receipt, if any."""
+
+
+class ProvisionPlanView(Protocol):
+    """Structured service plan inputs needed to build a reviewed provisioning plan."""
+
+    @property
+    def context(self) -> ProjectPlanContextView:
+        """Return the project context view."""
+
+    @property
+    def project_file(self) -> Path:
+        """Return the project composition file path."""
+
+    @property
+    def project_file_sha256(self) -> str:
+        """Return the project file digest displayed in the plan body."""
+
+    @property
+    def project_file_fingerprint_sha256(self) -> str:
+        """Return the project file digest bound into the plan fingerprint."""
+
+    @property
+    def composed_sha256(self) -> str:
+        """Return the composed OpenCode JSON digest."""
+
+    @property
+    def native_output(self) -> str:
+        """Return redacted native environment plan output."""
+
+    @property
+    def policy_plan(self) -> PolicyPlan:
+        """Return the reviewed network policy plan."""
+
+    @property
+    def composed_json(self) -> str:
+        """Return canonical serialized composed OpenCode JSON."""
+
+    @property
+    def existing_sandbox(self) -> bool:
+        """Return whether a named sandbox already exists."""
+
+    @property
+    def template_fingerprint(self) -> str:
+        """Return the template fingerprint bound into the plan."""
+
+    @property
+    def kits_fingerprint(self) -> str:
+        """Return the declared kits fingerprint bound into the plan."""
+
+    @property
+    def warnings_fingerprint(self) -> str:
+        """Return the accepted warnings fingerprint bound into the plan."""
+
+    @property
+    def security_fingerprint(self) -> str:
+        """Return the composition security issue fingerprint bound into the plan."""
+
+
+class ReconcilePlanView(Protocol):
+    """Structured service plan inputs needed to build a reviewed reconciliation plan."""
+
+    @property
+    def context(self) -> ProjectPlanContextView:
+        """Return the project context view."""
+
+    @property
+    def info(self) -> SandboxInfo:
+        """Return the inspected existing sandbox state."""
+
+    @property
+    def warnings(self) -> Sequence[GuardrailFinding]:
+        """Return project and inspection warnings accepted in warn mode."""
+
+    @property
+    def policy_plan(self) -> PolicyPlan:
+        """Return the reviewed network policy plan."""
+
+    @property
+    def composed_json(self) -> str:
+        """Return canonical serialized composed OpenCode JSON."""
+
+    @property
+    def composed_sha256(self) -> str:
+        """Return the composed OpenCode JSON digest."""
+
+    @property
+    def reasons(self) -> Sequence[str]:
+        """Return recreation-required difference reasons."""
+
+    @property
+    def project_file_sha256(self) -> str:
+        """Return the project file digest bound into the plan."""
+
+    @property
+    def template_fingerprint(self) -> str:
+        """Return the template fingerprint bound into the plan."""
+
+    @property
+    def kits_fingerprint(self) -> str:
+        """Return the declared kits fingerprint bound into the plan."""
+
+    @property
+    def warnings_fingerprint(self) -> str:
+        """Return the accepted warnings fingerprint bound into the plan."""
+
+
+def _format_warnings(
+    warnings: Sequence[GuardrailFinding],
+) -> list[str]:
+    if not warnings:
+        return ["Risk warnings: (none)"]
+    return ["Risk warnings:", *[f"  WARN {finding.display()}" for finding in warnings]]
+
+
+def _format_declared_kits(context: ProjectPlanContextView) -> list[str]:
+    declarations = declared_kits(context.files)
+    if not declarations:
+        return ["Declared kits: (none)"]
+    lines = ["Declared kits:"]
+    for item in declarations:
+        rendered = json.dumps(item["entries"], sort_keys=True, default=str)
+        lines.append(f"  - {item['environment_file']}: {rendered}")
+    return lines
+
+
+def _format_workspace_contract(context: ProjectPlanContextView) -> list[str]:
+    workspace = context.project.workspace
+    if workspace.mount == "host":
+        return [
+            f"Workspace mount: host ({workspace.directory})",
+            "  WARN host-mounted workspace: the guest agent can modify host project files; "
+            "backups skip source and restore is unavailable",
+        ]
+    return [f"Workspace mount: mountless ({workspace.directory})"]
+
+
+def _display_local_endpoint(context: ProjectPlanContextView) -> str:
+    if context.local_endpoint is None:
+        return "(not configured)"
+    resolution = context.variable_resolutions.get("project.inference.local.endpoint")
+    if resolution is not None:
+        return resolution.display()
+    return context.local_endpoint
+
+
+def _guest_recipe_lines(context: ProjectPlanContextView) -> list[str]:
+    if not context.template.recipes:
+        return []
+    return [
+        "Guest recipes:",
+        *[f"  - [{recipe.user}] {' '.join(recipe.argv)}" for recipe in context.template.recipes],
+    ]
+
+
+def _inference_lines(context: ProjectPlanContextView) -> list[str]:
+    inference = context.project.inference
+    lines = [
+        "Inference:",
+        f"  mode: {inference.mode}",
+        f"  allow_hosted_data_transfer: {str(inference.allow_hosted_data_transfer).lower()}",
+    ]
+    if not context.local_endpoint:
+        return [*lines, "  local endpoint: (not configured)"]
+    lines.append(f"  local endpoint: {context.local_endpoint}")
+    if "project.inference.local.endpoint" in context.variable_resolutions:
+        template = context.variable_resolutions["project.inference.local.endpoint"].template
+        lines.append(f"    template: {template}")
+    return lines
+
+
+def _resolved_variable_lines(context: ProjectPlanContextView) -> list[str]:
+    if not (context.composed.resolutions or context.variable_resolutions):
+        return []
+    return [
+        "Resolved sbxenv variables:",
+        *[
+            f"  {where}: {resolution.display()}"
+            for where, resolution in context.composed.resolutions
+        ],
+        *[
+            f"  {where}: {resolution.display()}"
+            for where, resolution in context.variable_resolutions.items()
+            if where != "project.inference.local.endpoint"
+        ],
+    ]
+
+
+def _security_assertion_lines(context: ProjectPlanContextView) -> list[str]:
+    if not context.security_issues:
+        return ["  = composition assertions passed"]
+    return [f"  ! [{issue.code}] {issue.message}" for issue in context.security_issues]
+
+
+def build_provision_plan(view: ProvisionPlanView) -> Plan:
+    """Build the reviewed project provisioning plan from service plan inputs."""
+    context = view.context
+    policy_text = format_policy_plan(view.policy_plan)
+    lines = [
+        f"Project: {context.project.name}",
+        f"Project file: {view.project_file} sha256={view.project_file_sha256}",
+        f"Guardrail mode: {context.mode}",
+        *_format_workspace_contract(context),
+        *_format_warnings(context.warnings),
+        *_format_declared_kits(context),
+        f"Template: {context.project.template} (chain: {' -> '.join(context.template.order)})",
+        "Native environment files:",
+        *[f"  - {env.reference} sha256={env.sha256}" for env in context.files],
+        "",
+        "Native `sbx env plan` output:",
+        view.native_output or "(no output)",
+        "",
+        "Guest packages: " + (", ".join(context.template.packages) or "(none)"),
+        "Guest checks:",
+        *[f"  - {' '.join(check.argv)}" for check in context.template.checks],
+        *_guest_recipe_lines(context),
+        "",
+        policy_text,
+        "",
+        f"OpenCode files: {', '.join(context.project.opencode.files)}",
+        f"OpenCode composed JSON sha256={view.composed_sha256}",
+        f"OpenCode connection strategy: {context.project.opencode.connection}",
+        f"  local provider baseURL: {_display_local_endpoint(context)}",
+        "",
+        *_inference_lines(context),
+        *_resolved_variable_lines(context),
+        "",
+        "Independent composition security assertions:",
+        *_security_assertion_lines(context),
+        "",
+        f"Existing sandbox: {'yes' if view.existing_sandbox else 'no'}",
+        f"Receipt: {'present' if context.receipt else 'absent'}",
+    ]
+    return Plan.build(
+        "Project provisioning plan",
+        lines,
+        view.project_file_fingerprint_sha256,
+        *(env.sha256 for env in context.files),
+        view.native_output,
+        policy_text,
+        view.composed_json,
+        view.template_fingerprint,
+        view.security_fingerprint,
+        context.mode,
+        view.kits_fingerprint,
+        view.warnings_fingerprint,
+    )
+
+
+def _recreation_lines(reasons: Sequence[str]) -> list[str]:
+    if not reasons:
+        return ["No recreation-required difference detected for supported mutable changes."]
+    return ["Recreation/migration required:", *[f"  ! {reason}" for reason in reasons]]
+
+
+def build_reconcile_plan(view: ReconcilePlanView) -> tuple[Plan, list[str]]:
+    """Build the reviewed reconciliation plan and recreation reasons from service inputs."""
+    context = view.context
+    policy_text = format_policy_plan(view.policy_plan)
+    reasons = list(view.reasons)
+    lines = [
+        f"Reconcile project: {context.project.name} ({view.info.id})",
+        f"Sandbox state: {view.info.state}",
+        f"Guardrail mode: {context.mode}",
+        *_format_workspace_contract(context),
+        *_format_warnings(view.warnings),
+        *_format_declared_kits(context),
+        "",
+        *_recreation_lines(reasons),
+        "",
+        policy_text,
+        "",
+        f"OpenCode composed JSON sha256={view.composed_sha256}",
+        "Guest template packages: " + (", ".join(context.template.packages) or "(none)"),
+        "",
+        "This command never runs `sbx env rm` followed by create.",
+    ]
+    plan = Plan.build(
+        "Project reconciliation plan",
+        lines,
+        view.project_file_sha256,
+        *(env.sha256 for env in context.files),
+        policy_text,
+        view.composed_json,
+        view.template_fingerprint,
+        "".join(reasons),
+        context.mode,
+        view.kits_fingerprint,
+        view.warnings_fingerprint,
+    )
+    return plan, reasons
 
 
 def format_plan(title: str, body: str, *, digest: str | None = None) -> str:
