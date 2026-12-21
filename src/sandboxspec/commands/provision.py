@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli
 from sandboxspec import project as project_model
 from sandboxspec.errors import Cancelled
+
+logger = logging.getLogger(__name__)
 
 
 def _context(project_name: str | None) -> project_model.ProjectContext:
@@ -17,8 +20,10 @@ def _context(project_name: str | None) -> project_model.ProjectContext:
 @cli.settings_bound
 def main_plan(project_name: str | None = None) -> int:
     """Print the reviewed project provisioning plan."""
-    plan = project_model.provision_plan(_context(project_name))
+    context = _context(project_name)
+    plan = project_model.provision_plan(context)
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
+    logger.info("presented provisioning plan: project=%s", context.project["name"])
     return 0
 
 
@@ -53,6 +58,7 @@ def main_apply(
         native_plan_approved=native_plan_approved,
         resume=resume,
     )
+    logger.info("provision command completed: project=%s sandbox_id=%s", name, result.sandbox_id)
     print(f"\nProvisioned {name} ({result.sandbox_id}).")
     for finding in result.warnings:
         print(f"WARNING: {finding.display()}")

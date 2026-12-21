@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli
 from sandboxspec import verify as verify_service
 from sandboxspec.state import utc_now
+
+logger = logging.getLogger(__name__)
 
 
 @cli.settings_bound
@@ -29,6 +32,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         },
     )
     print(f"Evidence: {path}")
+    logger.info(
+        "verification evidence written: project=%s failed=%s path=%s",
+        report.project,
+        report.failed,
+        path,
+    )
     return int(cli.ExitCode.CONFLICT_OR_DRIFT) if report.failed else 0
 
 

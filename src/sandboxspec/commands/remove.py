@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, environment, recovery
 from sandboxspec import plan as plan_model
 from sandboxspec.errors import BackupError, ConflictError, SecurityBlock
 from sandboxspec.state import utc_now
+
+logger = logging.getLogger(__name__)
 
 
 @cli.settings_bound
@@ -40,6 +43,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_uncompressed_gib=int(context.platform["backup"]["max_archive_gib"]),
             )
         except (BackupError, OSError) as exc:
+            logger.warning(
+                "latest backup validation failed: project=%s error=%s",
+                name,
+                cli.redact_text(str(exc)),
+            )
             warnings.append(f"latest backup failed validation: {exc}")
         if latest.get("restore_test_status") != "passed":
             warnings.append("latest backup has not passed a restore test")
@@ -93,6 +101,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     context.state.write_receipt(name, receipt)
     context.state.journal("remove.complete", {"project": name, "sandbox_id": info.id})
+    logger.info("removed project sandbox: project=%s sandbox_id=%s", name, info.id)
     print(f"\nRemoved {name}. Backups and audit evidence were retained.")
     return 0
 

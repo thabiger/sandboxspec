@@ -1,7 +1,8 @@
-"""Shared CLI helpers: confirmation binding, redacted output and error mapping."""
+"""Shared CLI helpers: logging setup, confirmation binding, redacted output and error mapping."""
 
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
@@ -26,6 +27,45 @@ from sandboxspec.errors import (
 )
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import StateStore
+
+_STDERR_HANDLER_NAME = "sandboxspec-stderr"
+
+
+class _StderrHandler(logging.StreamHandler):
+    """Stream handler that writes diagnostics to the current standard error stream."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Write one formatted record to the current ``sys.stderr``."""
+        self.stream = sys.stderr
+        super().emit(record)
+
+
+class _RedactingFormatter(logging.Formatter):
+    """Formatter that applies shared credential redaction to diagnostics."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Format a record and redact credential-shaped text."""
+        return redact_text(super().format(record))
+
+
+def configure_logging() -> None:
+    """Configure process logging once with diagnostics on stderr.
+
+    Installs a single redacting handler on the root logger at the fixed
+    WARNING level so results on stdout and normal CLI stderr output remain
+    unchanged. Repeated calls are no-ops, and existing handlers (for example
+    pytest log capture) are preserved.
+    """
+    root = logging.getLogger()
+    if any(handler.get_name() == _STDERR_HANDLER_NAME for handler in root.handlers):
+        return
+    handler = _StderrHandler()
+    handler.set_name(_STDERR_HANDLER_NAME)
+    handler.setLevel(logging.WARNING)
+    handler.setFormatter(_RedactingFormatter("%(levelname)s: %(message)s"))
+    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level >= logging.WARNING:
+        root.setLevel(logging.WARNING)
 
 
 class ExitCode(IntEnum):
@@ -241,6 +281,7 @@ def exit_code_for(error: AppError) -> int:
 
 def run_cli(main: Callable[[Sequence[str] | None], int], argv: Sequence[str] | None = None) -> int:
     """Run a CLI entry point inside one settings snapshot and map AppError codes."""
+    configure_logging()
     try:
         with settings_scope():
             return int(main(list(argv) if argv is not None else None))

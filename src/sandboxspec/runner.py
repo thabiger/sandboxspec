@@ -6,6 +6,7 @@ Shell quoting is used only for human-readable display of a redacted command.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shlex
@@ -28,6 +29,8 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)(password\s*[=:]\s*)\S+"),
 )
 _REDACTED = "<redacted>"
+
+logger = logging.getLogger(__name__)
 
 
 def redact_text(value: str) -> str:
@@ -174,6 +177,7 @@ class Runner:
         if env:
             merged_env.update(env)
         self._assert_no_cloud_environment(merged_env)
+        effective_timeout = timeout or self.timeout
         started = time.monotonic()
         try:
             completed = subprocess.run(
@@ -183,7 +187,7 @@ class Runner:
                 input=input_text,
                 text=True,
                 capture_output=True,
-                timeout=timeout or self.timeout,
+                timeout=effective_timeout,
                 shell=False,
                 check=False,
             )
@@ -192,6 +196,11 @@ class Runner:
         except PermissionError as exc:
             raise CapabilityError(f"native executable is not runnable: {command[0]}") from exc
         except subprocess.TimeoutExpired as exc:
+            logger.info(
+                "native command timed out: argv=%s timeout=%.1fs",
+                display_argv(command),
+                effective_timeout,
+            )
             raise RuntimeFailure(f"command timed out: {display_argv(command)}") from exc
         result = CommandResult(
             argv=tuple(command),
@@ -199,6 +208,12 @@ class Runner:
             stdout=completed.stdout or "",
             stderr=completed.stderr or "",
             duration_seconds=round(time.monotonic() - started, 3),
+        )
+        logger.info(
+            "native command completed: argv=%s returncode=%d duration=%.3fs",
+            display_argv(command),
+            result.returncode,
+            result.duration_seconds,
         )
         if check and result.returncode != 0:
             raise RuntimeFailure(
@@ -232,5 +247,10 @@ class Runner:
             env=merged_env,
             shell=False,
             check=False,
+        )
+        logger.info(
+            "interactive native command completed: argv=%s returncode=%d",
+            display_argv(command),
+            completed.returncode,
         )
         return completed.returncode

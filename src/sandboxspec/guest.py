@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import Any
 from sandboxspec import config
 from sandboxspec.errors import CapabilityError, ConfigError, SecurityBlock
 from sandboxspec.runner import Runner, display_argv, redact_text
+
+logger = logging.getLogger(__name__)
 
 _PROBE_SCRIPT = r"""
 set -eu
@@ -270,6 +273,12 @@ def bootstrap_guest(
     """Install packages, run reviewed recipes and execute guest checks."""
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before guest bootstrap")
+    logger.info(
+        "bootstrapping guest: sandbox=%s packages=%d checks=%d",
+        sandbox,
+        len(template.packages),
+        len(template.checks),
+    )
     plan = plan_bootstrap(runner, sandbox, template)
     for command in plan.commands:
         runner.run(command)
@@ -279,6 +288,7 @@ def bootstrap_guest(
         completed = runner.run(command)
         output = redact_text((completed.stdout or completed.stderr).strip())
         result.checks.append({"argv": " ".join(check["argv"]), "output": output[:500]})
+    logger.info("guest bootstrap completed: sandbox=%s checks=%d", sandbox, len(result.checks))
     return result
 
 

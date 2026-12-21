@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, environment, guest, security, settings
 from sandboxspec.errors import ConflictError
+
+logger = logging.getLogger(__name__)
 
 
 def _check_ssh(name: str, runner: cli.Runner) -> list[str]:
@@ -36,6 +39,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     context = cli.project_context(args.project)
     name = context.project["name"]
+    logger.info(
+        "connect requested: sandbox=%s managed_service=%s apply=%s",
+        name,
+        args.managed_service,
+        args.apply,
+    )
     if environment.find_sandbox(context.runner, name) is None:
         raise ConflictError(f"sandbox {name!r} does not exist; provision it first")
     info = environment.inspect_sandbox(context.runner, name)
@@ -85,6 +94,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         guest.run_guest(context.runner, name, ["opencode", "service", "set", "remote", "false"])
         guest.run_guest(context.runner, name, ["opencode", "service", "start"])
         status = guest.run_guest(context.runner, name, ["opencode", "service", "status"])
+        logger.info("configured managed OpenCode service: sandbox=%s", name)
         print(status.stdout.strip() or status.stderr.strip())
         print(
             "Do not use `opencode pair --remote`; pair locally only if Desktop SSH is not selected."

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from sandboxspec.guardrails import GuardrailFinding, apply_findings, validate_mo
 from sandboxspec.runner import Runner, redact_text
 
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+logger = logging.getLogger(__name__)
 PORT_PROTOCOLS = {"tcp", "tcp4", "tcp6", "udp", "udp4", "udp6"}
 MIN_PORT = 1
 MAX_PORT = 65535
@@ -547,6 +549,7 @@ def plan_environment(
 ) -> tuple[list[str], str]:
     """Run the read-only native environment plan for explicit files."""
     argv = ["sbx", "env", "plan", "--name", name, *[str(env.path) for env in files]]
+    logger.info("planning native environment: name=%s files=%d", name, len(files))
     result = runner.run(argv)
     if result.returncode != 0:
         raise RuntimeFailure(
@@ -891,6 +894,7 @@ def create_environment(
     code = runner.run_interactive(argv)
     if code != 0:
         raise ConflictError(f"native environment creation failed with exit status {code}")
+    logger.info("created native environment: name=%s", name)
     info = inspect_sandbox(runner, name)
     if workspace is None:
         return assert_mountless(info, mode=mode)
@@ -921,3 +925,4 @@ def remove_environment(
         raise ConflictError(f"native environment removal failed with exit status {code}")
     if find_sandbox(runner, name) is not None:
         raise ConflictError(f"sandbox still present after native removal: {name}")
+    logger.info("removed native environment: name=%s", name)

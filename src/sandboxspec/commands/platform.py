@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -12,11 +13,17 @@ from sandboxspec.errors import AppError
 from sandboxspec.runner import Runner
 from sandboxspec.state import StateStore, utc_now
 
+logger = logging.getLogger(__name__)
+
 
 def _host_policy_issues(runner: Runner) -> list[security.SecurityIssue]:
     try:
         rules = policy.load_native_rules(runner)
     except AppError as exc:
+        logger.warning(
+            "could not inspect native policy for host baseline: error=%s",
+            cli.redact_text(str(exc)),
+        )
         return [security.SecurityIssue("S04", f"could not inspect native policy: {exc}")]
     for rule in rules:
         if (
@@ -82,6 +89,11 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
     reviewed = _plan_text(changes, issues)
     cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
+    logger.info(
+        "presented host baseline plan: changes=%d issues=%d",
+        len(changes),
+        len(issues),
+    )
     return 0
 
 
@@ -92,6 +104,7 @@ def main_check(argv: Sequence[str] | None = None) -> int:
     parser.parse_args(argv)
     platform, _state, runner, metadata = _collect()
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
+    logger.info("checked host baseline: issues=%d", len(issues))
     if issues:
         for issue in issues:
             print(f"[{issue.code}] {issue.message}")
@@ -148,6 +161,11 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
     }
     path = state.write_evidence(f"platform-apply-{utc_now().replace(':', '')}.json", evidence)
     state.journal("platform.apply", {"evidence": str(path), "applied": len(result.applied)})
+    logger.info(
+        "applied host baseline: applied=%d skipped=%d",
+        len(result.applied),
+        len(result.skipped),
+    )
     print(f"\nApplied {len(result.applied)} setting change(s); skipped {len(result.skipped)}.")
     print(f"Evidence: {path}")
     if result.restart_required:

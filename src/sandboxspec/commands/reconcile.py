@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli
 from sandboxspec import project as project_model
 from sandboxspec.errors import ConflictError
+
+logger = logging.getLogger(__name__)
 
 
 def _context(project_name: str | None) -> project_model.ProjectContext:
@@ -33,6 +36,7 @@ def main_apply(project_name: str | None = None, *, confirm_hash: str | None = No
             "and remove the old environment only after explicit approval"
         )
     result = project_model.reconcile(context)
+    logger.info("reconcile command completed: project=%s sandbox_id=%s", name, result.sandbox_id)
     print(f"\nReconciled supported mutable changes for {name}.")
     for finding in result.warnings:
         print(f"WARNING: {finding.display()}")

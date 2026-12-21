@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -13,6 +14,8 @@ from sandboxspec import variables as variable_resolver
 from sandboxspec.errors import CapabilityError, ConflictError, SecurityBlock
 from sandboxspec.guest import GuestCommandResult, run_guest
 from sandboxspec.runner import Runner, redact_text
+
+logger = logging.getLogger(__name__)
 
 _SECRET_SHAPES = (
     re.compile(r"sbx-cs-[A-Za-z0-9_-]{8,}"),
@@ -293,4 +296,5 @@ def export_sessions(
         path.write_text(result.stdout, encoding="utf-8")
         path.chmod(0o600)
         exported.append(session_id)
+    logger.info("exported OpenCode sessions: sandbox=%s count=%d", sandbox, len(exported))
     return exported

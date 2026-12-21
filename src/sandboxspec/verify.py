@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -10,6 +11,8 @@ from sandboxspec import environment, guest, opencode, policy, security, settings
 from sandboxspec import project as project_model
 from sandboxspec.errors import AppError
 from sandboxspec.runner import Runner, redact_text
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -57,10 +60,12 @@ def _secret_warnings(runner: Runner, project: dict[str, Any]) -> list[str]:
         return []
     result = runner.run(["sbx", "secret", "ls", "--json"], check=False)
     if result.returncode != 0:
+        logger.warning("could not inspect native secret scopes: project=%s", project["name"])
         return ["could not inspect native secret scopes"]
     try:
         payload = json.loads(result.stdout)
     except json.JSONDecodeError:
+        logger.warning("could not parse native secret metadata: project=%s", project["name"])
         return ["could not parse native secret metadata"]
     warnings: list[str] = []
     for entry in payload.get("custom_secrets", []) if isinstance(payload, dict) else []:
@@ -93,6 +98,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     info = environment.find_sandbox(context.runner, context.project["name"])
     if info is None:
         report.add("sandbox identity", "FAIL", "sandbox does not exist")
+        logger.info("verification completed: project=%s failed=true", report.project)
         return report
     sandbox = environment.inspect_sandbox(context.runner, context.project["name"])
     report.add("sandbox identity", "PASS", f"{sandbox.name} ({sandbox.id}), state {sandbox.state}")
@@ -123,7 +129,13 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         report.add("workspace contract and loopback", "PASS", detail)
     except AppError as exc:
-        report.add("workspace contract and loopback", "FAIL", redact_text(str(exc)))
+        detail = redact_text(str(exc))
+        logger.warning(
+            "workspace contract check failed: project=%s error=%s",
+            context.project["name"],
+            detail,
+        )
+        report.add("workspace contract and loopback", "FAIL", detail)
     try:
         metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
         issues = security.check_platform_assertions(context.platform, metadata)
@@ -136,7 +148,13 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         else:
             report.add("host baseline", "PASS", "mandatory effective settings satisfied")
     except AppError as exc:
-        report.add("host baseline", "FAIL", redact_text(str(exc)))
+        detail = redact_text(str(exc))
+        logger.warning(
+            "host baseline check failed: project=%s error=%s",
+            context.project["name"],
+            detail,
+        )
+        report.add("host baseline", "FAIL", detail)
     try:
         native = policy.load_native_rules(context.runner)
         planned = project_model.policy_plan(context, native)
@@ -188,7 +206,13 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         else:
             report.add("policy ownership", "PASS", "all effective managed rules are recorded")
     except AppError as exc:
-        report.add("network policy", "FAIL", redact_text(str(exc)))
+        detail = redact_text(str(exc))
+        logger.warning(
+            "network policy check failed: project=%s error=%s",
+            context.project["name"],
+            detail,
+        )
+        report.add("network policy", "FAIL", detail)
     if context.receipt is None:
         report.add("ownership receipt", "FAIL", "no receipt; identity cannot be established")
     else:
@@ -313,6 +337,12 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             else "composition assertions satisfied"
         )
         report.add("composition security", "PASS", detail)
+    logger.info(
+        "verification completed: project=%s checks=%d failed=%s",
+        report.project,
+        len(report.checks),
+        report.failed,
+    )
     return report
 
 

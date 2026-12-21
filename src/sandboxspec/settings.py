@@ -7,6 +7,7 @@ type; configuration supplies arbitrary native keys and JSON-compatible values.
 from __future__ import annotations
 
 import json
+import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from sandboxspec.runner import Runner, display_argv, redact_text
 TRUE_TEXT = "true"
 FALSE_TEXT = "false"
 CONTROL_CHAR_LIMIT = 0x20
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -101,9 +103,14 @@ def load_metadata(runner: Runner, extra_keys: Sequence[str] = ()) -> dict[str, S
             continue
         try:
             metadata[key] = get_metadata(runner, key)
-        except AppError:
+        except AppError as exc:
             # Missing keys remain missing; callers turn that into an explicit
             # capability/security issue rather than guessing a type or default.
+            logger.warning(
+                "hidden setting metadata unavailable: key=%s error=%s",
+                key,
+                redact_text(str(exc)),
+            )
             continue
     return metadata
 
@@ -339,6 +346,7 @@ def apply_settings(
     if blocked:
         keys = ", ".join(change.key for change in blocked)
         raise SecurityBlock(f"settings plan is blocked by environment overrides: {keys}")
+    logger.info("applying host setting changes: actionable=%d", len(actionable))
 
     before = load_metadata(runner, extra_keys)
     for change in actionable:
@@ -370,6 +378,11 @@ def apply_settings(
         elif post.source == "override":
             raise ConflictError(f"setting override still present after unset: {change.key}")
     result.skipped = [change for change in changes if change.effective_unchanged]
+    logger.info(
+        "applied host setting changes: applied=%d skipped=%d",
+        len(result.applied),
+        len(result.skipped),
+    )
     return result
 
 

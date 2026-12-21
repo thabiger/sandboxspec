@@ -8,6 +8,7 @@ effective state.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,8 @@ from sandboxspec import config
 from sandboxspec import variables as variable_resolver
 from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.runner import Runner, display_argv, redact_text
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_destination(destination: str) -> str:
@@ -601,6 +604,7 @@ def apply_policy(
     before = load_native_rules(runner)
     before_ids = {rule.id for rule in before}
     result = PolicyApplyResult()
+    logger.info("applying network policy operations: sandbox=%s", plan.sandbox)
     # Revocations first so an opposite managed decision does not block an add.
     for operation in plan.operations:
         if operation.action == "revoke":
@@ -637,6 +641,12 @@ def apply_policy(
     result.added_rule_ids = added
     result.revoked_rule_ids = revoked
     result.native_rules = after
+    logger.info(
+        "applied network policy operations: sandbox=%s added=%d revoked=%d",
+        plan.sandbox,
+        len(added),
+        len(revoked),
+    )
     return result
 
 

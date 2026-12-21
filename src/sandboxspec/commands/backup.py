@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, recovery
 from sandboxspec import plan as plan_model
+
+logger = logging.getLogger(__name__)
 
 
 @cli.settings_bound
@@ -19,6 +22,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     context = cli.project_context(args.project)
     name = context.project["name"]
     plan = recovery.plan_backup(context.runner, state=context.state, project=context.project)
+    logger.info("prepared backup plan: project=%s", name)
     staging_lines = (
         [
             "Native staging command:",
@@ -74,6 +78,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "workspace_backup": result.manifest.get("workspace_backup", "guest-archive"),
     }
     context.state.write_receipt(name, receipt)
+    logger.info("backup command completed: project=%s backup_id=%s", name, result.backup_id)
     print(f"\nBackup complete: {result.backup_id}")
     print(f"Directory: {result.directory}")
     if result.archive_sha256:

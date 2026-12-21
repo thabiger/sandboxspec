@@ -8,6 +8,7 @@ helpers from another script.
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,7 @@ from sandboxspec.state import StateStore, utc_now
 from sandboxspec.variables import ResolvedValue
 
 MIN_FREE_DISK_GIB = 5
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -151,7 +153,7 @@ def load_context(
             f"project name {project['name']!r} is already recorded for another project root: "
             f"{recorded.get('project_root')}; choose a different project name"
         )
-    return ProjectContext(
+    context = ProjectContext(
         root=root,
         platform=platform,
         project=project,
@@ -171,6 +173,14 @@ def load_context(
         variable_resolutions=variable_resolutions,
         local_endpoint=local_endpoint,
     )
+    logger.info(
+        "loaded project context: project=%s mode=%s root=%s receipt=%s",
+        project["name"],
+        mode,
+        source["project_root"],
+        "present" if receipt else "absent",
+    )
+    return context
 
 
 def project_path(context: ProjectContext) -> Path:
@@ -420,7 +430,7 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         f"{'yes' if environment.find_sandbox(context.runner, context.project['name']) else 'no'}",
         f"Receipt: {'present' if context.receipt else 'absent'}",
     ]
-    return plan_model.Plan.build(
+    plan = plan_model.Plan.build(
         "Project provisioning plan",
         lines,
         config.file_sha256(project_file),
@@ -434,6 +444,12 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         _kits_fingerprint(context),
         _warnings_fingerprint(context.warnings),
     )
+    logger.info(
+        "built provisioning plan: project=%s digest=%s",
+        context.project["name"],
+        plan.digest,
+    )
+    return plan
 
 
 def recreation_reasons(context: ProjectContext) -> list[str]:
@@ -513,6 +529,12 @@ def reconcile_plan(context: ProjectContext) -> tuple[plan_model.Plan, list[str]]
         _kits_fingerprint(context),
         _warnings_fingerprint(warnings),
     )
+    logger.info(
+        "built reconciliation plan: project=%s digest=%s reasons=%d",
+        context.project["name"],
+        plan.digest,
+        len(reasons),
+    )
     return plan, reasons
 
 
@@ -584,6 +606,7 @@ def deploy_config(context: ProjectContext) -> None:
     path = context.state.path("evidence", f"opencode-{context.project['name']}.json")
     opencode.write_composed_config(path, context.opencode_config)
     opencode.deploy_config(context.runner, context.project["name"], path, confirmed=True)
+    logger.info("deployed OpenCode config for project %s", context.project["name"])
 
 
 def write_receipt(
@@ -642,6 +665,12 @@ def write_receipt(
         ],
     }
     context.state.write_receipt(context.project["name"], receipt)
+    logger.info(
+        "wrote receipt: project=%s status=%s sandbox_id=%s",
+        context.project["name"],
+        status,
+        sandbox_id,
+    )
 
 
 def _adopted_rule_ids(
@@ -694,6 +723,7 @@ def provision(
         )
     if existing is None and resume:
         raise ConflictError(f"cannot resume: sandbox {context.project['name']!r} does not exist")
+    logger.info("provisioning project %s (resume=%s)", context.project["name"], resume)
     with context.state.lock(f"project-{context.project['name']}"):
         context.state.journal(
             "provision.start", {"project": context.project["name"], "resume": resume}
@@ -755,6 +785,7 @@ def provision(
             context.state.journal(
                 "provision.complete", {"project": context.project["name"], "sandbox_id": info.id}
             )
+            logger.info("provisioned project %s sandbox_id=%s", context.project["name"], info.id)
             return ProvisionResult(
                 sandbox_id=info.id,
                 policy_result=policy_result,
@@ -764,9 +795,13 @@ def provision(
                 inherited_rule_ids=inherited_rule_ids,
             )
         except Exception as exc:
+            error_text = redact_text(str(exc))
             context.state.journal(
                 "provision.failed",
-                {"project": context.project["name"], "error": redact_text(str(exc))},
+                {"project": context.project["name"], "error": error_text},
+            )
+            logger.info(
+                "provision failed: project=%s error=%s", context.project["name"], error_text
             )
             raise
 
@@ -799,6 +834,7 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
             "recreation/migration is required; run a verified backup, restore to a new name, "
             "and remove the old environment only after explicit approval"
         )
+    logger.info("reconciling project %s", context.project["name"])
     with context.state.lock(f"project-{context.project['name']}"):
         info = environment.inspect_sandbox(context.runner, context.project["name"])
         inspection_warnings = environment.assert_project_identity(
@@ -868,6 +904,7 @@ def reconcile(context: ProjectContext) -> ReconcileResult:
         )
         context.state.write_receipt(context.project["name"], receipt)
         context.state.journal("reconcile.complete", {"project": context.project["name"]})
+        logger.info("reconciled project %s sandbox_id=%s", context.project["name"], info.id)
         return ReconcileResult(
             sandbox_id=info.id,
             policy_result=policy_result,

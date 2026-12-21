@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import shutil
 import tarfile
 import time
@@ -32,6 +33,7 @@ from sandboxspec.state import (
 
 BACKUP_SCHEMA = 1
 MIN_STAGING_FREE_GIB = 2
+logger = logging.getLogger(__name__)
 EXCLUDES = (
     ".env",
     ".env.*",
@@ -114,6 +116,11 @@ def plan_backup(
                 opencode.list_sessions(runner, project["name"], project["workspace"]["directory"])
             )
         except AppError as exc:
+            logger.warning(
+                "session listing failed: project=%s error=%s",
+                project["name"],
+                redact_text(str(exc)),
+            )
             warnings.append(f"session listing failed: {exc}")
     free = _disk_free_gib(state.root)
     if free < MIN_STAGING_FREE_GIB:
@@ -339,6 +346,11 @@ def create_backup(
     plan = plan_backup(runner, state=state, project=project)
     host_mounted = project["workspace"].get("mount") == "host"
     backup_id = plan.backup_id
+    logger.info(
+        "creating backup: backup_id=%s project=%s",
+        backup_id,
+        project["name"],
+    )
     final_dir = state.path("backups", backup_id)
     staging = state.path("backups", f".{backup_id}.tmp")
     if final_dir.exists() or staging.exists():
@@ -455,6 +467,12 @@ def create_backup(
             }
         )
         state.journal("backup.created", {"project": project["name"], "backup_id": backup_id})
+        logger.info(
+            "created backup: backup_id=%s project=%s sessions=%d",
+            backup_id,
+            project["name"],
+            len(session_ids),
+        )
         return BackupResult(
             backup_id=backup_id,
             directory=final_dir,
@@ -462,7 +480,13 @@ def create_backup(
             archive_sha256=archive_sha256,
             session_ids=session_ids,
         )
-    except Exception:
+    except Exception as exc:
+        logger.info(
+            "backup failed: backup_id=%s project=%s error=%s",
+            backup_id,
+            project["name"],
+            redact_text(str(exc)),
+        )
         shutil.rmtree(staging, ignore_errors=True)
         raise
 

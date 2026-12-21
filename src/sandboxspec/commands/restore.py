@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,8 @@ from sandboxspec import plan as plan_model
 from sandboxspec import project as project_model
 from sandboxspec.errors import AppError, Cancelled, ConflictError, SecurityBlock
 from sandboxspec.state import StateStore, utc_now
+
+logger = logging.getLogger(__name__)
 
 
 def _backup_entry(state: StateStore, backup_id: str) -> dict[str, Any]:
@@ -77,6 +80,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     target_project_name = target.name
     if target_project_name == manifest.get("project"):
         raise SecurityBlock("restore must target a different project name in v1")
+    logger.info(
+        "restore requested: backup=%s source_project=%s target_project=%s",
+        args.backup,
+        manifest.get("project"),
+        target_project_name,
+    )
     try:
         target_context = project_model.load_context(
             target.name,
@@ -86,6 +95,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             project_root=target.project_root,
         )
     except AppError as exc:
+        logger.info(
+            "restore target context unavailable: project=%s error=%s",
+            target_project_name,
+            cli.redact_text(str(exc)),
+        )
         raise ConflictError(
             f"target project composition does not exist or is invalid: {target_project_name}; "
             "create projects/<name>.yaml or .sandbox/sandbox.yaml explicitly first"
@@ -186,6 +200,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "restore.complete",
             {"project": target_project_name, "backup_id": args.backup, "sandbox_id": info.id},
         )
+    logger.info(
+        "restored backup: backup_id=%s project=%s sandbox_id=%s",
+        args.backup,
+        target_project_name,
+        info.id,
+    )
     print(f"\nRestored {args.backup} into {target_project_name} ({info.id}).")
     print("Restore is not verified until tests, hashes and application checks pass.")
     return 0

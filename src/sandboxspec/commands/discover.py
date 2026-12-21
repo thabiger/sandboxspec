@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,6 +12,8 @@ from sandboxspec import cli
 from sandboxspec.errors import CapabilityError
 from sandboxspec.runner import CommandResult, Runner, display_argv, redact_text
 from sandboxspec.state import utc_now
+
+logger = logging.getLogger(__name__)
 
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("uname", "-m"),
@@ -65,6 +68,13 @@ def discover(runner: Runner) -> dict[str, Any]:
         try:
             result = runner.run(argv, check=False, timeout=60)
         except CapabilityError as exc:
+            # Probe unavailability is part of the evidence result; keep the
+            # default CLI result stdout-only while retaining a redacted log.
+            logger.info(
+                "capability probe unavailable: argv=%s error=%s",
+                display_argv(argv),
+                redact_text(str(exc)),
+            )
             records.append({"argv": list(argv), "status": "unavailable", "error": str(exc)})
             continue
         record: dict[str, Any] = {
@@ -90,6 +100,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     evidence = discover(runner)
     name = f"discover-{utc_now().replace(':', '')}.json"
     path = state.write_evidence(name, evidence)
+    logger.info(
+        "discovery evidence written: path=%s commands=%d",
+        path,
+        len(evidence["commands"]),
+    )
     print(f"Read-only discovery evidence written to {path}")
     for record in evidence["commands"]:
         status = record.get("returncode", record.get("status", "?"))

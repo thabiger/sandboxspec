@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 
 from sandboxspec import cli, config
 from sandboxspec.commands import platform, reconcile
+
+logger = logging.getLogger(__name__)
 
 
 @cli.settings_bound
@@ -23,7 +26,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.host:
         workspace = config.discover_workspace_project(Path.cwd())
         if args.project or workspace is not None:
+            logger.info("applying project reconciliation: project=%s", args.project)
             return reconcile.main_apply(args.project, confirm_hash=args.confirm_hash)
+    logger.info("applying host baseline")
     return platform.main_apply(["--confirm-hash", args.confirm_hash] if args.confirm_hash else [])
 
 
