@@ -20,7 +20,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
     context = cli.project_context(args.project)
-    name = context.project["name"]
+    name = context.project.name
     plan = recovery.plan_backup(context.runner, state=context.state, project=context.project)
     logger.info("prepared backup plan: project=%s", name)
     staging_lines = (
@@ -30,7 +30,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "  native OpenCode session exports (if available)",
             "  host-generated manifest and category metadata (no source archive)",
         ]
-        if context.project["workspace"].get("mount") == "host"
+        if context.project.workspace.mount == "host"
         else [
             "Native staging command:",
             "  guest tar (read-only workspace) -> sbx cp -> host staging",

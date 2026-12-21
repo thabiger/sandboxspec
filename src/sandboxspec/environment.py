@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
+from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import (
     CapabilityError,
@@ -20,6 +21,7 @@ from sandboxspec.domain.errors import (
     SecurityBlock,
 )
 from sandboxspec.domain.guardrails import GuardrailFinding, apply_findings, validate_mode
+from sandboxspec.domain.project import ProjectSpec, WorkspaceContract
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.runner import Runner
 
@@ -435,13 +437,13 @@ def load_native_env(
 ) -> NativeEnvFile:
     """Load and validate one native environment file for a guardrail mode."""
     mode = validate_mode(mode)
-    path = config.resolve_config_reference(
-        repo_root,
+    repository = catalog_repository.CatalogRepository(repo_root, settings=config.current_settings())
+    path = repository.resolve_reference(
         reference,
         project_root=project_root,
         allowed_suffixes=(".yaml", ".yml"),
     )
-    data = config.load_yaml(path)
+    data = config_files.load_yaml(path)
     warnings = validate_native_environment(
         data,
         reference,
@@ -453,28 +455,27 @@ def load_native_env(
         reference=reference,
         path=path,
         data=data,
-        sha256=config.file_sha256(path),
+        sha256=config_files.file_sha256(path),
         warnings=tuple(warnings),
     )
 
 
 def load_composition(
     repo_root: str | Path,
-    project: Mapping[str, Any],
+    project: ProjectSpec,
     *,
     project_root: str | Path | None = None,
 ) -> list[NativeEnvFile]:
     """Load ordered project environment layers using the project workspace contract."""
-    mode = validate_mode(project.get("security", {}).get("mode"), "project.security.mode")
-    mount = project.get("workspace", {}).get("mount", "none")
+    mode = validate_mode(project.security.mode, "project.security.mode")
     host_root: Path | None = None
-    if mount == "host":
+    if project.workspace.mount == "host":
         if project_root is None:
             raise SecurityBlock(
                 "host-mounted workspace requires project-owned .sandbox configuration"
             )
         expected_root = Path(project_root).resolve()
-        host_root = Path(project["workspace"]["directory"]).resolve()
+        host_root = Path(project.workspace.directory).resolve()
         if host_root != expected_root:
             raise SecurityBlock(
                 f"host-mounted workspace directory {host_root} does not match the "
@@ -488,13 +489,13 @@ def load_composition(
             project_root=project_root,
             host_root=host_root,
         )
-        for reference in project["environment"]["files"]
+        for reference in project.environment.files
     ]
     names = {env_name for env in files if isinstance(env_name := env.data.get("name"), str)}
-    if any(name != project["name"] for name in names):
+    if any(name != project.name for name in names):
         raise SecurityBlock(
             f"native environment name must match the project name; found {sorted(names)} "
-            f"for project {project['name']}"
+            f"for project {project.name}"
         )
     if host_root is not None and not any("workspace" in env.data for env in files):
         raise SecurityBlock(
@@ -769,7 +770,7 @@ def _assert_host_workspace(
 
 def assert_workspace_contract(
     info: SandboxInfo,
-    workspace: Mapping[str, Any],
+    workspace: WorkspaceContract,
     *,
     mode: str = "enforced",
 ) -> list[GuardrailFinding]:
@@ -795,9 +796,9 @@ def assert_workspace_contract(
         ConfigError: The guardrail mode is invalid.
     """
     validated_mode = validate_mode(mode)
-    mount = workspace.get("mount", "none")
+    mount = workspace.mount
     if mount == "host":
-        expected = workspace.get("directory")
+        expected = workspace.directory
         if not isinstance(expected, str) or not expected:
             raise SecurityBlock("host workspace contract is missing its project root directory")
         return _assert_host_workspace(info, expected, validated_mode)
@@ -808,24 +809,22 @@ def assert_workspace_contract(
 
 def assert_project_identity(
     info: SandboxInfo,
-    project: Mapping[str, Any],
+    project: ProjectSpec,
     *,
     expected_id: str | None = None,
     mode: str | None = None,
 ) -> list[GuardrailFinding]:
     """Assert sandbox identity and return mode-accepted inspection warnings."""
-    project_mode = validate_mode(
-        mode if mode is not None else project.get("security", {}).get("mode")
-    )
-    if info.name != project["name"]:
-        raise ConflictError(f"sandbox name mismatch: {info.name} != {project['name']}")
+    project_mode = validate_mode(mode if mode is not None else project.security.mode)
+    if info.name != project.name:
+        raise ConflictError(f"sandbox name mismatch: {info.name} != {project.name}")
     if expected_id and info.id != expected_id:
         raise ConflictError(
             f"sandbox identity changed for {info.name}: {info.id} != receipt {expected_id}"
         )
     if info.agent != "opencode":
         raise SecurityBlock(f"sandbox {info.name} agent is {info.agent!r}, not opencode")
-    return assert_workspace_contract(info, project.get("workspace", {}), mode=project_mode)
+    return assert_workspace_contract(info, project.workspace, mode=project_mode)
 
 
 def plan_create(
@@ -845,7 +844,7 @@ def create_environment(
     confirmed: bool,
     native_plan_approved: bool = False,
     mode: str = "enforced",
-    workspace: Mapping[str, Any] | None = None,
+    workspace: WorkspaceContract | None = None,
 ) -> list[GuardrailFinding]:
     """Create a reviewed native environment while preserving native approval.
 

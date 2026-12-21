@@ -7,10 +7,12 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import config, project, scaffold, variables
+from sandboxspec import project, scaffold, variables
+from sandboxspec.adapters.catalog_repository import workspace_manifest_path
 from sandboxspec.errors import ConfigError
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
+from tests.support import repository
 
 
 def _runner() -> FakeRunner:
@@ -70,7 +72,8 @@ def test_project_endpoint_resolved_from_sbxenv_env(repo_root: Path, tmp_path: Pa
 
     context = _context(repo_root, project_dir, tmp_path)
     assert context.local_endpoint == endpoint
-    assert context.project["inference"]["local"]["endpoint"] == endpoint
+    assert context.project.inference.local is not None
+    assert context.project.inference.local.endpoint == endpoint
     assert context.opencode_config["providers"]["local"]["settings"]["baseURL"] == endpoint
     assert any(rule.destination == "127.0.0.1:11435" for rule in context.composed.allows)
     assert context.security_issues == []
@@ -125,7 +128,7 @@ def test_profile_destination_variable_resolution_and_invalidation(
         "          reason: Test endpoint\n",
         encoding="utf-8",
     )
-    manifest_path = config.workspace_manifest_path(project_dir)
+    manifest_path = workspace_manifest_path(project_dir)
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     manifest["network"]["profiles"].append("extra")
     manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
@@ -166,8 +169,8 @@ def test_hosted_project_loads_without_local_endpoint(repo_root: Path, tmp_path: 
     )
     context = _context(repo_root, project_dir, tmp_path)
     assert context.local_endpoint is None
-    assert context.project["inference"]["mode"] == "hosted"
-    assert context.project["inference"]["allow_hosted_data_transfer"] is True
+    assert context.project.inference.mode == "hosted"
+    assert context.project.inference.allow_hosted_data_transfer is True
     assert context.security_issues == []
     plan = project.provision_plan(context)
     assert "mode: hosted" in plan.body
@@ -178,12 +181,12 @@ def test_local_only_requires_local_endpoint_in_manifest(repo_root: Path, tmp_pat
     directory = tmp_path / "no-endpoint"
     directory.mkdir()
     scaffold.scaffold_project(directory, catalog_root=repo_root)
-    manifest_path = config.workspace_manifest_path(directory)
+    manifest_path = workspace_manifest_path(directory)
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     del manifest["inference"]["local"]
     manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     with pytest.raises(ConfigError, match=r"inference.local.endpoint is required for local-only"):
-        config.load_project(repo_root, None, project_root=directory)
+        repository(repo_root).project(None, project_root=directory)
 
 
 def test_local_endpoint_supports_hosted_path_but_security_blocks_hosted_target(

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
+from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.domain import variables as variable_resolver
 from sandboxspec.domain.errors import CapabilityError, ConflictError, SecurityBlock
 from sandboxspec.domain.secrets import contains_token_shape, redact_text
@@ -116,10 +117,10 @@ def compose_config(
     resolved from the project sbxenv mapping before validation.
     """
     root = Path(repo_root)
+    repository = catalog_repository.CatalogRepository(root, settings=config.current_settings())
     composed: dict[str, Any] = {}
     for reference in files:
-        path = config.resolve_config_reference(
-            root,
+        path = repository.resolve_reference(
             reference,
             project_root=project_root,
             allowed_suffixes=(".json", ".jsonc"),
@@ -130,7 +131,7 @@ def compose_config(
             raise SecurityBlock(
                 f"JSONC is not enabled in this release without a native parser: {reference}"
             )
-        document = config.load_json(path)
+        document = config_files.load_json(path)
         if not isinstance(document, dict):
             raise SecurityBlock(f"OpenCode config must be a JSON object: {reference}")
         composed = merge_json(composed, document)

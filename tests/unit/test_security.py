@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-import copy
 import json
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from sandboxspec import config, policy, security, settings, variables
+from sandboxspec import policy, security, settings, variables
 from sandboxspec.errors import SecurityBlock
 from sandboxspec.policy import NetworkRule
 from tests.fake_runner import FakeRunner, settings_payload
+from tests.support import repository
 
 
 def _metadata():
@@ -42,7 +42,7 @@ def test_mandatory_settings_fail_fuse_and_feature_ssh_shape() -> None:
 
 
 def test_platform_contradiction_rejected(repo_root: Path) -> None:
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
     sandbox = dict(platform.security.assertions.sandbox)
     sandbox["local_only"] = False
     broken = replace(
@@ -57,8 +57,10 @@ def test_platform_contradiction_rejected(repo_root: Path) -> None:
 
 
 def test_local_only_denies_required(repo_root: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
-    endpoint = project["inference"]["local"]["endpoint"]
+    project = repository(repo_root).project("demo-api")
+    local = project.inference.local
+    assert local is not None
+    endpoint = local.endpoint
     local_vars = {
         variables.LOCAL_ENDPOINT_VAR: endpoint,
         variables.LOCAL_DESTINATION_VAR: "127.0.0.1:11434",
@@ -90,8 +92,13 @@ def test_local_only_denies_required(repo_root: Path) -> None:
     issues = security.check_local_only(project, without_denies)
     assert any("opencode.ai:443" in issue.message for issue in issues)
 
-    hosted_endpoint = copy.deepcopy(project)
-    hosted_endpoint["inference"]["local"]["endpoint"] = "https://api.openai.com/v1"
+    hosted_endpoint = replace(
+        project,
+        inference=replace(
+            project.inference,
+            local=replace(local, endpoint="https://api.openai.com/v1"),
+        ),
+    )
     hosted_issues = security.check_local_only(hosted_endpoint, composed)
     assert any(
         "local endpoint targets hosted inference host api.openai.com" in issue.message

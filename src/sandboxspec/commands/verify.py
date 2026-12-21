@@ -24,7 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(verify_service.format_report(report))
     timestamp = utc_now(context.state.clock)
     path = context.state.write_evidence(
-        f"verify-{context.project['name']}-{timestamp.replace(':', '')}.json",
+        f"verify-{context.project.name}-{timestamp.replace(':', '')}.json",
         {
             "project": report.project,
             "at": timestamp,

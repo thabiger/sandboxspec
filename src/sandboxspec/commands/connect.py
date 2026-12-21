@@ -38,7 +38,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     context = cli.project_context(args.project)
-    name = context.project["name"]
+    name = context.project.name
     logger.info(
         "connect requested: sandbox=%s managed_service=%s apply=%s",
         name,
@@ -54,10 +54,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     metadata = settings.load_metadata(context.runner, settings.platform_keys(context.platform))
     security.raise_for_issues(security.check_platform_assertions(context.platform, metadata))
     print(f"Sandbox {info.name} ({info.id}) is {info.state}.")
-    print(f"Canonical workspace: {context.project['workspace']['directory']}")
-    if context.project["workspace"].get("mount") == "host":
+    print(f"Canonical workspace: {context.project.workspace.directory}")
+    if context.project.workspace.mount == "host":
         print("Workspace mount: host (guest edits affect the host project directory).")
-    if args.managed_service or context.project["opencode"]["connection"] == "managed-server":
+    if args.managed_service or context.project.opencode.connection == "managed-server":
         if not args.apply:
             print("Managed service plan (no changes made):")
             print(f"  sbx exec --no-progress {name} -- opencode service set hostname 127.0.0.1")
@@ -70,8 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  sbx exec --no-progress {name} -- opencode service status")
             print("  # then forward from the Mac:")
             host_port = (
-                context.project["opencode"].get("host_port")
-                or context.platform.connection.host_port_range[0]
+                context.project.opencode.host_port or context.platform.connection.host_port_range[0]
             )
             print(
                 "  ssh -N -o ForwardAgent=no -o ExitOnForwardFailure=yes "
@@ -107,11 +106,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "OpenCode Desktop: add/select the remote SSH host and open the canonical workspace above."
     )
     print("VS Code:")
-    print(
-        "  code --remote ssh-remote+{}.sbx {}".format(
-            name, context.project["workspace"]["directory"]
-        )
-    )
+    print(f"  code --remote ssh-remote+{name}.sbx {context.project.workspace.directory}")
     print("Terminal:")
     print(f"  ssh -o ForwardAgent=no {name}.sbx")
     return 0

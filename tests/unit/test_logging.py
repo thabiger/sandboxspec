@@ -18,6 +18,7 @@ from sandboxspec.errors import AppError, CapabilityError
 from sandboxspec.runner import CommandResult, Runner
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, inspect_payload, result
+from tests.support import repository
 
 _HANDLER_NAME = "sandboxspec-stderr"
 _SAMPLE_VALUE = "sk-1234567890abcdefghij"
@@ -139,7 +140,7 @@ def test_handled_failure_log_redacts_secret_and_keeps_stdout(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     cli.configure_logging()
-    project_data = config.load_project(repo_root, "demo-api")
+    project_data = repository(repo_root).project("demo-api")
     state = StateStore(tmp_path / "state")
 
     def fail_sessions(*_args: object, **_kwargs: object) -> list[str]:

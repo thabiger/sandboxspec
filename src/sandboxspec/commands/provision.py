@@ -23,7 +23,7 @@ def main_plan(project_name: str | None = None) -> int:
     context = _context(project_name)
     plan = project_model.provision_plan(context)
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
-    logger.info("presented provisioning plan: project=%s", context.project["name"])
+    logger.info("presented provisioning plan: project=%s", context.project.name)
     return 0
 
 
@@ -37,7 +37,7 @@ def main_apply(
 ) -> int:
     """Confirm and execute project provisioning."""
     context = _context(project_name)
-    name = context.project["name"]
+    name = context.project.name
     plan = project_model.provision_plan(context)
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
     native_text = (
@@ -45,7 +45,7 @@ def main_apply(
         if native_plan_approved
         else "Native `sbx env create` will ask for its own plan approval."
     )
-    mount = context.project["workspace"].get("mount", "none")
+    mount = context.project.workspace.mount
     environment_kind = "host-mounted" if mount == "host" else "mountless"
     cli.require_confirmation(
         digest=plan.digest,

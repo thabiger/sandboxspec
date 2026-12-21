@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from sandboxspec import cli, config, environment, guest, policy, recovery
+from sandboxspec import cli, environment, guest, policy, recovery
 from sandboxspec import project as project_model
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
@@ -31,8 +31,8 @@ def _extract_restore(
     session_dir: Path | None,
 ) -> None:
     runner = context.runner
-    project_name = context.project["name"]
-    workspace = context.project["workspace"]["directory"]
+    project_name = context.project.name
+    workspace = context.project.workspace.directory
     guest.run_guest(runner, project_name, ["mkdir", "-p", workspace])
     guest_archive = f"/tmp/sandboxspec-restore-{context.state.now().replace(':', '')}.tar.gz"
     copy = runner.run(["sbx", "cp", str(archive), f"{project_name}:{guest_archive}"], check=False)
@@ -66,7 +66,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.backup:
         raise Cancelled("BACKUP is required")
-    platform = config.load_platform(cli.catalog_root())
+    platform = cli.load_platform()
     state = cli.build_state()
     entry = _backup_entry(state, args.backup)
     manifest = recovery.validate_backup(
@@ -105,7 +105,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"target project composition does not exist or is invalid: {target_project_name}; "
             "create projects/<name>.yaml or .sandbox/sandbox.yaml explicitly first"
         ) from exc
-    if target_context.project["workspace"].get("mount") == "host":
+    if target_context.project.workspace.mount == "host":
         raise SecurityBlock(
             "restore target has a host-mounted workspace; restore only writes into a "
             "mountless guest workspace"
@@ -117,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"Restore backup {args.backup}",
         f"Source project: {manifest.get('project')}",
         f"Target project: {target_project_name}",
-        f"Target workspace: {target_context.project['workspace']['directory']}",
+        f"Target workspace: {target_context.project.workspace.directory}",
         f"Archive: {entry['path']}/backup.tar.gz",
         "Native target environment plan:",
         native_output or "(no output)",
@@ -148,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_project_name,
             confirmed=True,
             mode=target_context.mode,
-            workspace=target_context.project["workspace"],
+            workspace=target_context.project.workspace,
         )
         info = environment.inspect_sandbox(target_context.runner, target_project_name)
         inspection_warnings = environment.assert_project_identity(

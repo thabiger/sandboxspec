@@ -7,12 +7,15 @@ execution. Layer precedence and path containment are preserved exactly.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlparse
 
 from sandboxspec.adapters import config_files
-from sandboxspec.domain import values
+from sandboxspec.domain import values, variables
 from sandboxspec.domain.catalog import (
     BackupSpec,
     CatalogEntry,
@@ -38,7 +41,54 @@ from sandboxspec.domain.catalog import (
     TemplateSpec,
 )
 from sandboxspec.domain.errors import ConfigError
-from sandboxspec.domain.values import workspace_config_dir
+from sandboxspec.domain.guardrails import validate_mode
+from sandboxspec.domain.project import BackupSpec as ProjectBackupSpec
+from sandboxspec.domain.project import (
+    EnvironmentSpec,
+    InferenceSpec,
+    LocalInferenceSpec,
+    NetworkSpec,
+    OpencodeSpec,
+    ProjectSecuritySpec,
+    ProjectSpec,
+    SecretsSpec,
+    WorkspaceContract,
+    WorkspaceGitSpec,
+    validate_inference_consent,
+)
+
+
+@dataclass(frozen=True)
+class WorkspaceLocation:
+    """Discovered project-owned sandbox configuration location."""
+
+    project_root: Path
+    manifest: Path
+
+
+def workspace_config_dir(project_root: str | Path) -> Path:
+    """Return the project-owned sandbox configuration directory."""
+    return values.workspace_config_dir(project_root)
+
+
+def workspace_manifest_path(project_root: str | Path) -> Path:
+    """Return the project-owned workspace manifest path."""
+    return values.workspace_manifest_path(project_root)
+
+
+def discover_workspace_project(start: str | Path) -> WorkspaceLocation | None:
+    """Walk up from a directory and return the nearest workspace project."""
+    current = Path(start).expanduser().resolve()
+    candidates = (
+        (current, *current.parents)
+        if current.is_dir()
+        else (current.parent, *current.parent.parents)
+    )
+    for directory in candidates:
+        manifest = workspace_manifest_path(directory)
+        if manifest.is_file():
+            return WorkspaceLocation(project_root=directory, manifest=manifest)
+    return None
 
 
 def _rule_spec(rule: object, where: str, decision: str) -> ProfileRuleSpec:
@@ -423,6 +473,232 @@ def _parse_secrets_catalog(raw: object) -> SecretCatalog:
     return SecretCatalog(schema_version=1, entries=entries)
 
 
+_PROJECT_KEYS = {
+    "schema_version",
+    "name",
+    "environment",
+    "template",
+    "network",
+    "workspace",
+    "opencode",
+    "inference",
+    "secrets",
+    "backup",
+    "security",
+}
+
+
+def _parse_project_header(raw: object, project_name: str) -> tuple[Mapping[str, object], str]:
+    project = values._mapping(raw, f"project {project_name}", allowed=_PROJECT_KEYS)
+    security = values._mapping(project.get("security", {}), "project.security", allowed={"mode"})
+    guardrail_mode = validate_mode(security.get("mode"), "project.security.mode")
+    if project.get("schema_version") != 1:
+        raise ConfigError("project.schema_version must be 1")
+    if values.validate_project_name(project.get("name"), "project.name") != project_name:
+        raise ConfigError("project.name must match the project file name")
+    return project, guardrail_mode
+
+
+def _project_profiles(block: Mapping[str, object]) -> tuple[str, ...]:
+    profiles = values._list(block.get("profiles", []), "project.network.profiles")
+    additional = values._list(
+        block.get("additional_profiles", []), "project.network.additional_profiles"
+    )
+    names: list[str] = []
+    for index, item in enumerate([*profiles, *additional]):
+        value = values._str(item, f"project.network.profiles[{index}]")
+        if not values.PROFILE_NAME_RE.fullmatch(value):
+            raise ConfigError(f"invalid profile name: {value!r}")
+        names.append(value)
+    if len(set(names)) != len(names):
+        raise ConfigError("project network profiles contain duplicates")
+    return tuple(names)
+
+
+def _project_rules(block: Mapping[str, object], decision: str) -> tuple[ProfileRuleSpec, ...]:
+    entries = values._list(block.get(decision, []), f"project.network.{decision}")
+    return tuple(
+        _rule_spec(rule, f"project.network.{decision}[{index}]", decision)
+        for index, rule in enumerate(entries)
+    )
+
+
+def _parse_project_network(project: Mapping[str, object]) -> NetworkSpec:
+    block = values._mapping(
+        project.get("network"),
+        "project.network",
+        allowed={"profiles", "additional_profiles", "allow", "deny"},
+    )
+    profiles = _project_profiles(block)
+    allow = _project_rules(block, "allow")
+    deny = _project_rules(block, "deny")
+    return NetworkSpec(profiles=profiles, allow=allow, deny=deny)
+
+
+def _project_branch(git: Mapping[str, object]) -> str:
+    branch = values._str(git.get("branch", "main"), "project.workspace.git.branch")
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or ".." in branch:
+        raise ConfigError("project.workspace.git.branch is not a safe branch name")
+    return branch
+
+
+def _project_remote(git: Mapping[str, object]) -> str | None:
+    remote = git.get("remote")
+    if remote is None:
+        return None
+    text = values._str(remote, "project.workspace.git.remote")
+    parsed = urlparse(text)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ConfigError("project.workspace.git.remote must be an HTTPS URL")
+    if parsed.username or parsed.password:
+        raise ConfigError("project.workspace.git.remote must not embed credentials")
+    return text
+
+
+def _guest_workspace_layout(
+    block: Mapping[str, object], git: Mapping[str, object]
+) -> tuple[str, str]:
+    directory = values.validate_guest_path(block.get("directory"), "project.workspace.directory")
+    if not directory.startswith("/home/agent/"):
+        raise ConfigError("project.workspace.directory must be beneath /home/agent")
+    mode = values._enum(
+        git.get("mode", "empty"),
+        "project.workspace.git.mode",
+        {"init", "clone", "empty"},
+    )
+    return directory, mode
+
+
+def _host_workspace_layout(
+    block: Mapping[str, object],
+    git: Mapping[str, object],
+    project_root: str | Path | None,
+) -> tuple[str, str]:
+    if project_root is None:
+        raise ConfigError(
+            "project.workspace.mount: host requires project-owned .sandbox configuration"
+        )
+    if "directory" in block:
+        raise ConfigError(
+            "project.workspace.directory must be omitted when project.workspace.mount is host; "
+            "the workspace path is the resolved project root"
+        )
+    resolved_root = Path(project_root).resolve()
+    if resolved_root == Path("/") or resolved_root == Path.home().resolve():
+        raise ConfigError(
+            "project.workspace.mount: host may not mount the filesystem root or home directory"
+        )
+    mode = values._enum(
+        git.get("mode", "existing"),
+        "project.workspace.git.mode",
+        {"existing"},
+    )
+    return str(resolved_root), mode
+
+
+def _parse_project_workspace(
+    project: Mapping[str, object], project_root: str | Path | None
+) -> WorkspaceContract:
+    block = values._mapping(
+        project.get("workspace"),
+        "project.workspace",
+        allowed={"directory", "mount", "git"},
+    )
+    mount = values._enum(block.get("mount", "none"), "project.workspace.mount", {"none", "host"})
+    git = values._mapping(
+        block.get("git", {}), "project.workspace.git", allowed={"mode", "branch", "remote"}
+    )
+    if mount == "host":
+        directory, mode = _host_workspace_layout(block, git, project_root)
+    else:
+        directory, mode = _guest_workspace_layout(block, git)
+    branch = _project_branch(git)
+    remote = _project_remote(git)
+    git_spec = WorkspaceGitSpec(mode=mode, branch=branch, remote=remote)
+    return WorkspaceContract(mount=mount, directory=directory, git=git_spec)
+
+
+def _validate_opencode_prefix(reference: str, project_root: str | Path | None) -> None:
+    if project_root is None:
+        if not reference.startswith("config/opencode/"):
+            raise ConfigError("opencode files must live under config/opencode/")
+    elif reference.startswith(values.CATALOG_PREFIX):
+        if not reference[len(values.CATALOG_PREFIX) :].startswith("opencode/"):
+            raise ConfigError("catalog opencode files must live under config/opencode/")
+    elif not reference.startswith("opencode/"):
+        raise ConfigError("project-local opencode files must live under .sandbox/opencode/")
+
+
+def _project_local_inference(raw: object) -> LocalInferenceSpec | None:
+    if raw is None:
+        return None
+    block = values._mapping(raw, "project.inference.local", allowed={"endpoint", "model_id"})
+    if "endpoint" not in block:
+        raise ConfigError("project.inference.local.endpoint is required")
+    endpoint = values._str(block["endpoint"], "project.inference.local.endpoint")
+    variables.validate_template(endpoint, "project.inference.local.endpoint")
+    if "${" not in endpoint:
+        values.normalize_inference_endpoint(
+            endpoint, "project.inference.local.endpoint", parse_url=urlparse
+        )
+    model_id = block.get("model_id")
+    if model_id is not None:
+        model_id = values._str(model_id, "project.inference.local.model_id")
+    return LocalInferenceSpec(endpoint=endpoint, model_id=model_id)
+
+
+def _parse_project_inference(project: Mapping[str, object]) -> InferenceSpec:
+    block = values._mapping(
+        project.get("inference"),
+        "project.inference",
+        allowed={"mode", "allow_hosted_data_transfer", "local"},
+    )
+    mode = values._enum(
+        block.get("mode"),
+        "project.inference.mode",
+        {"local-only", "hosted", "hosted-go"},
+    )
+    allow_hosted = values._bool(
+        block.get("allow_hosted_data_transfer", False),
+        "project.inference.allow_hosted_data_transfer",
+    )
+    validate_inference_consent(mode, allow_hosted=allow_hosted)
+    local = _project_local_inference(block.get("local"))
+    if mode == "local-only" and local is None:
+        raise ConfigError("project.inference.local.endpoint is required for local-only inference")
+    return InferenceSpec(mode=mode, allow_hosted_data_transfer=allow_hosted, local=local)
+
+
+def _parse_project_secrets(project: Mapping[str, object]) -> SecretsSpec:
+    block = values._mapping(project.get("secrets", {}), "project.secrets", allowed={"references"})
+    references = values._list(block.get("references", []), "project.secrets.references")
+    normalized = tuple(
+        values._str(reference, f"project.secrets.references[{index}]")
+        for index, reference in enumerate(references)
+    )
+    return SecretsSpec(references=normalized)
+
+
+def _parse_project_template(project: Mapping[str, object]) -> str:
+    template = values._str(project.get("template"), "project.template")
+    if not values.PROFILE_NAME_RE.fullmatch(template):
+        raise ConfigError("project.template is not a valid template name")
+    return template
+
+
+def _parse_project_backup(project: Mapping[str, object]) -> ProjectBackupSpec:
+    block = values._mapping(
+        project.get("backup", {}), "project.backup", allowed={"sessions", "databases"}
+    )
+    sessions = values._bool(block.get("sessions", True), "project.backup.sessions")
+    databases = values._list(block.get("databases", []), "project.backup.databases")
+    normalized = tuple(
+        values._str(item, f"project.backup.databases[{index}]")
+        for index, item in enumerate(databases)
+    )
+    return ProjectBackupSpec(sessions=sessions, databases=normalized)
+
+
 class CatalogRepository:
     """File-backed catalog adapter preserving layer precedence and path rules."""
 
@@ -707,3 +983,118 @@ class CatalogRepository:
                 raise ConfigError("config/secrets.example.yaml is missing")
         raw = config_files.load_yaml(path)
         return _parse_secrets_catalog(raw)
+
+    def _project_manifest(
+        self, name: str | None, project_root: str | Path | None
+    ) -> tuple[str, object]:
+        if project_root is None:
+            if not name:
+                raise ConfigError("project name is required")
+            project_name = values.validate_project_name(name)
+            path = config_files.resolve_repo_path(
+                self._repo_root,
+                f"projects/{project_name}.yaml",
+                allowed_suffixes=(".yaml",),
+            )
+            return project_name, config_files.load_yaml(path)
+        path = config_files.resolve_repo_path(
+            values.workspace_config_dir(project_root),
+            values.WORKSPACE_MANIFEST,
+            allowed_suffixes=(".yaml",),
+        )
+        raw = config_files.load_yaml(path)
+        manifest_name = values.validate_project_name(
+            values._mapping(raw, "project").get("name"), "project.name"
+        )
+        if name is not None and values.validate_project_name(name) != manifest_name:
+            raise ConfigError(
+                f"project.name {manifest_name!r} does not match requested project {name!r}"
+            )
+        return manifest_name, raw
+
+    def _parse_project_environment(
+        self, project: Mapping[str, object], project_root: str | Path | None
+    ) -> EnvironmentSpec:
+        block = values._mapping(
+            project.get("environment"), "project.environment", allowed={"files"}
+        )
+        files = values._list(block.get("files"), "project.environment.files")
+        if not files:
+            raise ConfigError("project.environment.files may not be empty")
+        normalized: list[str] = []
+        for index, reference in enumerate(files):
+            ref = values._str(reference, f"project.environment.files[{index}]")
+            self.resolve_reference(
+                ref, project_root=project_root, allowed_suffixes=(".yaml", ".yml")
+            )
+            if not ref.endswith(".sbxenv.yaml"):
+                raise ConfigError(f"native environment files must end with .sbxenv.yaml: {ref}")
+            normalized.append(ref)
+        if len(set(normalized)) != len(normalized):
+            raise ConfigError("project.environment.files contains duplicates")
+        return EnvironmentSpec(files=tuple(normalized))
+
+    def _project_opencode_file(
+        self, index: int, item: object, project_root: str | Path | None
+    ) -> str:
+        reference = values._str(item, f"project.opencode.files[{index}]")
+        _validate_opencode_prefix(reference, project_root)
+        self.resolve_reference(
+            reference, project_root=project_root, allowed_suffixes=(".json", ".jsonc")
+        )
+        return reference
+
+    def _parse_project_opencode(
+        self, project: Mapping[str, object], project_root: str | Path | None
+    ) -> OpencodeSpec:
+        block = values._mapping(
+            project.get("opencode"),
+            "project.opencode",
+            allowed={"files", "connection", "host_port"},
+        )
+        files_raw = values._list(block.get("files"), "project.opencode.files")
+        if not files_raw:
+            raise ConfigError("project.opencode.files may not be empty")
+        files = tuple(
+            self._project_opencode_file(index, item, project_root)
+            for index, item in enumerate(files_raw)
+        )
+        connection = values._enum(
+            block.get("connection"),
+            "project.opencode.connection",
+            {"managed-server", "desktop-ssh"},
+        )
+        host_port = block.get("host_port")
+        if host_port is not None:
+            values.validate_host_port(host_port, "project.opencode.host_port")
+        return OpencodeSpec(
+            files=files, connection=connection, host_port=cast("int | None", host_port)
+        )
+
+    def project(
+        self, name: str | None = None, project_root: str | Path | None = None
+    ) -> ProjectSpec:
+        """Load and validate a legacy or project-owned project composition."""
+        project_name, raw = self._project_manifest(name, project_root)
+        project, guardrail_mode = _parse_project_header(raw, project_name)
+        environment = self._parse_project_environment(project, project_root)
+        template = _parse_project_template(project)
+        network = _parse_project_network(project)
+        workspace = _parse_project_workspace(project, project_root)
+        opencode = self._parse_project_opencode(project, project_root)
+        inference = _parse_project_inference(project)
+        secrets = _parse_project_secrets(project)
+        backup = _parse_project_backup(project)
+        return ProjectSpec(
+            schema_version=1,
+            name=project_name,
+            environment=environment,
+            template=template,
+            network=network,
+            workspace=workspace,
+            opencode=opencode,
+            inference=inference,
+            secrets=secrets,
+            backup=backup,
+            security=ProjectSecuritySpec(mode=guardrail_mode),
+        )

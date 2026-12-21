@@ -21,7 +21,7 @@ def _context(project_name: str | None) -> project_model.ProjectContext:
 def main_apply(project_name: str | None = None, *, confirm_hash: str | None = None) -> int:
     """Confirm and apply supported mutable project changes."""
     context = _context(project_name)
-    name = context.project["name"]
+    name = context.project.name
     plan, reasons = project_model.reconcile_plan(context)
     cli.print_plan(plan.title, plan.body, digest=plan.digest)
     cli.require_confirmation(

@@ -11,7 +11,6 @@ import yaml
 from sandboxspec import (
     app,
     cli,
-    config,
     environment,
     guest,
     opencode,
@@ -20,9 +19,14 @@ from sandboxspec import (
     scaffold,
     variables,
 )
+from sandboxspec.adapters.catalog_repository import (
+    discover_workspace_project,
+    workspace_manifest_path,
+)
 from sandboxspec.errors import ConfigError, ConflictError
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
+from tests.support import repository
 
 
 def _runner() -> FakeRunner:
@@ -48,7 +52,7 @@ def _project_dir(tmp_path: Path, name: str = "workspace-api") -> Path:
 
 
 def _edit_manifest(project_dir: Path, mutate) -> None:
-    path = config.workspace_manifest_path(project_dir)
+    path = workspace_manifest_path(project_dir)
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     mutate(data)
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -66,18 +70,19 @@ def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> Non
     assert created.manifest.is_file()
     assert created.environment_file.is_file()
 
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    assert loaded["environment"]["files"] == [
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert loaded.environment.files == (
         "catalog:environments/base.sbxenv.yaml",
         "catalog:environments/python.sbxenv.yaml",
         "workspace-api.sbxenv.yaml",
-    ]
-    assert loaded["opencode"]["files"] == [
+    )
+    assert loaded.opencode.files == (
         "catalog:opencode/base.json",
         "catalog:opencode/local.json",
-    ]
-    assert loaded["inference"]["mode"] == "local-only"
-    assert loaded["inference"]["local"]["endpoint"] == scaffold.DEFAULT_LOCAL_ENDPOINT
+    )
+    assert loaded.inference.mode == "local-only"
+    assert loaded.inference.local is not None
+    assert loaded.inference.local.endpoint == scaffold.DEFAULT_LOCAL_ENDPOINT
 
     files = environment.load_composition(repo_root, loaded, project_root=project_dir)
     assert len(files) == 3
@@ -123,10 +128,10 @@ def test_workspace_discovery_and_cli_target_resolution(repo_root: Path, tmp_path
     scaffold.scaffold_project(project_dir, catalog_root=repo_root)
     nested = project_dir / "src" / "package"
     nested.mkdir(parents=True)
-    location = config.discover_workspace_project(nested)
+    location = discover_workspace_project(nested)
     assert location is not None
     assert location.project_root == project_dir.resolve()
-    assert location.manifest == config.workspace_manifest_path(project_dir.resolve())
+    assert location.manifest == workspace_manifest_path(project_dir.resolve())
 
     target = cli.resolve_project_target(None, start_dir=nested, catalog_root=repo_root)
     assert target.name == "workspace-api"
@@ -152,22 +157,19 @@ def test_project_references_cannot_escape_or_shadow_catalog(
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="may not contain"):
-        config.resolve_config_reference(
-            repo_root,
+        repository(repo_root).resolve_reference(
             "../outside.sbxenv.yaml",
             project_root=project_dir,
             allowed_suffixes=(".yaml",),
         )
     with pytest.raises(ConfigError, match="relative to the repository"):
-        config.resolve_config_reference(
-            repo_root,
+        repository(repo_root).resolve_reference(
             str(outside),
             project_root=project_dir,
             allowed_suffixes=(".yaml",),
         )
     with pytest.raises(ConfigError, match="may not contain"):
-        config.resolve_config_reference(
-            repo_root,
+        repository(repo_root).resolve_reference(
             "catalog:../platform.yaml",
             project_root=project_dir,
             allowed_suffixes=(".yaml",),
@@ -222,11 +224,12 @@ def test_project_local_opencode_fragment_and_reference_rules(
         project_dir,
         lambda data: data["opencode"]["files"].append("opencode/project.json"),
     )
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    endpoint = loaded["inference"]["local"]["endpoint"]
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert loaded.inference.local is not None
+    endpoint = loaded.inference.local.endpoint
     composed = opencode.compose_config(
         repo_root,
-        loaded["opencode"]["files"],
+        loaded.opencode.files,
         local_endpoint=endpoint,
         inference_mode="local-only",
         project_root=project_dir,
@@ -239,7 +242,7 @@ def test_project_local_opencode_fragment_and_reference_rules(
         lambda data: data["opencode"]["files"].append("secrets/project.json"),
     )
     with pytest.raises(ConfigError, match=r"\.sandbox/opencode"):
-        config.load_project(repo_root, None, project_root=project_dir)
+        repository(repo_root).project(None, project_root=project_dir)
 
 
 def test_app_reads_process_argv(monkeypatch, capsys) -> None:
@@ -258,8 +261,8 @@ def test_scaffold_refuses_overwrite_and_cli_init(
     assert app.main(["init"]) == 0
     output = capsys.readouterr().out
     assert "Initialized project-owned sandbox config for go-service" in output
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    assert loaded["template"] == "golang"
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert loaded.template == "golang"
     with pytest.raises(ConflictError, match="already initialized"):
         scaffold.scaffold_project(project_dir, catalog_root=repo_root)
 

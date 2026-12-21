@@ -9,15 +9,26 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 
 from sandboxspec import cli, config, guest, tui
-from sandboxspec.domain import variables
+from sandboxspec.adapters.catalog_repository import (
+    CatalogRepository,
+    workspace_config_dir,
+    workspace_manifest_path,
+)
+from sandboxspec.domain import values, variables
+from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import Cancelled, ConfigError, ConflictError
 
 _LOCAL_DEFAULT_PROFILES = ("local-llm", "local-only")
 DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1"
+
+
+def _repository(catalog_root: str | Path) -> CatalogRepository:
+    return CatalogRepository(catalog_root, settings=config.current_settings())
 
 
 @dataclass(frozen=True)
@@ -64,7 +75,7 @@ def derive_project_name(directory: str | Path) -> str:
     if not name:
         raise ConfigError("cannot derive a project name from this directory; pass --name")
     try:
-        return config.validate_project_name(name[:48].strip("-"))
+        return values.validate_project_name(name[:48].strip("-"))
     except ConfigError as exc:
         raise ConfigError(f"cannot derive a valid project name from {raw!r}; pass --name") from exc
 
@@ -90,9 +101,10 @@ def match_templates(project_root: str | Path, catalog_root: str | Path) -> list[
     """Return catalog templates whose detect patterns match the project."""
     root = Path(project_root).resolve()
     catalog = Path(catalog_root)
+    repository = _repository(catalog)
     matches: list[TemplateMatch] = []
-    for entry in config.list_named_configs(catalog, "templates", project_root=root):
-        template = config.load_template(catalog, entry.name, project_root=root)
+    for entry in repository.list_named("templates", project_root=root):
+        template = repository.template(entry.name, project_root=root)
         detect = template.detect
         if detect is None:
             continue
@@ -113,14 +125,15 @@ def detect_template(project_root: str | Path, catalog_root: str | Path) -> str:
     """Select a catalog template from declarative detect patterns."""
     root = Path(project_root)
     catalog = Path(catalog_root)
+    repository = _repository(catalog)
     matches = match_templates(root, catalog)
     if not matches:
-        entries = config.list_named_configs(catalog, "templates", project_root=root)
+        entries = repository.list_named("templates", project_root=root)
         if not any(entry.name == "base" for entry in entries):
             raise ConfigError(
                 f"catalog has no usable starter template under {catalog / 'config/templates'}"
             )
-        config.resolve_named_config(catalog, "templates", "base", project_root=root)
+        repository.resolve_named_config("templates", "base", project_root=root)
         return "base"
     top_priority = matches[0].priority
     top = [item for item in matches if item.priority == top_priority]
@@ -134,7 +147,7 @@ def detect_template(project_root: str | Path, catalog_root: str | Path) -> str:
 
 
 def _template_description(catalog: Path, name: str, project_root: Path | None) -> tuple[str, str]:
-    template = config.load_template(catalog, name, project_root=project_root)
+    template = _repository(catalog).template(name, project_root=project_root)
     description = template.description
     detect = template.detect
     if detect is None:
@@ -147,7 +160,7 @@ def format_template_list(catalog_root: str | Path, project_root: str | Path | No
     """Render effective templates with provenance and detection metadata."""
     catalog = Path(catalog_root)
     root = None if project_root is None else Path(project_root)
-    entries = config.list_named_configs(catalog, "templates", project_root=root)
+    entries = _repository(catalog).list_named("templates", project_root=root)
     lines = ["Templates:"]
     if not entries:
         lines.append("  (none)")
@@ -173,7 +186,7 @@ def format_profile_list(catalog_root: str | Path, project_root: str | Path | Non
     """Render effective profiles with provenance and descriptions."""
     catalog = Path(catalog_root)
     root = None if project_root is None else Path(project_root)
-    entries = config.list_named_configs(catalog, "profiles", project_root=root)
+    entries = _repository(catalog).list_named("profiles", project_root=root)
     lines = ["Profiles:"]
     if not entries:
         lines.append("  (none)")
@@ -185,7 +198,7 @@ def format_profile_list(catalog_root: str | Path, project_root: str | Path | Non
         if entry.name in _LOCAL_DEFAULT_PROFILES:
             prefix += " (default for local inference)"
         try:
-            description = config.load_profile(catalog, entry.name, project_root=root).description
+            description = _repository(catalog).profile(entry.name, project_root=root).description
         except ConfigError as exc:
             lines.append(f"{prefix} [invalid: {exc}]")
             continue
@@ -226,7 +239,7 @@ def starter_profiles(
             "use --inference hosted for external providers"
         )
     for name in profiles:
-        config.resolve_named_config(root, "profiles", name, project_root=project_root)
+        _repository(root).resolve_named_config("profiles", name, project_root=project_root)
     return profiles
 
 
@@ -253,7 +266,7 @@ def validate_starter_profiles(
             "use --inference hosted for external providers"
         )
     for name in ordered:
-        config.resolve_named_config(root, "profiles", name, project_root=project_root)
+        _repository(root).resolve_named_config("profiles", name, project_root=project_root)
     return ordered
 
 
@@ -296,7 +309,9 @@ def starter_manifest(
         if "${" in endpoint:
             variables.validate_template(endpoint, "project.inference.local.endpoint")
         else:
-            config.normalize_inference_endpoint(endpoint, "project.inference.local.endpoint")
+            values.normalize_inference_endpoint(
+                endpoint, "project.inference.local.endpoint", parse_url=urlparse
+            )
         inference_block: dict[str, Any] = {
             "mode": "local-only",
             "allow_hosted_data_transfer": False,
@@ -312,15 +327,14 @@ def starter_manifest(
             if "${" in local_endpoint:
                 variables.validate_template(local_endpoint, "project.inference.local.endpoint")
             else:
-                config.normalize_inference_endpoint(
-                    local_endpoint, "project.inference.local.endpoint"
+                values.normalize_inference_endpoint(
+                    local_endpoint, "project.inference.local.endpoint", parse_url=urlparse
                 )
             inference_block["local"] = {"endpoint": local_endpoint, "model_id": None}
         opencode_files = ["catalog:opencode/base.json"]
     environment_files = ["catalog:environments/base.sbxenv.yaml"]
     template_layer = f"environments/{template}.sbxenv.yaml"
-    if template != "base" and config.catalog_reference_exists(
-        root,
+    if template != "base" and _repository(root).catalog_reference_exists(
         template_layer,
         allowed_suffixes=(".yaml", ".yml"),
     ):
@@ -393,14 +407,14 @@ def scaffold_project(
         raise ConfigError(f"project directory does not exist: {root}")
     if host_workspace and root in {Path("/"), Path.home().resolve()}:
         raise ConfigError("host workspace may not mount the filesystem root or home directory")
-    manifest_path = config.workspace_manifest_path(root)
+    manifest_path = workspace_manifest_path(root)
     if manifest_path.exists():
         raise ConflictError(f"workspace is already initialized: {manifest_path}")
-    project_name = config.validate_project_name(
+    project_name = values.validate_project_name(
         name if name is not None else derive_project_name(root)
     )
     template_name = template if template is not None else detect_template(root, catalog)
-    if not config.PROFILE_NAME_RE.fullmatch(template_name):
+    if not values.PROFILE_NAME_RE.fullmatch(template_name):
         raise ConfigError(f"invalid template name: {template_name!r}")
     guest.resolve_template(catalog, template_name, project_root=root)
     if profiles is not None:
@@ -430,11 +444,11 @@ def scaffold_project(
         inference_mode=inference_mode,
         local_endpoint=local_endpoint,
     )
-    environment_path = config.workspace_config_dir(root) / f"{project_name}.sbxenv.yaml"
+    environment_path = workspace_config_dir(root) / f"{project_name}.sbxenv.yaml"
     if environment_path.exists():
         raise ConflictError(f"project environment layer already exists: {environment_path}")
     created: list[Path] = []
-    config_dir = config.workspace_config_dir(root)
+    config_dir = workspace_config_dir(root)
     config_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
     try:
         with environment_path.open("x", encoding="utf-8") as handle:
@@ -448,24 +462,22 @@ def scaffold_project(
             )
             handle.write(yaml.safe_dump(manifest, sort_keys=False))
         created.append(manifest_path)
-        loaded = config.load_project(catalog, None, project_root=root)
+        loaded = _repository(catalog).project(None, project_root=root)
     except Exception:
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
     return ScaffoldResult(
         project_root=root,
-        project_name=loaded["name"],
-        template=loaded["template"],
-        profiles=tuple(loaded["network"]["profiles"]),
+        project_name=loaded.name,
+        template=loaded.template,
+        profiles=loaded.network.profiles,
         manifest=manifest_path,
         environment_file=environment_path,
-        workspace_mount=loaded["workspace"].get("mount", "none"),
-        inference_mode=loaded["inference"]["mode"],
+        workspace_mount=loaded.workspace.mount,
+        inference_mode=loaded.inference.mode,
         local_endpoint=(
-            loaded["inference"]["local"]["endpoint"]
-            if isinstance(loaded["inference"].get("local"), dict)
-            else None
+            loaded.inference.local.endpoint if loaded.inference.local is not None else None
         ),
     )
 
@@ -519,7 +531,7 @@ def _select_choice(label: str, options: Sequence[tui.Option], default: str) -> s
 
 
 def _template_options(
-    catalog: Path, entries: Sequence[config.CatalogEntry], root: Path
+    catalog: Path, entries: Sequence[CatalogEntry], root: Path
 ) -> list[tui.Option]:
     options: list[tui.Option] = []
     for entry in entries:
@@ -551,7 +563,7 @@ def _template_options(
 
 def _profile_options(
     catalog: Path,
-    entries: Sequence[config.CatalogEntry],
+    entries: Sequence[CatalogEntry],
     root: Path,
     recommended: set[str],
 ) -> list[tui.Option]:
@@ -559,7 +571,7 @@ def _profile_options(
     for entry in entries:
         hint = f"[{entry.source}]"
         try:
-            description = config.load_profile(catalog, entry.name, project_root=root).description
+            description = _repository(catalog).profile(entry.name, project_root=root).description
         except ConfigError as exc:
             options.append(
                 tui.Option(
@@ -601,11 +613,12 @@ def _interactive_selection(
 ) -> _InitSelection:
     root = Path(project_root).expanduser().resolve()
     catalog = Path(catalog_root).resolve()
+    repository = _repository(catalog)
     if not root.is_dir():
         raise ConfigError(f"project directory does not exist: {root}")
     if template is not None:
         guest.resolve_template(catalog, template, project_root=root)
-    entries = config.list_named_configs(catalog, "templates", project_root=root)
+    entries = repository.list_named("templates", project_root=root)
     if not entries:
         raise ConfigError(
             f"catalog has no usable starter template under {catalog / 'config/templates'}"
@@ -697,7 +710,7 @@ def _interactive_selection(
         excluded_profiles=excluded_profiles,
         inference_mode=chosen_inference_mode,
     )
-    profile_entries = config.list_named_configs(catalog, "profiles", project_root=root)
+    profile_entries = repository.list_named("profiles", project_root=root)
     if tui.raw_mode_supported():
         final_profiles = tui.select_many(
             "Select network profiles",
@@ -709,9 +722,7 @@ def _interactive_selection(
         print("Available profiles:")
         for index, entry in enumerate(profile_entries, start=1):
             try:
-                description = config.load_profile(
-                    catalog, entry.name, project_root=root
-                ).description
+                description = repository.profile(entry.name, project_root=root).description
             except ConfigError as exc:
                 description = f"[invalid: {exc}]"
             tags: list[str] = []
@@ -751,9 +762,7 @@ def _interactive_selection(
                     selected.remove(profile_name)
                     print(f"Removed {profile_name}.")
                 else:
-                    config.resolve_named_config(
-                        catalog, "profiles", profile_name, project_root=root
-                    )
+                    repository.resolve_named_config("profiles", profile_name, project_root=root)
                     selected.append(profile_name)
                     print(f"Added {profile_name}.")
         final_profiles = selected

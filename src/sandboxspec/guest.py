@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from sandboxspec import config
+from sandboxspec.adapters.catalog_repository import CatalogRepository
 from sandboxspec.domain.catalog import (
     TemplateCheckSpec,
     TemplateRecipeSpec,
@@ -74,17 +75,17 @@ class TemplateChain:
 
 
 def _load_chain(
-    repo_root: Path,
+    repository: CatalogRepository,
     name: str,
     project_root: Path | None = None,
     stack: tuple[str, ...] = (),
 ) -> TemplateChain:
     if name in stack:
         raise ConfigError(f"template extends cycle: {' -> '.join([*stack, name])}")
-    template = config.load_template(repo_root, name, project_root=project_root)
+    template = repository.template(name, project_root=project_root)
     chain = TemplateChain(name=name)
     for parent in template.extends:
-        parent_chain = _load_chain(repo_root, parent, project_root, (*stack, name))
+        parent_chain = _load_chain(repository, parent, project_root, (*stack, name))
         chain.order.extend(parent_chain.order)
         chain.packages.extend(parent_chain.packages)
         chain.checks.extend(parent_chain.checks)
@@ -124,7 +125,13 @@ def resolve_template(
     project_root: str | Path | None = None,
 ) -> TemplateChain:
     """Resolve a template and its extends chain deterministically."""
-    return _load_chain(Path(repo_root), name, None if project_root is None else Path(project_root))
+    root = Path(repo_root)
+    repository = CatalogRepository(root, settings=config.current_settings())
+    return _load_chain(
+        repository,
+        name,
+        None if project_root is None else Path(project_root),
+    )
 
 
 def guest_argv(sandbox: str, argv: Sequence[str], *, user: str = "agent") -> list[str]:

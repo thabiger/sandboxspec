@@ -7,14 +7,16 @@ import json
 import logging
 import shutil
 import tarfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from sandboxspec import config, opencode
+from sandboxspec.adapters import catalog_repository, config_files
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
+from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.environment import (
     NativeEnvFile,
@@ -99,27 +101,25 @@ def plan_backup(
     runner: Runner,
     *,
     state: StateStore,
-    project: Mapping[str, Any],
+    project: ProjectSpec,
     backup_id: str | None = None,
 ) -> BackupPlan:
     """Inspect a project and build a read-only backup plan."""
-    info = inspect_sandbox(runner, project["name"])
-    raw_security = project.get("security")
-    security: Mapping[str, Any] = raw_security if isinstance(raw_security, dict) else {}
-    mode = security.get("mode", "enforced")
-    findings = assert_workspace_contract(info, project["workspace"], mode=mode)
-    host_mounted = project["workspace"].get("mount") == "host"
+    info = inspect_sandbox(runner, project.name)
+    mode = project.security.mode
+    findings = assert_workspace_contract(info, project.workspace, mode=mode)
+    host_mounted = project.workspace.mount == "host"
     sessions = 0
     warnings: list[str] = [finding.display() for finding in findings]
-    if project["backup"]["sessions"]:
+    if project.backup.sessions:
         try:
             sessions = len(
-                opencode.list_sessions(runner, project["name"], project["workspace"]["directory"])
+                opencode.list_sessions(runner, project.name, project.workspace.directory)
             )
         except AppError as exc:
             logger.warning(
                 "session listing failed: project=%s error=%s",
-                project["name"],
+                project.name,
                 redact_text(str(exc)),
             )
             warnings.append(f"session listing failed: {exc}")
@@ -127,10 +127,10 @@ def plan_backup(
     if free < MIN_STAGING_FREE_GIB:
         raise BackupError(f"insufficient free space for staging: {free:.1f} GiB")
     return BackupPlan(
-        backup_id=backup_id or new_backup_id(project["name"], clock=state.clock),
-        project=project["name"],
+        backup_id=backup_id or new_backup_id(project.name, clock=state.clock),
+        project=project.name,
         sandbox=info,
-        workspace=project["workspace"]["directory"],
+        workspace=project.workspace.directory,
         categories=["sessions", "configuration"]
         if host_mounted
         else ["source", "git", "sessions", "configuration"],
@@ -306,7 +306,7 @@ def create_backup(
     runner: Runner,
     *,
     state: StateStore,
-    project: Mapping[str, Any],
+    project: ProjectSpec,
     files: Sequence[NativeEnvFile],
     platform: PlatformSpec,
     repo_root: str | Path,
@@ -345,12 +345,12 @@ def create_backup(
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a backup")
     plan = plan_backup(runner, state=state, project=project)
-    host_mounted = project["workspace"].get("mount") == "host"
+    host_mounted = project.workspace.mount == "host"
     backup_id = plan.backup_id
     logger.info(
         "creating backup: backup_id=%s project=%s",
         backup_id,
-        project["name"],
+        project.name,
     )
     final_dir = state.path("backups", backup_id)
     staging = state.path("backups", f".{backup_id}.tmp")
@@ -363,15 +363,15 @@ def create_backup(
         archive_members: int | None = None
         if not host_mounted:
             guest_archive = f"/tmp/sandboxspec-{backup_id}.tar.gz"
-            _guest_tar(runner, project["name"], project["workspace"]["directory"], guest_archive)
+            _guest_tar(runner, project.name, project.workspace.directory, guest_archive)
             archive = staging / "backup.tar.gz"
             copy = runner.run(
-                ["sbx", "cp", f"{project['name']}:{guest_archive}", str(archive)],
+                ["sbx", "cp", f"{project.name}:{guest_archive}", str(archive)],
                 check=False,
             )
             if copy.returncode != 0:
                 raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
-            run_guest(runner, project["name"], ["rm", "-f", guest_archive])
+            run_guest(runner, project.name, ["rm", "-f", guest_archive])
             members = validate_archive(
                 archive, max_uncompressed_gib=int(platform.backup.max_archive_gib)
             )
@@ -380,28 +380,27 @@ def create_backup(
             archive_members = len(members)
         session_ids: list[str] = []
         session_dir = staging / "sessions"
-        if project["backup"]["sessions"]:
+        if project.backup.sessions:
             session_ids = opencode.export_sessions(
                 runner,
-                project["name"],
-                project["workspace"]["directory"],
+                project.name,
+                project.workspace.directory,
                 session_dir,
             )
         git_state = (
-            None
-            if host_mounted
-            else _git_state(runner, project["name"], project["workspace"]["directory"])
+            None if host_mounted else _git_state(runner, project.name, project.workspace.directory)
         )
         root = Path(repo_root)
         if project_root is not None:
-            project_file = config.workspace_manifest_path(project_root)
+            project_file = catalog_repository.workspace_manifest_path(project_root)
         else:
-            project_file = root / "projects" / f"{project['name']}.yaml"
+            project_file = root / "projects" / f"{project.name}.yaml"
+        repository = catalog_repository.CatalogRepository(root, settings=config.current_settings())
         opencode_hashes = {
-            reference: config.file_sha256(
-                config.resolve_config_reference(root, reference, project_root=project_root)
+            reference: config_files.file_sha256(
+                repository.resolve_reference(reference, project_root=project_root)
             )
-            for reference in project["opencode"]["files"]
+            for reference in project.opencode.files
         }
         notes = [
             "Hashes prove integrity of captured bytes, not trustworthiness of guest content.",
@@ -419,16 +418,16 @@ def create_backup(
         manifest = {
             "schema_version": BACKUP_SCHEMA,
             "backup_id": backup_id,
-            "project": project["name"],
+            "project": project.name,
             "sandbox_name": plan.sandbox.name,
             "sandbox_id": plan.sandbox.id,
-            "workspace": project["workspace"]["directory"],
+            "workspace": project.workspace.directory,
             "workspace_backup": "host-skipped" if host_mounted else "guest-archive",
             "created_at": state.now(),
             "tool_versions": {},
             "configuration_hashes": {
                 **{env.reference: env.sha256 for env in files},
-                "project": config.file_sha256(project_file),
+                "project": config_files.file_sha256(project_file),
                 "opencode": opencode_hashes,
             },
             "git": git_state,
@@ -460,18 +459,18 @@ def create_backup(
         index.add(
             {
                 "backup_id": backup_id,
-                "project": project["name"],
+                "project": project.name,
                 "path": str(final_dir),
                 "created_at": manifest["created_at"],
                 "complete": True,
                 "restore_test_status": "not-run",
             }
         )
-        state.journal("backup.created", {"project": project["name"], "backup_id": backup_id})
+        state.journal("backup.created", {"project": project.name, "backup_id": backup_id})
         logger.info(
             "created backup: backup_id=%s project=%s sessions=%d",
             backup_id,
-            project["name"],
+            project.name,
             len(session_ids),
         )
         return BackupResult(
@@ -485,7 +484,7 @@ def create_backup(
         logger.info(
             "backup failed: backup_id=%s project=%s error=%s",
             backup_id,
-            project["name"],
+            project.name,
             redact_text(str(exc)),
         )
         shutil.rmtree(staging, ignore_errors=True)

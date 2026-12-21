@@ -42,8 +42,7 @@ def _host_policy_issues(runner: Runner) -> list[security.SecurityIssue]:
 
 
 def _collect() -> tuple[PlatformSpec, StateStore, Runner, dict[str, settings.SettingMeta]]:
-    root = cli.catalog_root()
-    platform = config.load_platform(root)
+    platform = cli.load_platform()
     state = cli.build_state()
     runner = cli.build_runner()
     metadata = settings.load_metadata(runner, settings.platform_keys(platform))

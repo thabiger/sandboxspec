@@ -9,6 +9,7 @@ import yaml
 
 from sandboxspec import app, cli, config, environment, guest, scaffold
 from sandboxspec.errors import Cancelled, ConfigError
+from tests.support import repository
 
 
 def _write_yaml(path: Path, data: dict[str, Any]) -> Path:
@@ -69,12 +70,12 @@ def test_custom_user_template_detected_and_env_layer_included(
     created = scaffold.scaffold_project(project, catalog_root=repo_root)
     assert created.template == "rust"
     assert created.profiles == ("rust", "local-llm", "local-only")
-    loaded = config.load_project(repo_root, None, project_root=project)
-    assert loaded["environment"]["files"] == [
+    loaded = repository(repo_root).project(None, project_root=project)
+    assert loaded.environment.files == (
         "catalog:environments/base.sbxenv.yaml",
         "catalog:environments/rust.sbxenv.yaml",
         "demo-project.sbxenv.yaml",
-    ]
+    )
     files = environment.load_composition(repo_root, loaded, project_root=project)
     assert files[1].path == (user_root / "environments/rust.sbxenv.yaml").resolve()
     assert guest.resolve_template(repo_root, "rust", project_root=project).order == ["rust"]
@@ -145,8 +146,8 @@ def test_cli_profile_flags_and_default_profiles(
         app.main(["init", "--profile", "git", "--profile", "git", "--without-profile", "vscode"])
         == 0
     )
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    assert loaded["network"]["profiles"] == [
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert loaded.network.profiles == (
         "base",
         "os-packages",
         "opencode",
@@ -154,8 +155,8 @@ def test_cli_profile_flags_and_default_profiles(
         "git",
         "local-llm",
         "local-only",
-    ]
-    assert loaded["inference"] == {
+    )
+    assert loaded.inference.to_dict() == {
         "mode": "local-only",
         "allow_hosted_data_transfer": False,
         "local": {"endpoint": scaffold.DEFAULT_LOCAL_ENDPOINT, "model_id": None},
@@ -182,13 +183,13 @@ def test_cli_profile_flags_and_default_profiles(
     created = scaffold.scaffold_project(hosted, catalog_root=repo_root, inference_mode="hosted")
     assert "local-only" not in created.profiles
     assert "local-llm" not in created.profiles
-    loaded_hosted = config.load_project(repo_root, None, project_root=hosted)
-    assert loaded_hosted["inference"] == {
+    loaded_hosted = repository(repo_root).project(None, project_root=hosted)
+    assert loaded_hosted.inference.to_dict() == {
         "mode": "hosted",
         "allow_hosted_data_transfer": True,
         "local": None,
     }
-    assert loaded_hosted["opencode"]["files"] == ["catalog:opencode/base.json"]
+    assert loaded_hosted.opencode.files == ("catalog:opencode/base.json",)
 
     templated = _project(tmp_path, name="templated-endpoint")
     scaffold.scaffold_project(
@@ -196,8 +197,9 @@ def test_cli_profile_flags_and_default_profiles(
         catalog_root=repo_root,
         local_endpoint="${OLLAMA_ENDPOINT}",
     )
-    templated_project = config.load_project(repo_root, None, project_root=templated)
-    assert templated_project["inference"]["local"]["endpoint"] == "${OLLAMA_ENDPOINT}"
+    templated_project = repository(repo_root).project(None, project_root=templated)
+    assert templated_project.inference.local is not None
+    assert templated_project.inference.local.endpoint == "${OLLAMA_ENDPOINT}"
 
 
 def test_list_commands_include_user_entries_and_create_nothing(
@@ -277,11 +279,11 @@ def test_interactive_selects_template_and_toggles_profiles(
     output = capsys.readouterr().out
     assert "Detected template: python" in output
     assert "Selected init configuration:" in output
-    loaded = config.load_project(repo_root, None, project_root=project)
-    assert loaded["template"] == "python"
-    assert "git" in loaded["network"]["profiles"]
-    assert "local-only" in loaded["network"]["profiles"]
-    assert loaded["opencode"]["connection"] == "desktop-ssh"
+    loaded = repository(repo_root).project(None, project_root=project)
+    assert loaded.template == "python"
+    assert "git" in loaded.network.profiles
+    assert "local-only" in loaded.network.profiles
+    assert loaded.opencode.connection == "desktop-ssh"
 
 
 def test_interactive_toggles_default_profiles_and_applies_choices(
@@ -294,11 +296,11 @@ def test_interactive_toggles_default_profiles_and_applies_choices(
     monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
     monkeypatch.setattr(scaffold, "_read_prompt", lambda _prompt: next(answers))
     assert scaffold.main(["--dir", str(project_dir), "--interactive"]) == 0
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    assert "local-only" in loaded["network"]["profiles"]
-    assert "local-llm" not in loaded["network"]["profiles"]
-    assert loaded["opencode"]["connection"] == "managed-server"
-    assert loaded["workspace"]["mount"] == "host"
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert "local-only" in loaded.network.profiles
+    assert "local-llm" not in loaded.network.profiles
+    assert loaded.opencode.connection == "managed-server"
+    assert loaded.workspace.mount == "host"
 
 
 def test_interactive_prefills_from_flags(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
@@ -326,18 +328,18 @@ def test_interactive_prefills_from_flags(repo_root: Path, tmp_path: Path, monkey
         )
         == 0
     )
-    loaded = config.load_project(repo_root, None, project_root=project)
-    assert loaded["template"] == "base"
-    assert loaded["network"]["profiles"] == [
+    loaded = repository(repo_root).project(None, project_root=project)
+    assert loaded.template == "base"
+    assert loaded.network.profiles == (
         "base",
         "os-packages",
         "opencode",
         "git",
         "local-llm",
         "local-only",
-    ]
-    assert loaded["opencode"]["connection"] == "managed-server"
-    assert loaded["workspace"]["mount"] == "host"
+    )
+    assert loaded.opencode.connection == "managed-server"
+    assert loaded.workspace.mount == "host"
 
 
 def _patch_raw_picker(monkeypatch, rounds: list[list[str]]) -> None:
@@ -371,11 +373,11 @@ def test_interactive_tui_selects_template_and_toggles_profiles(
         ],
     )
     assert app.main(["init", "--dir", str(project), "--interactive"]) == 0
-    loaded = config.load_project(repo_root, None, project_root=project)
-    assert loaded["template"] == "base"
-    assert "containers" in loaded["network"]["profiles"]
-    assert loaded["opencode"]["connection"] == "desktop-ssh"
-    assert loaded["workspace"].get("mount", "none") == "none"
+    loaded = repository(repo_root).project(None, project_root=project)
+    assert loaded.template == "base"
+    assert "containers" in loaded.network.profiles
+    assert loaded.opencode.connection == "desktop-ssh"
+    assert loaded.workspace.mount == "none"
     output = capsys.readouterr().out
     assert "Select a template" in output
     assert "Select network profiles" in output
@@ -415,10 +417,10 @@ def test_interactive_tui_uses_flag_defaults(
         )
         == 0
     )
-    loaded = config.load_project(repo_root, None, project_root=project)
-    assert loaded["template"] == "base"
-    assert loaded["opencode"]["connection"] == "managed-server"
-    assert loaded["workspace"]["mount"] == "host"
+    loaded = repository(repo_root).project(None, project_root=project)
+    assert loaded.template == "base"
+    assert loaded.opencode.connection == "managed-server"
+    assert loaded.workspace.mount == "host"
 
 
 def test_interactive_requires_tty(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:

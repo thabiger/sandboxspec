@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import config, guest, project
+from sandboxspec import guest, project
+from sandboxspec.adapters import config_files
 from sandboxspec.domain.catalog import (
     BackupSpec,
     ConnectionSpec,
@@ -26,6 +27,7 @@ from sandboxspec.domain.catalog import (
 from sandboxspec.domain.errors import ConfigError
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
+from tests.support import repository
 
 
 def _runner() -> FakeRunner:
@@ -42,7 +44,7 @@ def _runner() -> FakeRunner:
 
 
 def test_platform_and_profile_models_are_typed_and_frozen(repo_root: Path) -> None:
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
     assert isinstance(platform, PlatformSpec)
     assert platform.sbx.settings.set["feature.ssh"]["enabled"] is True
     assert platform.sbx.policy.preset == "deny-all"
@@ -58,7 +60,7 @@ def test_platform_and_profile_models_are_typed_and_frozen(repo_root: Path) -> No
     with pytest.raises(TypeError):
         platform.sbx.settings.set["new.key"] = 1  # type: ignore[index]
 
-    profile = config.load_profile(repo_root, "opencode")
+    profile = repository(repo_root).profile("opencode")
     assert isinstance(profile, ProfileSpec)
     assert profile.allow[0].destination == "opencode.ai:443"
     assert profile.allow[0].reason == "OpenCode service and model catalog"
@@ -68,7 +70,7 @@ def test_platform_and_profile_models_are_typed_and_frozen(repo_root: Path) -> No
 
 
 def test_template_and_secret_models_are_typed(repo_root: Path) -> None:
-    template = config.load_template(repo_root, "python")
+    template = repository(repo_root).template("python")
     assert isinstance(template, TemplateSpec)
     assert template.description
     assert template.extends == ("base",)
@@ -80,13 +82,13 @@ def test_template_and_secret_models_are_typed(repo_root: Path) -> None:
     assert template.detect.files == ("pyproject.toml", "setup.py", "requirements.txt")
     assert template.detect.priority == 10
 
-    base = config.load_template(repo_root, "base")
+    base = repository(repo_root).template("base")
     assert base.recipes[0].user == "root"
     assert base.recipes[0].reason
     assert base.detect is None
     assert base.to_dict()["recipes"][0]["user"] == "root"
 
-    secrets = config.load_secrets_catalog(repo_root)
+    secrets = repository(repo_root).secrets_catalog()
     assert isinstance(secrets, SecretCatalog)
     local = secrets.entries["local-gateway-example"]
     assert isinstance(local, SecretCatalogEntry)
@@ -120,7 +122,7 @@ def test_template_fingerprint_and_project_hashes_are_unchanged(
         },
         sort_keys=True,
     )
-    assert config.file_sha256_str(fingerprint) == (
+    assert config_files.file_sha256_str(fingerprint) == (
         "8d6cf5ccbcbccd1824bdacb513db9045edd31f36d0df51f0ea0365274ff1243c"
     )
 
@@ -163,7 +165,7 @@ def test_platform_and_backup_model_invariants() -> None:
 
 
 def test_root_specs_reject_invalid_schema_versions(repo_root: Path) -> None:
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
     with pytest.raises(ConfigError, match=r"platform\.schema_version must be 1"):
         PlatformSpec(
             schema_version=2,

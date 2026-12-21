@@ -12,9 +12,11 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sandboxspec import config
+from sandboxspec.adapters.catalog_repository import CatalogRepository
+from sandboxspec.domain import values
 from sandboxspec.domain import variables as variable_resolver
 from sandboxspec.domain.catalog import ProfileRuleSpec, ProfileSpec
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
@@ -172,21 +174,24 @@ def _resolve_rule_entry(
     resolved = variable_resolver.resolve_with_info(destination, variables or {}, where)
     resolutions.append((where, resolved))
     resolved_entry = {**mapping, "destination": resolved.resolved}
-    return config.validate_rule(resolved_entry, where, decision=decision)
+    return cast(
+        "dict[str, Any]",
+        values.validate_rule(resolved_entry, where, decision=decision),
+    )
 
 
 def _load_profile_chain(
-    root: Path,
+    repository: CatalogRepository,
     name: str,
     project_root: Path | None = None,
     stack: tuple[str, ...] = (),
 ) -> list[ProfileSpec]:
     if name in stack:
         raise ConfigError(f"profile extends cycle: {' -> '.join([*stack, name])}")
-    profile = config.load_profile(root, name, project_root=project_root)
+    profile = repository.profile(name, project_root=project_root)
     result: list[ProfileSpec] = []
     for parent in profile.extends:
-        result.extend(_load_profile_chain(root, parent, project_root, (*stack, name)))
+        result.extend(_load_profile_chain(repository, parent, project_root, (*stack, name)))
     result.append(profile)
     return result
 
@@ -194,8 +199,8 @@ def _load_profile_chain(
 def compose_profiles(
     repo_root: str | Path,
     profile_names: Sequence[str],
-    project_allow: Sequence[Mapping[str, Any]],
-    project_deny: Sequence[Mapping[str, Any]],
+    project_allow: Sequence[Mapping[str, Any] | ProfileRuleSpec],
+    project_deny: Sequence[Mapping[str, Any] | ProfileRuleSpec],
     *,
     project_root: str | Path | None = None,
     variables: Mapping[str, str] | None = None,
@@ -207,6 +212,7 @@ def compose_profiles(
     """
     root = Path(repo_root)
     local_root = None if project_root is None else Path(project_root)
+    repository = CatalogRepository(root, settings=config.current_settings())
     composed = ComposedRules()
     seen_profiles: set[str] = set()
     ordered: list[tuple[str, ProfileSpec]] = []
@@ -214,7 +220,9 @@ def compose_profiles(
         if name in seen_profiles:
             continue
         seen_profiles.add(name)
-        ordered.extend((name, profile) for profile in _load_profile_chain(root, name, local_root))
+        ordered.extend(
+            (name, profile) for profile in _load_profile_chain(repository, name, local_root)
+        )
     seen_rules: set[tuple[Any, ...]] = set()
     for name, profile in ordered:
         for decision, target, entries in (

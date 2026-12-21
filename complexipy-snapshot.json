@@ -20,16 +20,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/config.py",
-    "file_name": "config.py",
-    "functions": [
-      {
-        "name": "load_project",
-        "complexity": 67
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/environment.py",
     "file_name": "environment.py",
     "functions": [
@@ -179,7 +169,7 @@
       },
       {
         "name": "check_local_only",
-        "complexity": 29
+        "complexity": 28
       }
     ]
   },

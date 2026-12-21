@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import json
@@ -12,8 +13,10 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import app, config, environment, policy, project, recovery, scaffold, verify
+from sandboxspec import app, environment, policy, project, recovery, scaffold, verify
+from sandboxspec.adapters.catalog_repository import workspace_manifest_path
 from sandboxspec.commands import restore
+from sandboxspec.domain.project import WorkspaceContract, WorkspaceGitSpec
 from sandboxspec.errors import BackupError, ConfigError, SecurityBlock
 from sandboxspec.state import BackupIndex, StateStore
 from tests.fake_runner import (
@@ -24,6 +27,7 @@ from tests.fake_runner import (
     sandbox_list,
     settings_payload,
 )
+from tests.support import repository
 
 
 def _host_project(repo_root: Path, tmp_path: Path, name: str = "host-api") -> Path:
@@ -61,17 +65,15 @@ def _context_runner(project_dir: Path, name: str = "host-api") -> FakeRunner:
 
 def test_scaffold_host_workspace_manifest_and_composition(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _host_project(repo_root, tmp_path)
-    raw_manifest = yaml.safe_load(
-        config.workspace_manifest_path(project_dir).read_text(encoding="utf-8")
-    )
+    raw_manifest = yaml.safe_load(workspace_manifest_path(project_dir).read_text(encoding="utf-8"))
     assert raw_manifest["workspace"] == {"mount": "host", "git": {"mode": "existing"}}
     raw_env = yaml.safe_load(
         (project_dir / ".sandbox/host-api.sbxenv.yaml").read_text(encoding="utf-8"),
     )
     assert raw_env["workspace"] == ".."
 
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    assert loaded["workspace"] == {
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert loaded.workspace.to_dict() == {
         "mount": "host",
         "directory": str(project_dir),
         "git": {"mode": "existing", "branch": "main", "remote": None},
@@ -90,8 +92,8 @@ def test_scaffold_cli_host_workspace(repo_root: Path, tmp_path: Path, monkeypatc
     assert app.main(["init", "--host-workspace"]) == 0
     output = capsys.readouterr().out
     assert "workspace mount: host" in output
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    assert loaded["workspace"]["mount"] == "host"
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert loaded.workspace.mount == "host"
 
 
 @pytest.mark.parametrize(
@@ -118,12 +120,12 @@ def test_host_workspace_manifest_rejections(
     message: str,
 ) -> None:
     project_dir = _host_project(repo_root, tmp_path)
-    manifest_path = config.workspace_manifest_path(project_dir)
+    manifest_path = workspace_manifest_path(project_dir)
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     manifest["workspace"] = workspace
     manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     with pytest.raises(ConfigError, match=message):
-        config.load_project(repo_root, None, project_root=project_dir)
+        repository(repo_root).project(None, project_root=project_dir)
 
 
 def test_host_workspace_rejected_for_legacy_project(repo_root: Path, tmp_path: Path) -> None:
@@ -135,7 +137,7 @@ def test_host_workspace_rejected_for_legacy_project(repo_root: Path, tmp_path: P
     raw["workspace"] = {"mount": "host"}
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ConfigError, match="requires project-owned"):
-        config.load_project(root, "demo-api")
+        repository(root).project("demo-api")
 
 
 @pytest.mark.parametrize(
@@ -208,7 +210,7 @@ def test_host_composition_requires_exact_workspace_declaration(
     data = yaml.safe_load(env_path.read_text(encoding="utf-8"))
     data["workspace"] = "."
     env_path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
+    loaded = repository(repo_root).project(None, project_root=project_dir)
     with pytest.raises(SecurityBlock, match="project root"):
         environment.load_composition(repo_root, loaded, project_root=project_dir)
 
@@ -249,7 +251,11 @@ def _info(
 def test_workspace_contract_host_matches_exact_project_root(tmp_path: Path) -> None:
     project_dir = (tmp_path / "project").resolve()
     project_dir.mkdir()
-    contract = {"mount": "host", "directory": str(project_dir)}
+    contract = WorkspaceContract(
+        mount="host",
+        directory=str(project_dir),
+        git=WorkspaceGitSpec(mode="existing"),
+    )
     info = _info(
         workspace=str(project_dir),
         effective_working_dir=str(project_dir),
@@ -283,7 +289,11 @@ def test_workspace_contract_host_mismatches_are_hard_in_warn_mode(tmp_path: Path
     project_dir.mkdir()
     other = (tmp_path / "other").resolve()
     other.mkdir()
-    contract = {"mount": "host", "directory": str(project_dir)}
+    contract = WorkspaceContract(
+        mount="host",
+        directory=str(project_dir),
+        git=WorkspaceGitSpec(mode="existing"),
+    )
     cases = [
         (_info(workspace=None), "is mountless"),
         (_info(workspace=str(other), effective_working_dir=str(project_dir)), "does not match"),
@@ -317,7 +327,7 @@ def test_create_environment_host_contract_inspects_expected_mount(
     repo_root: Path, tmp_path: Path
 ) -> None:
     project_dir = _host_project(repo_root, tmp_path)
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
+    loaded = repository(repo_root).project(None, project_root=project_dir)
     files = environment.load_composition(repo_root, loaded, project_root=project_dir)
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
@@ -343,7 +353,7 @@ def test_create_environment_host_contract_inspects_expected_mount(
             files,
             "host-api",
             confirmed=True,
-            workspace=loaded["workspace"],
+            workspace=loaded.workspace,
         )
         == []
     )
@@ -361,7 +371,7 @@ def test_create_environment_host_contract_inspects_expected_mount(
             files,
             "host-api",
             confirmed=True,
-            workspace=loaded["workspace"],
+            workspace=loaded.workspace,
         )
 
 
@@ -424,7 +434,10 @@ def test_host_preflight_requires_existing_project_root(repo_root: Path, tmp_path
         project_root=project_dir,
     )
     missing = tmp_path / "missing"
-    context.project["workspace"]["directory"] = str(missing)
+    context.project = dataclasses.replace(
+        context.project,
+        workspace=dataclasses.replace(context.project.workspace, directory=str(missing)),
+    )
     with pytest.raises(SecurityBlock, match="does not exist or is not a directory"):
         project._workspace_preflight(context)
 
@@ -525,10 +538,10 @@ def test_host_backup_skips_source_and_validates_without_archive(
     repo_root: Path, tmp_path: Path
 ) -> None:
     project_dir = _host_project(repo_root, tmp_path)
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    loaded["backup"]["sessions"] = False
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    loaded = dataclasses.replace(loaded, backup=dataclasses.replace(loaded.backup, sessions=False))
     files = environment.load_composition(repo_root, loaded, project_root=project_dir)
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
     state = StateStore(tmp_path / "state")
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
@@ -615,10 +628,10 @@ def test_restore_refuses_host_skipped_backup_and_host_target(
     state_root = tmp_path / "state"
     monkeypatch.setenv("SANDBOXSPEC_STATE", str(state_root))
     state = StateStore(state_root)
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
-    loaded["backup"]["sessions"] = False
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    loaded = dataclasses.replace(loaded, backup=dataclasses.replace(loaded.backup, sessions=False))
     files = environment.load_composition(repo_root, loaded, project_root=project_dir)
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
         if argv[:2] == ["sbx", "inspect"]:

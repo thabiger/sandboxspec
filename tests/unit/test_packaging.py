@@ -9,6 +9,7 @@ import yaml
 from sandboxspec import config, opencode, policy, scaffold, state, variables
 from sandboxspec.commands import config as config_command
 from sandboxspec.errors import ConfigError, ConflictError
+from tests.support import repository
 
 
 def test_packaged_catalog_root_and_override(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
@@ -40,13 +41,12 @@ def test_user_config_overrides_platform_and_catalog_files(repo_root: Path, tmp_p
     )
 
     assert config.platform_config_path(repo_root) == (user_root / "platform.yaml").resolve()
-    assert config.load_platform(repo_root).backup.retention_count == 9
+    assert repository(repo_root).platform().backup.retention_count == 9
 
     (user_root / "environments").mkdir()
     override_env = user_root / "environments/base.sbxenv.yaml"
     shutil.copyfile(repo_root / "config/environments/base.sbxenv.yaml", override_env)
-    resolved = config.resolve_config_reference(
-        repo_root,
+    resolved = repository(repo_root).resolve_reference(
         "catalog:environments/base.sbxenv.yaml",
         project_root=tmp_path / "project",
         allowed_suffixes=(".yaml",),
@@ -74,7 +74,7 @@ def test_config_init_seeds_platform_only(repo_root: Path, tmp_path: Path) -> Non
     assert not (user_root / "opencode/local.json").exists()
     assert not (user_root / "profiles/local-llm.yaml").exists()
 
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
     assert not hasattr(platform, "inference")
     raw = yaml.safe_load((user_root / "platform.yaml").read_text(encoding="utf-8"))
     assert "inference" not in raw
@@ -82,14 +82,16 @@ def test_config_init_seeds_platform_only(repo_root: Path, tmp_path: Path) -> Non
     project_dir = tmp_path / "demo"
     project_dir.mkdir()
     created = scaffold.scaffold_project(project_dir, catalog_root=repo_root)
-    loaded = config.load_project(repo_root, None, project_root=project_dir)
+    loaded = repository(repo_root).project(None, project_root=project_dir)
+    assert loaded.inference.local is not None
+    endpoint = loaded.inference.local.endpoint
     composed = opencode.compose_config(
         repo_root,
-        loaded["opencode"]["files"],
-        local_endpoint=loaded["inference"]["local"]["endpoint"],
+        loaded.opencode.files,
+        local_endpoint=endpoint,
         inference_mode="local-only",
         project_root=project_dir,
-        variables={variables.LOCAL_ENDPOINT_VAR: loaded["inference"]["local"]["endpoint"]},
+        variables={variables.LOCAL_ENDPOINT_VAR: endpoint},
     )
     assert composed["providers"]["local"]["settings"]["baseURL"] == scaffold.DEFAULT_LOCAL_ENDPOINT
     assert created.manifest.name == "sandbox.yaml"
@@ -108,7 +110,7 @@ def test_platform_legacy_inference_block_rejected(repo_root: Path, tmp_path: Pat
         yaml.safe_dump(platform, sort_keys=False), encoding="utf-8"
     )
     with pytest.raises(ConfigError, match=r"platform.inference was removed"):
-        config.load_platform(repo_root)
+        repository(repo_root).platform()
 
 
 def test_default_state_root_uses_xdg_and_override(tmp_path: Path, monkeypatch) -> None:

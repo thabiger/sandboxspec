@@ -10,6 +10,7 @@ from typing import Any
 from sandboxspec import environment, guest, opencode, policy, security, settings
 from sandboxspec import project as project_model
 from sandboxspec.domain.errors import AppError
+from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.runner import Runner
 
@@ -56,17 +57,17 @@ def _read_guest_config(runner: Runner, sandbox: str) -> tuple[dict[str, Any] | N
     return payload, None
 
 
-def _secret_warnings(runner: Runner, project: dict[str, Any]) -> list[str]:
-    if project["inference"]["mode"] != "local-only":
+def _secret_warnings(runner: Runner, project: ProjectSpec) -> list[str]:
+    if project.inference.mode != "local-only":
         return []
     result = runner.run(["sbx", "secret", "ls", "--json"], check=False)
     if result.returncode != 0:
-        logger.warning("could not inspect native secret scopes: project=%s", project["name"])
+        logger.warning("could not inspect native secret scopes: project=%s", project.name)
         return ["could not inspect native secret scopes"]
     try:
         payload = json.loads(result.stdout)
     except json.JSONDecodeError:
-        logger.warning("could not parse native secret metadata: project=%s", project["name"])
+        logger.warning("could not parse native secret metadata: project=%s", project.name)
         return ["could not parse native secret metadata"]
     warnings: list[str] = []
     for entry in payload.get("custom_secrets", []) if isinstance(payload, dict) else []:
@@ -95,13 +96,13 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     Returns:
         Verification report with PASS/FAIL/SKIP checks and warnings.
     """
-    report = VerifyReport(project=context.project["name"])
-    info = environment.find_sandbox(context.runner, context.project["name"])
+    report = VerifyReport(project=context.project.name)
+    info = environment.find_sandbox(context.runner, context.project.name)
     if info is None:
         report.add("sandbox identity", "FAIL", "sandbox does not exist")
         logger.info("verification completed: project=%s failed=true", report.project)
         return report
-    sandbox = environment.inspect_sandbox(context.runner, context.project["name"])
+    sandbox = environment.inspect_sandbox(context.runner, context.project.name)
     report.add("sandbox identity", "PASS", f"{sandbox.name} ({sandbox.id}), state {sandbox.state}")
     for finding in context.warnings:
         report.warnings.append(finding.display())
@@ -114,8 +115,8 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         )
         for finding in inspection_warnings:
             report.warnings.append(finding.display())
-        mount = context.project["workspace"].get("mount", "none")
-        workspace_directory = context.project["workspace"]["directory"]
+        mount = context.project.workspace.mount
+        workspace_directory = context.project.workspace.directory
         if mount == "host":
             report.warnings.append(
                 "host-mounted workspace: the guest agent can modify host project files under "
@@ -133,7 +134,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         detail = redact_text(str(exc))
         logger.warning(
             "workspace contract check failed: project=%s error=%s",
-            context.project["name"],
+            context.project.name,
             detail,
         )
         report.add("workspace contract and loopback", "FAIL", detail)
@@ -152,7 +153,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         detail = redact_text(str(exc))
         logger.warning(
             "host baseline check failed: project=%s error=%s",
-            context.project["name"],
+            context.project.name,
             detail,
         )
         report.add("host baseline", "FAIL", detail)
@@ -182,7 +183,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("inherited/kit policy rules", "PASS", "none observed")
-        violations = policy.verify_policy(context.runner, context.project["name"], context.composed)
+        violations = policy.verify_policy(context.runner, context.project.name, context.composed)
         if violations:
             report.add(
                 "effective policy decisions",
@@ -194,7 +195,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 "effective policy decisions", "PASS", "all desired allow/deny decisions match"
             )
         expected_owned = policy.matching_owned_rule_ids(
-            native, context.composed, context.project["name"]
+            native, context.composed, context.project.name
         )
         receipt_owned = set((context.receipt or {}).get("policy", {}).get("owned_rule_ids", []))
         missing_owned = [rule_id for rule_id in expected_owned if rule_id not in receipt_owned]
@@ -210,7 +211,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         detail = redact_text(str(exc))
         logger.warning(
             "network policy check failed: project=%s error=%s",
-            context.project["name"],
+            context.project.name,
             detail,
         )
         report.add("network policy", "FAIL", detail)
@@ -244,8 +245,8 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         else:
             report.add("security mode", "PASS", f"receipt matches guardrail mode {context.mode}")
         current_workspace = {
-            "mount": context.project["workspace"].get("mount", "none"),
-            "directory": context.project["workspace"]["directory"],
+            "mount": context.project.workspace.mount,
+            "directory": context.project.workspace.directory,
         }
         receipt_workspace = context.receipt.get("workspace")
         if receipt_workspace is None:
@@ -311,7 +312,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             report.add(
                 "OpenCode intent", "PASS", "desired OpenCode config hash matches the receipt"
             )
-    guest_config, guest_config_error = _read_guest_config(context.runner, context.project["name"])
+    guest_config, guest_config_error = _read_guest_config(context.runner, context.project.name)
     if guest_config is None:
         report.add("guest OpenCode config", "SKIP", guest_config_error or "unreadable")
     else:
@@ -334,7 +335,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     if not context.security_issues:
         detail = (
             "local-only and scope assertions satisfied"
-            if context.project["inference"]["mode"] == "local-only"
+            if context.project.inference.mode == "local-only"
             else "composition assertions satisfied"
         )
         report.add("composition security", "PASS", detail)

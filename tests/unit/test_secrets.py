@@ -132,9 +132,15 @@ def test_domain_package_imports_only_domain_and_stdlib() -> None:
         "shutil",
         "os",
     }
+    allowed = {("project.py", "urllib.parse")}
     for path in sorted(domain_root.rglob("*.py")):
         for module in _imported_module_names(path):
+            if (path.name, module) in allowed:
+                continue
             assert module not in forbidden, f"{path.name} imports {module}"
+            assert module.split(".", 1)[0] not in {"urllib", "http"}, (
+                f"{path.name} imports {module}"
+            )
             if module.split(".", 1)[0] == "sandboxspec":
                 assert module.startswith("sandboxspec.domain"), f"{path.name} imports {module}"
             else:

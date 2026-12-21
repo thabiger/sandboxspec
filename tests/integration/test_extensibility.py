@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import dataclasses
 import json
 import shutil
@@ -10,10 +9,11 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import config, environment, guest, opencode, policy, scaffold, settings, variables
+from sandboxspec import environment, guest, opencode, policy, scaffold, settings, variables
 from sandboxspec.errors import ConfigError, RuntimeFailure, SecurityBlock
 from sandboxspec.runner import CommandResult
 from tests.fake_runner import FakeRunner, result, settings_payload
+from tests.support import repository
 
 
 def _temp_repo(repo_root: Path, tmp_path: Path) -> Path:
@@ -37,7 +37,7 @@ def test_e01_new_supported_setting_requires_no_python_mapping(
     repo_root: Path, tmp_path: Path
 ) -> None:
     root = _temp_repo(repo_root, tmp_path)
-    platform = config.load_platform(root)
+    platform = repository(root).platform()
     metadata = _metadata(settings_payload())
     changes = settings.plan_settings(metadata, {**platform.sbx.settings.set, "new.setting": 7}, [])
     change = next(item for item in changes if item.key == "new.setting")
@@ -61,7 +61,7 @@ def test_e02_typed_values_are_single_literal_argv() -> None:
 
 def test_e03_unset_is_explicit(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
-    platform = config.load_platform(root)
+    platform = repository(root).platform()
     remaining_set = {
         key: value
         for key, value in platform.sbx.settings.set.items()
@@ -122,7 +122,7 @@ def test_e06_safe_native_option_passes_through(repo_root: Path, tmp_path: Path) 
 
 def test_e07_resource_and_port_changes_use_native_plan(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
-    project = config.load_project(root, "demo-api")
+    project = repository(root).project("demo-api")
     files = environment.load_composition(root, project)
     assert len(files) == 3
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="plan"))
@@ -199,13 +199,13 @@ def test_e11_new_exact_profile_destination(repo_root: Path, tmp_path: Path) -> N
 
 def test_e12_new_project_reuses_layers(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
-    project = copy.deepcopy(config.load_project(root, "demo-api"))
+    project = repository(root).project("demo-api").to_dict()
     project["name"] = "new-project"
     project["workspace"]["directory"] = "/home/agent/workspace/new-project"
     (root / "projects/new-project.yaml").write_text(yaml.safe_dump(project), encoding="utf-8")
-    loaded = config.load_project(root, "new-project")
-    assert loaded["name"] == "new-project"
-    assert loaded["environment"]["files"] == project["environment"]["files"]
+    loaded = repository(root).project("new-project")
+    assert loaded.name == "new-project"
+    assert list(loaded.environment.files) == project["environment"]["files"]
 
 
 def test_e13_vault_reference_layer_no_fetch(repo_root: Path, tmp_path: Path) -> None:
@@ -271,8 +271,10 @@ def test_e18_warn_mode_accepts_host_exposing_fields(repo_root: Path, tmp_path: P
     data["workspace"] = "."
     data["lifecycle"] = {"postCreate": [{"command": "true"}]}
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    project = config.load_project(root, "demo-api")
-    project["security"]["mode"] = "warn"
+    project = repository(root).project("demo-api")
+    project = dataclasses.replace(
+        project, security=dataclasses.replace(project.security, mode="warn")
+    )
     files = environment.load_composition(root, project)
     warnings = [finding for env in files for finding in env.warnings]
     assert {finding.field for finding in warnings} == {"workspace", "lifecycle"}
@@ -287,10 +289,10 @@ def test_e19_host_workspace_contract_accepted_under_enforced(
     project_dir = tmp_path / "host-workspace"
     project_dir.mkdir()
     scaffold.scaffold_project(project_dir, catalog_root=root, host_workspace=True)
-    project = config.load_project(root, None, project_root=project_dir)
-    assert project["security"]["mode"] == "enforced"
-    assert project["workspace"]["mount"] == "host"
-    assert project["workspace"]["directory"] == str(project_dir.resolve())
+    project = repository(root).project(None, project_root=project_dir)
+    assert project.security.mode == "enforced"
+    assert project.workspace.mount == "host"
+    assert project.workspace.directory == str(project_dir.resolve())
     files = environment.load_composition(root, project, project_root=project_dir)
     assert [finding for env in files for finding in env.warnings] == []
     assert files[-1].data["workspace"] == ".."
@@ -298,7 +300,7 @@ def test_e19_host_workspace_contract_accepted_under_enforced(
 
 def test_e15_native_failure_is_clear_and_no_fallback(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
-    project = config.load_project(root, "demo-api")
+    project = repository(root).project("demo-api")
     files = environment.load_composition(root, project)
     runner = FakeRunner(
         lambda argv, _kwargs: CommandResult(tuple(argv), 1, "", "unsupported option", 0.0)
@@ -310,14 +312,15 @@ def test_e15_native_failure_is_clear_and_no_fallback(repo_root: Path, tmp_path: 
 
 def test_e16_direct_native_rule_is_drift_not_adopted(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
-    project = config.load_project(root, "demo-api")
+    project = repository(root).project("demo-api")
+    assert project.inference.local is not None
     composed = policy.compose_profiles(
         root,
-        project["network"]["profiles"],
+        project.network.profiles,
         [],
         [],
         variables={
-            variables.LOCAL_ENDPOINT_VAR: project["inference"]["local"]["endpoint"],
+            variables.LOCAL_ENDPOINT_VAR: project.inference.local.endpoint,
             variables.LOCAL_DESTINATION_VAR: "127.0.0.1:11434",
         },
     )

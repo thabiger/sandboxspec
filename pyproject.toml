@@ -198,10 +198,10 @@ forbidden_modules = [
 ]
 ignore_imports = [
   "sandboxspec.app -> sandboxspec.cli",
+  "sandboxspec.adapters.config_files -> yaml",
   "sandboxspec.cli -> sandboxspec.config",
   "sandboxspec.cli -> sandboxspec.runner",
   "sandboxspec.cli -> sandboxspec.state",
-  "sandboxspec.commands.apply -> sandboxspec.config",
   "sandboxspec.commands.backup -> sandboxspec.cli",
   "sandboxspec.commands.backup -> sandboxspec.recovery",
   "sandboxspec.commands.config -> sandboxspec.config",
@@ -209,7 +209,6 @@ ignore_imports = [
   "sandboxspec.commands.discover -> sandboxspec.runner",
   "sandboxspec.commands.discover -> sandboxspec.state",
   "sandboxspec.commands.init -> sandboxspec.scaffold",
-  "sandboxspec.commands.plan -> sandboxspec.config",
   "sandboxspec.commands.platform -> sandboxspec.config",
   "sandboxspec.commands.platform -> sandboxspec.policy",
   "sandboxspec.commands.platform -> sandboxspec.runner",
@@ -220,7 +219,6 @@ ignore_imports = [
   "sandboxspec.commands.remove -> sandboxspec.environment",
   "sandboxspec.commands.remove -> sandboxspec.recovery",
   "sandboxspec.commands.remove -> sandboxspec.state",
-  "sandboxspec.commands.restore -> sandboxspec.config",
   "sandboxspec.commands.restore -> sandboxspec.state",
   "sandboxspec.commands.verify -> sandboxspec.state",
   "sandboxspec.commands.verify -> sandboxspec.verify",
@@ -244,7 +242,6 @@ ignore_imports = [
   "sandboxspec.scaffold -> sandboxspec.config",
   "sandboxspec.scaffold -> sandboxspec.guest",
   "sandboxspec.scaffold -> yaml",
-  "sandboxspec.security -> sandboxspec.config",
   "sandboxspec.security -> sandboxspec.runner",
   "sandboxspec.settings -> sandboxspec.runner",
   "sandboxspec.verify -> sandboxspec.runner",
@@ -264,10 +261,10 @@ forbidden_modules = [
   "sandboxspec.tui", "sandboxspec.runner", "sandboxspec.state", "yaml", "subprocess",
 ]
 ignore_imports = [
-  # config.py's compatibility forwarding wrappers reach the file adapter through
+  # config.py's compatibility wrappers reach the file adapter through
   # the catalog adapter, which owns yaml loading while the baseline contracts migrate.
+  "sandboxspec.adapters.config_files -> yaml",
   "sandboxspec.config -> sandboxspec.adapters.catalog_repository",
-  "sandboxspec.environment -> sandboxspec.config",
   "sandboxspec.environment -> sandboxspec.runner",
   "sandboxspec.guest -> sandboxspec.config",
   "sandboxspec.guest -> sandboxspec.runner",
@@ -292,7 +289,6 @@ ignore_imports = [
   "sandboxspec.recovery -> sandboxspec.runner",
   "sandboxspec.recovery -> sandboxspec.state",
   "sandboxspec.runner -> subprocess",
-  "sandboxspec.security -> sandboxspec.config",
   "sandboxspec.security -> sandboxspec.policy",
   "sandboxspec.security -> sandboxspec.runner",
   "sandboxspec.security -> sandboxspec.settings",
@@ -338,6 +334,13 @@ forbidden_modules = [
     "tempfile",
     "shutil",
     "os",
+]
+# The project manifest model uses only the pure stdlib URL parser; all other
+# domain and service code remains free of urllib and I/O modules. import-linter
+# resolves external imports to the top-level package, so the narrow AST test in
+# test_project_spec restricts this source edge to ``urllib.parse`` only.
+ignore_imports = [
+  "sandboxspec.domain.project -> urllib",
 ]
 
 [[tool.importlinter.contracts]]

@@ -131,7 +131,7 @@ def test_verify_evidence_names_use_context_store_clock(
 ) -> None:
     settings = dataclasses.replace(config.AppSettings.from_environ({}), clock=fixed_clock)
     store = StateStore(tmp_path / "state", repo_root=tmp_path / "repo", settings=settings)
-    context = SimpleNamespace(project={"name": "demo-api"}, state=store)
+    context = SimpleNamespace(project=SimpleNamespace(name="demo-api"), state=store)
     report = SimpleNamespace(project="demo-api", checks=[], warnings=[], failed=0)
     monkeypatch.setattr(cli, "project_context", lambda _project: context)
     monkeypatch.setattr(verify_service, "verify_project", lambda _context: report)

@@ -10,6 +10,7 @@ import yaml
 from sandboxspec import app, bootstrap, cli, config, state, tui
 from sandboxspec.errors import ConfigError, SecurityBlock
 from sandboxspec.runner import Runner
+from tests.support import repository
 
 
 def test_app_settings_from_environ_normalizes_and_preserves_legacy_trimming() -> None:
@@ -99,7 +100,7 @@ def test_user_config_root_precedence_and_explicit_isolation(
         config.platform_config_path(repo_root, settings=settings)
         == (explicit_override / "platform.yaml").resolve()
     )
-    assert config.load_platform(repo_root, settings=settings).backup.retention_count == 7
+    assert repository(repo_root, settings=settings).platform().backup.retention_count == 7
     assert config.user_config_root() == ambient.resolve()
 
 

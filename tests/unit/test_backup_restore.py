@@ -29,6 +29,7 @@ from tests.fake_runner import (
     sandbox_list,
     settings_payload,
 )
+from tests.support import repository
 
 _GIB = 1024**3
 _PROBE_OUTPUT = "\n".join(
@@ -256,9 +257,9 @@ class _BackupNative:
 
 
 def _demo_inputs(repo_root: Path):
-    project_data = config.load_project(repo_root, "demo-api")
+    project_data = repository(repo_root).project("demo-api")
     files = environment.load_composition(repo_root, project_data)
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
     return project_data, files, platform
 
 
@@ -541,9 +542,9 @@ def test_create_backup_host_mounted_skips_source_archive(repo_root: Path, tmp_pa
     project_dir.mkdir()
     (project_dir / "pyproject.toml").write_text("[project]\nname = 'host-api'\n", encoding="utf-8")
     scaffold.scaffold_project(project_dir, catalog_root=repo_root, host_workspace=True)
-    project_data = config.load_project(repo_root, None, project_root=project_dir)
+    project_data = repository(repo_root).project(None, project_root=project_dir)
     files = environment.load_composition(repo_root, project_data, project_root=project_dir)
-    platform = config.load_platform(repo_root)
+    platform = repository(repo_root).platform()
     state = StateStore(tmp_path / "state")
     native = _BackupNative(name="host-api")
     native.inspect_overrides = {

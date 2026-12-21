@@ -16,9 +16,16 @@ from sandboxspec.domain import values as domain_values
 from sandboxspec.domain.errors import ConfigError
 
 _LOADER_MODULES = [
-    pytest.param(config, id="config-wrapper"),
     pytest.param(config_files, id="config-files-adapter"),
 ]
+
+
+def normalize_endpoint(value: str, where: str = "inference endpoint") -> tuple[str, str]:
+    return domain_values.normalize_inference_endpoint(value, where, parse_url=urlparse)
+
+
+def endpoint_destination(value: str, where: str = "inference endpoint") -> str:
+    return domain_values.inference_endpoint_destination(value, where, parse_url=urlparse)
 
 
 def _write(path: Path, content: str) -> Path:
@@ -29,25 +36,55 @@ def _write(path: Path, content: str) -> Path:
 
 def test_config_reexports_adapter_identity_and_domain_constants() -> None:
     assert config.file_sha256 is config_files.file_sha256
-    assert config.file_sha256_str is config_files.file_sha256_str
-    assert config.resolve_repo_path is config_files.resolve_repo_path
-    assert config.MAX_CONFIG_BYTES == domain_values.MAX_CONFIG_BYTES == 1_000_000
-    assert config.MAX_DEPTH == domain_values.MAX_DEPTH == 32
-    assert config.MAX_ITEMS == domain_values.MAX_ITEMS == 10_000
-    assert config.MAX_NATIVE_VALUE_DEPTH == domain_values.MAX_NATIVE_VALUE_DEPTH == 10
-    assert config.CONTROL_CHAR_LIMIT == domain_values.CONTROL_CHAR_LIMIT == 0x20
-    assert config.HOST_PORT_RANGE_SIZE == domain_values.HOST_PORT_RANGE_SIZE == 2
-    assert config.PROJECT_NAME_RE is domain_values.PROJECT_NAME_RE
-    assert config.PROFILE_NAME_RE is domain_values.PROFILE_NAME_RE
-    assert config.SETTING_KEY_RE is domain_values.SETTING_KEY_RE
-    assert config.PACKAGE_RE is domain_values.PACKAGE_RE
-    assert config.GUEST_PATH_RE is domain_values.GUEST_PATH_RE
-    assert config.RESERVED_PROJECT_NAMES is domain_values.RESERVED_PROJECT_NAMES
-    assert config.PROJECT_NAME_RE.pattern == r"^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$"
-    assert config.PROFILE_NAME_RE.pattern == r"^[a-z][a-z0-9-]{0,46}$"
-    assert config.SETTING_KEY_RE.pattern == r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,200}$"
-    assert config.PACKAGE_RE.pattern == r"^[a-z0-9][a-z0-9+.-]+$"
-    assert config.GUEST_PATH_RE.pattern == r"^/"
+    for removed in (
+        "load_yaml",
+        "load_json",
+        "file_sha256_str",
+        "resolve_repo_path",
+        "load_project",
+        "load_platform",
+        "load_profile",
+        "load_template",
+        "load_secrets_catalog",
+        "list_named_configs",
+        "resolve_config_reference",
+        "resolve_named_config",
+        "workspace_config_dir",
+        "workspace_manifest_path",
+        "discover_workspace_project",
+        "validate_setting_key",
+        "validate_native_value",
+        "validate_project_name",
+        "validate_guest_path",
+        "validate_host_port",
+        "normalize_inference_endpoint",
+        "inference_endpoint_destination",
+        "validate_rule",
+        "MAX_CONFIG_BYTES",
+        "MAX_DEPTH",
+        "MAX_ITEMS",
+        "MAX_NATIVE_VALUE_DEPTH",
+        "CONTROL_CHAR_LIMIT",
+        "HOST_PORT_RANGE_SIZE",
+        "PROJECT_NAME_RE",
+        "PROFILE_NAME_RE",
+        "SETTING_KEY_RE",
+        "PACKAGE_RE",
+        "GUEST_PATH_RE",
+        "RESERVED_PROJECT_NAMES",
+    ):
+        assert not hasattr(config, removed), removed
+    assert domain_values.MAX_CONFIG_BYTES == 1_000_000
+    assert domain_values.MAX_DEPTH == 32
+    assert domain_values.MAX_ITEMS == 10_000
+    assert domain_values.MAX_NATIVE_VALUE_DEPTH == 10
+    assert domain_values.CONTROL_CHAR_LIMIT == 0x20
+    assert domain_values.HOST_PORT_RANGE_SIZE == 2
+    assert domain_values.PROJECT_NAME_RE.pattern == r"^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$"
+    assert domain_values.PROFILE_NAME_RE.pattern == r"^[a-z][a-z0-9-]{0,46}$"
+    assert domain_values.SETTING_KEY_RE.pattern == r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,200}$"
+    assert domain_values.PACKAGE_RE.pattern == r"^[a-z0-9][a-z0-9+.-]+$"
+    assert domain_values.GUEST_PATH_RE.pattern == r"^/"
     expected_reserved = {
         "default",
         "sbx",
@@ -57,113 +94,77 @@ def test_config_reexports_adapter_identity_and_domain_constants() -> None:
         "host",
         "cloud",
     }
-    assert expected_reserved == config.RESERVED_PROJECT_NAMES
+    assert expected_reserved == domain_values.RESERVED_PROJECT_NAMES
 
 
 def test_wrapper_signatures_and_defaults_are_preserved() -> None:
-    assert inspect.signature(config.load_yaml).parameters["max_bytes"].default == 1_000_000
-    assert inspect.signature(config.load_json).parameters["max_bytes"].default == 1_000_000
-    assert inspect.signature(config.load_yaml).return_annotation == "Any"
-    assert inspect.signature(config.load_json).return_annotation == "Any"
-    project = inspect.signature(config.validate_project_name)
+    yaml_signature = inspect.signature(config_files.load_yaml)
+    json_signature = inspect.signature(config_files.load_json)
+    assert yaml_signature.parameters["max_bytes"].default == 1_000_000
+    assert json_signature.parameters["max_bytes"].default == 1_000_000
+    assert yaml_signature.return_annotation == "dict[str, object]"
+    assert json_signature.return_annotation == "object"
+    project = inspect.signature(domain_values.validate_project_name)
     assert project.parameters["where"].default == "project.name"
     assert project.return_annotation == "str"
-    assert inspect.signature(config.validate_native_value).parameters["depth"].default == 0
-    endpoint = inspect.signature(config.normalize_inference_endpoint)
+    assert inspect.signature(domain_values.validate_native_value).parameters["depth"].default == 0
+    endpoint = inspect.signature(domain_values.normalize_inference_endpoint)
     assert endpoint.parameters["where"].default == "inference endpoint"
+    assert endpoint.parameters["parse_url"].kind == inspect.Parameter.KEYWORD_ONLY
     assert endpoint.return_annotation == "tuple[str, str]"
-    rule = inspect.signature(config.validate_rule)
+    rule = inspect.signature(domain_values.validate_rule)
     assert rule.parameters["decision"].kind == inspect.Parameter.KEYWORD_ONLY
     assert rule.parameters["allow_template"].default is False
-
-
-def test_config_loaders_delegate_to_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, object, int]] = []
-
-    def fake_load_yaml(path: object, *, max_bytes: int) -> dict[str, object]:
-        calls.append(("yaml", path, max_bytes))
-        return {"loaded": True}
-
-    def fake_load_json(path: object, *, max_bytes: int) -> object:
-        calls.append(("json", path, max_bytes))
-        return ["loaded"]
-
-    monkeypatch.setattr(config_files, "load_yaml", fake_load_yaml)
-    monkeypatch.setattr(config_files, "load_json", fake_load_json)
-    assert config.load_yaml("config.yaml", max_bytes=17) == {"loaded": True}
-    assert config.load_json(Path("config.json")) == ["loaded"]
-    assert calls == [
-        ("yaml", "config.yaml", 17),
-        ("json", Path("config.json"), 1_000_000),
-    ]
-
-
-def test_config_value_wrappers_delegate_to_domain(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
-
-    def spy(name: str):
-        def fake(*args: object, **kwargs: object) -> str:
-            calls.append((name, args, kwargs))
-            return "sentinel"
-
-        return fake
-
-    monkeypatch.setattr(domain_values, "validate_project_name", spy("project"))
-    monkeypatch.setattr(domain_values, "validate_guest_path", spy("guest"))
-    monkeypatch.setattr(domain_values, "validate_host_port", spy("port"))
-    monkeypatch.setattr(domain_values, "validate_setting_key", spy("key"))
-    monkeypatch.setattr(domain_values, "validate_native_value", spy("native"))
-    monkeypatch.setattr(domain_values, "validate_rule", spy("rule"))
-
-    assert config.validate_project_name("demo", "project.name") == "sentinel"
-    assert config.validate_guest_path("/home/agent/x", "where") == "sentinel"
-    assert config.validate_host_port(443, "port") == "sentinel"
-    assert config.validate_setting_key("feature.flag", "setting") == "sentinel"
-    assert config.validate_rule({"destination": "pypi.org:443"}, "allow", decision="allow") == (
-        "sentinel"
+    assert (
+        inspect.signature(config.platform_config_path).parameters["settings"].kind
+        == inspect.Parameter.KEYWORD_ONLY
     )
-    assert calls == [
-        ("project", ("demo", "project.name"), {}),
-        ("guest", ("/home/agent/x", "where"), {}),
-        ("port", (443, "port"), {}),
-        ("key", ("feature.flag", "setting"), {}),
-        (
-            "rule",
-            ({"destination": "pypi.org:443"}, "allow"),
-            {"decision": "allow", "allow_template": False},
-        ),
-    ]
+    assert inspect.signature(config.file_sha256) == inspect.signature(config_files.file_sha256)
 
 
-def test_native_and_normalize_wrappers_delegate_to_domain(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    native_calls: list[tuple[object, str, int]] = []
+def test_config_loaders_delegate_to_adapter(repo_root: Path, tmp_path: Path) -> None:
+    user_root = tmp_path / "user-config"
+    user_root.mkdir()
+    user_platform = _write(user_root / "platform.yaml", "schema_version: 1\n")
+    settings = config.AppSettings.from_environ(
+        {"SANDBOXSPEC_CATALOG": str(repo_root), "SANDBOXSPEC_CONFIG": str(user_root)}
+    )
+    assert config.catalog_root(settings) == repo_root.resolve()
+    assert config.user_config_root(settings) == user_root.resolve()
+    assert config.platform_config_path(repo_root, settings=settings) == user_platform.resolve()
+    sample = _write(tmp_path / "sample.txt", "payload")
+    assert config.file_sha256(sample) == config_files.file_sha256(sample)
 
-    def fake_native(value: object, where: str, *, depth: int) -> None:
-        native_calls.append((value, where, depth))
 
-    normalize_calls: list[tuple[str, str, object]] = []
+def test_config_value_wrappers_delegate_to_domain() -> None:
+    for name in (
+        "validate_project_name",
+        "validate_guest_path",
+        "validate_host_port",
+        "validate_setting_key",
+        "validate_native_value",
+        "validate_rule",
+    ):
+        assert not hasattr(config, name)
+    assert domain_values.validate_project_name("demo", "project.name") == "demo"
+    assert domain_values.validate_guest_path("/home/agent/x", "where") == "/home/agent/x"
+    assert domain_values.validate_host_port(443, "port") == 443
+    assert domain_values.validate_setting_key("feature.flag", "setting") == "feature.flag"
+    assert domain_values.validate_rule(
+        {"destination": "pypi.org:443"}, "allow", decision="allow"
+    ) == {"destination": "pypi.org:443"}
 
-    def fake_normalize(
-        value: str, where: str = "inference endpoint", *, parse_url: object
-    ) -> tuple[str, str]:
-        normalize_calls.append((value, where, parse_url))
-        return value, "normalized:443"
 
-    monkeypatch.setattr(domain_values, "validate_native_value", fake_native)
-    monkeypatch.setattr(domain_values, "normalize_inference_endpoint", fake_normalize)
-    config.validate_native_value({"a": [True]}, "value", depth=2)
-    assert config.normalize_inference_endpoint("https://example.com/v1", "where") == (
+def test_native_and_normalize_wrappers_delegate_to_domain() -> None:
+    assert not hasattr(config, "validate_native_value")
+    assert not hasattr(config, "normalize_inference_endpoint")
+    assert not hasattr(config, "inference_endpoint_destination")
+    assert domain_values.validate_native_value({"a": [True]}, "value", depth=2) is None
+    assert normalize_endpoint("https://example.com/v1", "where") == (
         "https://example.com/v1",
-        "normalized:443",
+        "example.com:443",
     )
-    assert config.inference_endpoint_destination("https://example.com/v1") == "normalized:443"
-    assert native_calls == [({"a": [True]}, "value", 2)]
-    assert normalize_calls == [
-        ("https://example.com/v1", "where", urlparse),
-        ("https://example.com/v1", "inference endpoint", urlparse),
-    ]
+    assert endpoint_destination("https://example.com/v1") == "example.com:443"
 
 
 @pytest.mark.parametrize("module", _LOADER_MODULES)
@@ -380,19 +381,19 @@ def test_domain_values_imports_only_domain_and_stdlib() -> None:
 
 
 def test_validate_setting_key_contract() -> None:
-    assert config.validate_setting_key("feature.ssh") == "feature.ssh"
-    assert config.validate_setting_key("A_b-1", "field") == "A_b-1"
+    assert domain_values.validate_setting_key("feature.ssh") == "feature.ssh"
+    assert domain_values.validate_setting_key("A_b-1", "field") == "A_b-1"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_setting_key("bad key")
+        domain_values.validate_setting_key("bad key")
     assert str(excinfo.value) == "setting is not a valid native setting name: 'bad key'"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_setting_key(3)
+        domain_values.validate_setting_key(3)
     assert str(excinfo.value) == "setting must be a string"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_setting_key("")
+        domain_values.validate_setting_key("")
     assert str(excinfo.value) == "setting may not be empty"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_setting_key("bad\x01")
+        domain_values.validate_setting_key("bad\x01")
     assert str(excinfo.value) == "control character is not allowed at setting"
 
 
@@ -401,82 +402,82 @@ def test_validate_setting_key_contract() -> None:
     [True, False, 0, 5, 1.5, "text", [], [1, "a"], {}, {"feature.flag": True}],
 )
 def test_validate_native_value_accepts_json_compatible_values(value: object) -> None:
-    assert config.validate_native_value(value, "value") is None
-    assert config.validate_native_value(5, "value", depth=10) is None
+    assert domain_values.validate_native_value(value, "value") is None
+    assert domain_values.validate_native_value(5, "value", depth=10) is None
 
 
 def test_validate_native_value_rejections_are_exact() -> None:
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value([], "value", depth=11)
+        domain_values.validate_native_value([], "value", depth=11)
     assert str(excinfo.value) == "native setting value is nested too deeply at value"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value(None, "value")
+        domain_values.validate_native_value(None, "value")
     assert str(excinfo.value) == "null is not supported as a native setting value at value"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value(float("nan"), "value")
+        domain_values.validate_native_value(float("nan"), "value")
     assert str(excinfo.value) == "non-finite number at value"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value("\x01", "value")
+        domain_values.validate_native_value("\x01", "value")
     assert str(excinfo.value) == "control character is not allowed at value"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value([None], "value")
+        domain_values.validate_native_value([None], "value")
     assert str(excinfo.value) == "null is not supported as a native setting value at value[0]"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value({1: "x"}, "value")
+        domain_values.validate_native_value({1: "x"}, "value")
     assert str(excinfo.value) == "native mapping key must be a string at value"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value({"bad key": 1}, "value")
+        domain_values.validate_native_value({"bad key": 1}, "value")
     assert str(excinfo.value) == ("value key is not a valid native setting name: 'bad key'")
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value({"feature": None}, "value")
+        domain_values.validate_native_value({"feature": None}, "value")
     assert str(excinfo.value) == (
         "null is not supported as a native setting value at value.feature"
     )
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_native_value(object(), "value")
+        domain_values.validate_native_value(object(), "value")
     assert str(excinfo.value) == "unsupported native value at value: object"
 
 
 def test_validate_project_name_contract() -> None:
-    assert config.validate_project_name("demo-api") == "demo-api"
-    assert config.validate_project_name("a") == "a"
+    assert domain_values.validate_project_name("demo-api") == "demo-api"
+    assert domain_values.validate_project_name("a") == "a"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_project_name("Bad_Name")
+        domain_values.validate_project_name("Bad_Name")
     assert str(excinfo.value) == (
         "project.name does not match ^[a-z][a-z0-9-]{0,46}[a-z0-9]$: 'Bad_Name'"
     )
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_project_name("default")
+        domain_values.validate_project_name("default")
     assert str(excinfo.value) == "project.name uses a reserved name: default"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_project_name(3)
+        domain_values.validate_project_name(3)
     assert str(excinfo.value) == "project.name must be a string"
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_project_name("")
+        domain_values.validate_project_name("")
     assert str(excinfo.value) == "project.name may not be empty"
 
 
 def test_validate_guest_path_and_host_port_contract() -> None:
-    assert config.validate_guest_path("/home/agent/workspace", "workspace") == (
+    assert domain_values.validate_guest_path("/home/agent/workspace", "workspace") == (
         "/home/agent/workspace"
     )
     for invalid in ("/", "relative", "/home/../escape"):
         with pytest.raises(ConfigError) as excinfo:
-            config.validate_guest_path(invalid, "workspace")
+            domain_values.validate_guest_path(invalid, "workspace")
         assert str(excinfo.value) == (f"workspace must be a safe absolute guest path: {invalid!r}")
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_guest_path(3, "workspace")
+        domain_values.validate_guest_path(3, "workspace")
     assert str(excinfo.value) == "workspace must be a string"
 
-    assert config.validate_host_port(1, "port") == 1
-    assert config.validate_host_port(65535, "port") == 65535
+    assert domain_values.validate_host_port(1, "port") == 1
+    assert domain_values.validate_host_port(65535, "port") == 65535
     for invalid in (0, 65536):
         with pytest.raises(ConfigError) as excinfo:
-            config.validate_host_port(invalid, "port")
+            domain_values.validate_host_port(invalid, "port")
         assert str(excinfo.value) == "port must be between 1 and 65535"
     for invalid in (True, "80"):
         with pytest.raises(ConfigError) as excinfo:
-            config.validate_host_port(invalid, "port")
+            domain_values.validate_host_port(invalid, "port")
         assert str(excinfo.value) == "port must be an integer"
 
 
@@ -492,8 +493,8 @@ def test_validate_guest_path_and_host_port_contract() -> None:
     ],
 )
 def test_normalize_inference_endpoint_valid_forms(endpoint: str, expected_destination: str) -> None:
-    assert config.normalize_inference_endpoint(endpoint) == (endpoint, expected_destination)
-    assert config.inference_endpoint_destination(endpoint) == expected_destination
+    assert normalize_endpoint(endpoint) == (endpoint, expected_destination)
+    assert endpoint_destination(endpoint) == expected_destination
 
 
 @pytest.mark.parametrize(
@@ -517,30 +518,30 @@ def test_normalize_inference_endpoint_valid_forms(endpoint: str, expected_destin
 )
 def test_normalize_inference_endpoint_rejections(endpoint: str, message: str) -> None:
     with pytest.raises(ConfigError) as excinfo:
-        config.normalize_inference_endpoint(endpoint)
+        normalize_endpoint(endpoint)
     assert str(excinfo.value) == message
     with pytest.raises(ConfigError) as excinfo:
-        config.inference_endpoint_destination(endpoint)
+        endpoint_destination(endpoint)
     assert str(excinfo.value) == message
 
 
 def test_normalize_inference_endpoint_invalid_url_and_port_messages() -> None:
     with pytest.raises(ConfigError) as excinfo:
-        config.normalize_inference_endpoint("http://[::1")
+        normalize_endpoint("http://[::1")
     assert str(excinfo.value) == "inference endpoint is not a valid URL: Invalid IPv6 URL"
     assert isinstance(excinfo.value.__cause__, ValueError)
 
     with pytest.raises(ConfigError) as excinfo:
-        config.normalize_inference_endpoint("http://example.com:notaport/v1", "endpoint")
+        normalize_endpoint("http://example.com:notaport/v1", "endpoint")
     assert str(excinfo.value).startswith("endpoint has an invalid port: ")
     assert isinstance(excinfo.value.__cause__, ValueError)
 
     with pytest.raises(ConfigError) as excinfo:
-        config.normalize_inference_endpoint("http://example.com:99999/v1", "endpoint")
+        normalize_endpoint("http://example.com:99999/v1", "endpoint")
     assert str(excinfo.value).startswith("endpoint has an invalid port: ")
 
     with pytest.raises(ConfigError) as excinfo:
-        config.normalize_inference_endpoint(3, "endpoint")
+        normalize_endpoint(3, "endpoint")
     assert str(excinfo.value) == "endpoint must be a string"
 
 
@@ -553,7 +554,7 @@ def test_validate_rule_normalizes_all_supported_fields() -> None:
         "path": "/v1/items",
         "query": {"page": "1", "limit": "10"},
     }
-    result = config.validate_rule(entry, "allow", decision="allow", allow_template=True)
+    result = domain_values.validate_rule(entry, "allow", decision="allow", allow_template=True)
     assert result == {
         "destination": "Example.COM:443",
         "reason": "api access",
@@ -563,13 +564,13 @@ def test_validate_rule_normalizes_all_supported_fields() -> None:
         "query": {"page": "1", "limit": "10"},
     }
     assert list(result) == ["destination", "reason", "protocol", "method", "path", "query"]
-    assert config.validate_rule(
+    assert domain_values.validate_rule(
         {"destination": "pypi.org:443", "method": "any"}, "allow", decision="allow"
     ) == {"destination": "pypi.org:443", "method": "ANY"}
-    assert config.validate_rule({"destination": "*.example.com:443"}, "deny", decision="deny") == {
-        "destination": "*.example.com:443"
-    }
-    assert config.validate_rule({"destination": "example.com"}, "deny", decision="deny") == {
+    assert domain_values.validate_rule(
+        {"destination": "*.example.com:443"}, "deny", decision="deny"
+    ) == {"destination": "*.example.com:443"}
+    assert domain_values.validate_rule({"destination": "example.com"}, "deny", decision="deny") == {
         "destination": "example.com"
     }
 
@@ -653,19 +654,19 @@ def test_validate_rule_normalizes_all_supported_fields() -> None:
 )
 def test_validate_rule_rejections_are_exact(entry: object, message: str) -> None:
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_rule(entry, "allow", decision="allow", allow_template=True)
+        domain_values.validate_rule(entry, "allow", decision="allow", allow_template=True)
     assert str(excinfo.value) == message
 
 
 def test_validate_rule_template_rules_are_exact() -> None:
-    assert config.validate_rule(
+    assert domain_values.validate_rule(
         {"destination": "${HOST}:443"}, "allow", decision="allow", allow_template=True
     ) == {"destination": "${HOST}:443"}
-    assert config.validate_rule(
+    assert domain_values.validate_rule(
         {"destination": "*:${PORT}"}, "deny", decision="deny", allow_template=True
     ) == {"destination": "*:${PORT}"}
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_rule(
+        domain_values.validate_rule(
             {"destination": "${HOST}:443/path"},
             "allow",
             decision="allow",
@@ -675,12 +676,12 @@ def test_validate_rule_template_rules_are_exact() -> None:
         "allow.destination may not contain a path or CIDR when using variables"
     )
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_rule(
+        domain_values.validate_rule(
             {"destination": "${HOST"}, "allow", decision="allow", allow_template=True
         )
     assert str(excinfo.value) == ("allow.destination has an unterminated variable placeholder")
     with pytest.raises(ConfigError) as excinfo:
-        config.validate_rule(
+        domain_values.validate_rule(
             {"destination": "*:${PORT}"}, "allow", decision="allow", allow_template=True
         )
     assert str(excinfo.value) == "allow.destination broad wildcard allow rules are forbidden"

@@ -240,12 +240,13 @@ def test_load_context_resolves_project_variables_and_inputs(
         None, root=repo_root, state=state, runner=native.runner, project_root=project_dir
     )
 
-    assert context.project["name"] == "variable-project"
+    assert context.project.name == "variable-project"
     assert context.project_root == project_dir
     assert context.mode == "enforced"
     assert context.receipt is None
     assert context.local_endpoint == "http://127.0.0.1:11435/v1"
-    assert context.project["inference"]["local"]["endpoint"] == context.local_endpoint
+    assert context.project.inference.local is not None
+    assert context.project.inference.local.endpoint == context.local_endpoint
     assert context.variables[variables.LOCAL_ENDPOINT_VAR] == context.local_endpoint
     resolution = context.variable_resolutions["project.inference.local.endpoint"]
     assert resolution.template == "${OLLAMA_ENDPOINT}"

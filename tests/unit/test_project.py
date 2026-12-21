@@ -50,7 +50,7 @@ def _context(
 
 def test_load_context_and_provision_plan(repo_root: Path, tmp_path: Path) -> None:
     context = _context(repo_root, tmp_path)
-    assert context.project["name"] == "demo-api"
+    assert context.project.name == "demo-api"
     assert context.files
     assert context.security_issues == []
     plan = project.provision_plan(context)

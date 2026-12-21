@@ -8,6 +8,7 @@ import yaml
 
 from sandboxspec import config, guest, policy, scaffold
 from sandboxspec.errors import ConfigError
+from tests.support import repository
 
 
 def _write(path: Path, data: str) -> Path:
@@ -50,12 +51,12 @@ def test_user_catalog_entries_are_listed_with_origin(repo_root: Path) -> None:
         root / "templates/python.yaml",
         {"schema_version": 1, "description": "Custom python", "packages": {"apt": ["python3"]}},
     )
-    templates = {entry.name: entry for entry in config.list_named_configs(repo_root, "templates")}
+    templates = {entry.name: entry for entry in repository(repo_root).list_named("templates")}
     assert templates["rust"].source == "user"
     assert templates["rust"].replaces is None
     assert templates["python"].source == "user"
     assert templates["python"].replaces == "shipped"
-    profiles = {entry.name: entry for entry in config.list_named_configs(repo_root, "profiles")}
+    profiles = {entry.name: entry for entry in repository(repo_root).list_named("profiles")}
     assert profiles["rust"].source == "user"
     assert profiles["base"].source == "shipped"
 
@@ -92,7 +93,7 @@ def test_invalid_user_override_fails_without_fallback(repo_root: Path) -> None:
     root = _user_root()
     _write(root / "templates/python.yaml", "schema_version: 2\n")
     with pytest.raises(ConfigError, match="schema_version must be 1"):
-        config.load_template(repo_root, "python")
+        repository(repo_root).template("python")
     listing = scaffold.format_template_list(repo_root)
     assert "python" in listing
     assert "[invalid:" in listing
@@ -152,9 +153,9 @@ def test_user_catalog_symlink_escape_is_rejected(repo_root: Path, tmp_path: Path
     outside = _write(tmp_path / "outside.yaml", "schema_version: 1\n")
     (templates / "evil.yaml").symlink_to(outside)
     with pytest.raises(ConfigError, match="escapes"):
-        config.resolve_named_config(repo_root, "templates", "evil")
+        repository(repo_root).resolve_named_config("templates", "evil")
     with pytest.raises(ConfigError, match="escapes"):
-        config.list_named_configs(repo_root, "templates")
+        repository(repo_root).list_named("templates")
 
 
 @pytest.mark.parametrize(
@@ -180,18 +181,18 @@ def test_detect_schema_validation(repo_root: Path, detect: dict[str, Any]) -> No
         {"schema_version": 1, "detect": detect},
     )
     with pytest.raises(ConfigError):
-        config.load_template(repo_root, "bad")
+        repository(repo_root).template("bad")
 
 
 def test_template_loader_exposes_detection_metadata(repo_root: Path) -> None:
-    golang = config.load_template(repo_root, "golang")
+    golang = repository(repo_root).template("golang")
     assert golang.description
     assert golang.detect is not None
     assert golang.detect.files == ("go.mod",)
     assert golang.detect.priority == 20
-    python = config.load_template(repo_root, "python")
+    python = repository(repo_root).template("python")
     assert python.detect is not None
     assert python.detect.files == ("pyproject.toml", "setup.py", "requirements.txt")
     assert python.detect.priority == 10
-    base = config.load_template(repo_root, "base")
+    base = repository(repo_root).template("base")
     assert base.detect is None

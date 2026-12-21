@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 import sys
 from pathlib import Path
@@ -19,6 +20,8 @@ from sandboxspec.domain.catalog import (
     TemplateSpec,
 )
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.project import ProjectSpec, SecretsSpec
+from tests.support import repository
 
 
 def _write(path: Path, data: object) -> Path:
@@ -46,7 +49,7 @@ def test_repository_exposes_typed_models_and_legacy_mappings(
     assert platform.security.assertions.sandbox["mountless"] is True
     assert platform.connection.host_port_range == (49375, 49474)
     assert platform.backup.max_archive_gib == 5
-    assert platform == config.load_platform(repo_root, settings=_settings(user_root))
+    assert platform == CatalogRepository(repo_root, settings=_settings(user_root)).platform()
     assert platform.to_dict()["sbx"]["settings"]["unset"] == []
 
     profile = repository.profile("opencode")
@@ -207,13 +210,24 @@ def test_repository_preserves_secret_catalog_validation_messages(
 
 
 def test_config_public_wrappers_expose_typed_return_annotations() -> None:
-    assert inspect.signature(config.load_platform).return_annotation == "PlatformSpec"
-    assert inspect.signature(config.load_profile).return_annotation == "ProfileSpec"
-    assert inspect.signature(config.load_template).return_annotation == "TemplateSpec"
-    assert inspect.signature(config.load_secrets_catalog).return_annotation == "SecretCatalog"
-    assert inspect.signature(config.list_named_configs).return_annotation == "list[CatalogEntry]"
-    assert config.CatalogEntry is CatalogEntry
-    assert config.CatalogLayer is CatalogLayer
+    assert inspect.signature(CatalogRepository.platform).return_annotation == "PlatformSpec"
+    assert inspect.signature(CatalogRepository.profile).return_annotation == "ProfileSpec"
+    assert inspect.signature(CatalogRepository.template).return_annotation == "TemplateSpec"
+    assert inspect.signature(CatalogRepository.secrets_catalog).return_annotation == "SecretCatalog"
+    assert inspect.signature(CatalogRepository.list_named).return_annotation == "list[CatalogEntry]"
+    assert inspect.signature(CatalogRepository.project).return_annotation == "ProjectSpec"
+    for removed in (
+        "load_platform",
+        "load_profile",
+        "load_template",
+        "load_secrets_catalog",
+        "list_named_configs",
+        "load_project",
+    ):
+        assert not hasattr(config, removed)
+    assert ProjectSpec is not None
+    assert CatalogEntry is not None
+    assert CatalogLayer is not None
 
 
 def _module_imports(path: Path) -> set[str]:
@@ -250,17 +264,19 @@ def test_domain_catalog_stays_pure_and_repository_does_not_import_config() -> No
 def test_typed_secret_catalog_drives_local_only_security_checks(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    project = config.load_project(repo_root, "demo-api")
-    project["secrets"]["references"] = ["local-gateway-example"]
+    project = repository(repo_root).project("demo-api")
+    project = dataclasses.replace(
+        project, secrets=SecretsSpec(references=("local-gateway-example",))
+    )
     composed = policy.compose_profiles(repo_root, ["opencode", "local-only"], [], [])
-    catalog = config.load_secrets_catalog(repo_root)
+    catalog = repository(repo_root).secrets_catalog()
     assert security.check_local_only(project, composed, secrets_catalog=catalog) == []
 
-    project["secrets"]["references"] = ["provider-example"]
+    project = dataclasses.replace(project, secrets=SecretsSpec(references=("provider-example",)))
     non_local = security.check_local_only(project, composed, secrets_catalog=catalog)
     assert any("non-local secret service: provider-example" in issue.message for issue in non_local)
 
-    project["secrets"]["references"] = ["missing"]
+    project = dataclasses.replace(project, secrets=SecretsSpec(references=("missing",)))
     unknown = security.check_local_only(project, composed, secrets_catalog=catalog)
     assert any("unknown secret catalog entry: missing" in issue.message for issue in unknown)
 

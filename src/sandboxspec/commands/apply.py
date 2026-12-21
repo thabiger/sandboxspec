@@ -7,7 +7,8 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from sandboxspec import cli, config
+from sandboxspec import cli
+from sandboxspec.adapters import catalog_repository
 from sandboxspec.commands import platform, reconcile
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
     if not args.host:
-        workspace = config.discover_workspace_project(Path.cwd())
+        workspace = catalog_repository.discover_workspace_project(Path.cwd())
         if args.project or workspace is not None:
             logger.info("applying project reconciliation: project=%s", args.project)
             return reconcile.main_apply(args.project, confirm_hash=args.confirm_hash)

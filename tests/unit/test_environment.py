@@ -8,13 +8,14 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import config, environment
+from sandboxspec import environment
 from sandboxspec.errors import ConflictError, SecurityBlock
 from tests.fake_runner import FakeRunner, inspect_payload, result, sandbox_list
+from tests.support import repository
 
 
 def test_load_composition_and_hashes(repo_root: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
+    project = repository(repo_root).project("demo-api")
     files = environment.load_composition(repo_root, project)
     assert len(files) == 3
     assert files[-1].reference.endswith("demo-api.sbxenv.yaml")
@@ -22,7 +23,7 @@ def test_load_composition_and_hashes(repo_root: Path) -> None:
 
 
 def test_native_plan_argv_is_explicit(repo_root: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
+    project = repository(repo_root).project("demo-api")
     files = environment.load_composition(repo_root, project)
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="native plan"))
     argv, output = environment.plan_environment(runner, files, "demo-api")
@@ -33,7 +34,7 @@ def test_native_plan_argv_is_explicit(repo_root: Path) -> None:
 
 
 def test_create_refuses_existing_identity(repo_root: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
+    project = repository(repo_root).project("demo-api")
     files = environment.load_composition(repo_root, project)
     runner = FakeRunner(
         lambda argv, _kwargs: (
@@ -47,7 +48,7 @@ def test_create_refuses_existing_identity(repo_root: Path) -> None:
 
 
 def test_create_keeps_native_approval_and_inspects(repo_root: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
+    project = repository(repo_root).project("demo-api")
     files = environment.load_composition(repo_root, project)
     created = {"value": False}
 
@@ -70,7 +71,7 @@ def test_create_keeps_native_approval_and_inspects(repo_root: Path) -> None:
 
 
 def test_create_uses_native_force_only_when_reviewed(repo_root: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
+    project = repository(repo_root).project("demo-api")
     files = environment.load_composition(repo_root, project)
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
@@ -132,7 +133,7 @@ def test_assert_mountless_rejects_host_and_broad_ports() -> None:
 
 
 def test_identity_id_mismatch(repo_root: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
+    project = repository(repo_root).project("demo-api")
     info = environment.SandboxInfo(
         name="demo-api",
         id="new-id",
@@ -264,7 +265,7 @@ def test_assert_mountless_warn_mode_returns_findings() -> None:
 
 
 def test_create_environment_mode_controls_inspection(repo_root: Path, tmp_path: Path) -> None:
-    project = config.load_project(repo_root, "demo-api")
+    project = repository(repo_root).project("demo-api")
     files = environment.load_composition(repo_root, project)
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
@@ -300,9 +301,9 @@ def test_load_composition_warn_mode_collects_warnings(repo_root: Path, tmp_path:
     project = yaml.safe_load(project_path.read_text(encoding="utf-8"))
     project["security"] = {"mode": "warn"}
     project_path.write_text(yaml.safe_dump(project), encoding="utf-8")
-    loaded_project = config.load_project(root, "demo-api")
+    loaded_project = repository(root).project("demo-api")
     files = environment.load_composition(root, loaded_project)
-    assert loaded_project["security"]["mode"] == "warn"
+    assert loaded_project.security.mode == "warn"
     warnings = [finding for env in files for finding in env.warnings]
     assert any(
         finding.field == "workspace" and finding.source.endswith("demo-api.sbxenv.yaml")

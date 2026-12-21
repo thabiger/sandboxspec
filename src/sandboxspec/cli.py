@@ -13,7 +13,9 @@ from pathlib import Path
 
 from sandboxspec import config
 from sandboxspec import project as project_model
+from sandboxspec.adapters import catalog_repository
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.domain import values
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import (
     AppError,
@@ -126,17 +128,22 @@ def resolve_project_target(
         else config.catalog_root().resolve()
     )
     explicit = project_name if project_name is not None else project_from_environment()
-    location = config.discover_workspace_project(start_dir if start_dir is not None else Path.cwd())
+    location = catalog_repository.discover_workspace_project(
+        start_dir if start_dir is not None else Path.cwd()
+    )
     workspace_name: str | None = None
     if location is not None:
-        workspace_project = config.load_project(catalog, None, project_root=location.project_root)
-        workspace_name = workspace_project["name"]
+        repository = catalog_repository.CatalogRepository(
+            catalog, settings=config.current_settings()
+        )
+        workspace_project = repository.project(None, project_root=location.project_root)
+        workspace_name = workspace_project.name
         if explicit is None or explicit == workspace_name:
             return ProjectTarget(workspace_name, catalog, location.project_root)
     if explicit:
         legacy_path = catalog / "projects" / f"{explicit}.yaml"
         if legacy_path.is_file():
-            return ProjectTarget(config.validate_project_name(explicit), catalog, None)
+            return ProjectTarget(values.validate_project_name(explicit), catalog, None)
         if workspace_name is not None:
             raise ConfigError(
                 f"project {explicit!r} not found; the workspace manifest declares "
@@ -195,7 +202,10 @@ def build_runner() -> Runner:
 
 def load_platform() -> PlatformSpec:
     """Load the trusted platform configuration."""
-    return config.load_platform(catalog_root())
+    repository = catalog_repository.CatalogRepository(
+        catalog_root(), settings=config.current_settings()
+    )
+    return repository.platform()
 
 
 def plan_hash(*parts: str) -> str:

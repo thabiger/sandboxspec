@@ -10,10 +10,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
-from sandboxspec import config, policy
+from sandboxspec import policy
+from sandboxspec.domain import values
 from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import SecurityBlock
+from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.secrets import contains_secret_shape, redact_text
 from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
 from sandboxspec.runner import Runner
@@ -174,17 +177,17 @@ def _deny_covers(denies: Sequence[NetworkRule], target: str) -> bool:
 
 
 def check_local_only(
-    project: Mapping[str, Any],
+    project: ProjectSpec,
     composed: ComposedRules,
     *,
     secrets_catalog: SecretCatalog | None = None,
 ) -> list[SecurityIssue]:
     """Check local-only inference consent, denies and secret scope."""
     issues: list[SecurityIssue] = []
-    inference = project["inference"]
-    if inference["mode"] == "local-only" and inference["allow_hosted_data_transfer"]:
+    inference = project.inference
+    if inference.mode == "local-only" and inference.allow_hosted_data_transfer:
         issues.append(SecurityIssue("S11", "local-only project allows hosted data transfer"))
-    if inference["mode"] == "local-only":
+    if inference.mode == "local-only":
         issues.extend(
             SecurityIssue(
                 "S11",
@@ -193,11 +196,12 @@ def check_local_only(
             for target in HOSTED_INFERENCE_TARGETS
             if not _deny_covers(composed.denies, target)
         )
-        local = inference.get("local")
-        if isinstance(local, dict) and isinstance(local.get("endpoint"), str):
-            destination = config.inference_endpoint_destination(
-                local["endpoint"],
+        local = inference.local
+        if local is not None:
+            destination = values.inference_endpoint_destination(
+                local.endpoint,
                 "project.inference.local.endpoint",
+                parse_url=urlparse,
             )
             destination_host, _ = _split_destination(destination)
             for target in HOSTED_INFERENCE_TARGETS:
@@ -211,7 +215,7 @@ def check_local_only(
                         )
                     )
                     break
-        if project["secrets"]["references"]:
+        if project.secrets.references:
             if secrets_catalog is None:
                 issues.append(
                     SecurityIssue(
@@ -219,7 +223,7 @@ def check_local_only(
                     )
                 )
             else:
-                for name in project["secrets"]["references"]:
+                for name in project.secrets.references:
                     entry = secrets_catalog.get(name)
                     if entry is None:
                         issues.append(SecurityIssue("S11", f"unknown secret catalog entry: {name}"))
@@ -234,7 +238,7 @@ def check_local_only(
 
 
 def check_composition_security(
-    project: Mapping[str, Any],
+    project: ProjectSpec,
     composed: ComposedRules,
     *,
     secrets_catalog: SecretCatalog | None = None,

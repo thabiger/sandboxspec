@@ -23,7 +23,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--confirm-hash")
     args = parser.parse_args(argv)
     context = cli.project_context(args.project)
-    name = context.project["name"]
+    name = context.project.name
     if environment.find_sandbox(context.runner, name) is None:
         raise ConflictError(f"sandbox {name!r} does not exist")
     info = environment.inspect_sandbox(context.runner, name)
@@ -66,11 +66,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             else ["  Backup: complete manifest present; restore-test status must still be reviewed"]
         ),
         *(
-            [
-                f"  Host workspace: {context.project['workspace']['directory']} "
-                "(not modified or deleted)"
-            ]
-            if context.project["workspace"].get("mount") == "host"
+            [f"  Host workspace: {context.project.workspace.directory} (not modified or deleted)"]
+            if context.project.workspace.mount == "host"
             else []
         ),
         "  Native commands: sbx stop NAME; sbx env rm --name NAME <explicit files>",
