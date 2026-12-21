@@ -28,6 +28,9 @@ from sandboxspec.guardrails import validate_mode
 MAX_CONFIG_BYTES = 1_000_000
 MAX_DEPTH = 32
 MAX_ITEMS = 10_000
+MAX_NATIVE_VALUE_DEPTH = 10
+CONTROL_CHAR_LIMIT = 0x20
+HOST_PORT_RANGE_SIZE = 2
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_CATALOG_ROOT = PACKAGE_ROOT / "data"
@@ -136,7 +139,7 @@ def _validate_tree(value: Any, *, where: str, depth: int = 0) -> None:
 
 
 def _reject_control(value: str, where: str) -> None:
-    if any(ord(char) < 0x20 and char not in "\n\t" for char in value):
+    if any(ord(char) < CONTROL_CHAR_LIMIT and char not in "\n\t" for char in value):
         raise ConfigError(f"control character is not allowed at {where}")
     if "\x00" in value:
         raise ConfigError(f"NUL byte is not allowed at {where}")
@@ -585,7 +588,7 @@ def validate_setting_key(key: str, where: str = "setting") -> str:
 
 def validate_native_value(value: Any, where: str, *, depth: int = 0) -> None:
     """Validate a JSON-compatible native setting value."""
-    if depth > 10:
+    if depth > MAX_NATIVE_VALUE_DEPTH:
         raise ConfigError(f"native setting value is nested too deeply at {where}")
     if value is None:
         raise ConfigError(f"null is not supported as a native setting value at {where}")
@@ -760,9 +763,6 @@ def validate_rule(
             _str(key, f"{where}.query key"): _str(value, f"{where}.query value")
             for key, value in query.items()
         }
-    if any(key in result for key in ("method", "path", "query")) and decision == "allow":
-        # Supported by the native HTTP rule syntax; retained as data.
-        pass
     return result
 
 
@@ -840,7 +840,7 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
         connection.get("guest_port"), "platform.connection.guest_port", minimum=1024, maximum=65535
     )
     port_range = _list(connection.get("host_port_range"), "platform.connection.host_port_range")
-    if len(port_range) != 2:
+    if len(port_range) != HOST_PORT_RANGE_SIZE:
         raise ConfigError("platform.connection.host_port_range must contain two ports")
     low = validate_host_port(port_range[0], "platform.connection.host_port_range[0]")
     high = validate_host_port(port_range[1], "platform.connection.host_port_range[1]")

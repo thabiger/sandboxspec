@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import tarfile
 import time
@@ -32,6 +31,7 @@ from sandboxspec.state import (
 )
 
 BACKUP_SCHEMA = 1
+MIN_STAGING_FREE_GIB = 2
 EXCLUDES = (
     ".env",
     ".env.*",
@@ -116,7 +116,7 @@ def plan_backup(
         except Exception as exc:
             warnings.append(f"session listing failed: {exc}")
     free = _disk_free_gib(state.root)
-    if free < 2:
+    if free < MIN_STAGING_FREE_GIB:
         raise BackupError(f"insufficient free space for staging: {free:.1f} GiB")
     return BackupPlan(
         backup_id=backup_id or new_backup_id(project["name"]),
@@ -152,8 +152,7 @@ def format_backup_plan(plan: BackupPlan) -> str:
         f"  Categories: {', '.join(plan.categories)}",
         f"  Sessions: {plan.session_count}",
     ]
-    for warning in plan.warnings:
-        lines.append(f"  WARNING: {redact_text(warning)}")
+    lines.extend(f"  WARNING: {redact_text(warning)}" for warning in plan.warnings)
     return "\n".join(lines)
 
 
@@ -169,7 +168,7 @@ def _validate_tar_member_name(name: str) -> None:
     if name in {".", "./"}:
         return
     path = Path(name)
-    if name.startswith("/") or name.startswith("..") or "/../" in name or name == "..":
+    if name.startswith(("/", "..")) or "/../" in name or name == "..":
         raise BackupError(f"archive entry escapes the workspace: {name!r}")
     if any(part == ".." for part in path.parts):
         raise BackupError(f"archive entry contains ..: {name!r}")
@@ -228,8 +227,7 @@ def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tar
 
 def _guest_tar(runner: Runner, sandbox: str, workspace: str, archive_path: str) -> None:
     argv = ["tar", "-czf", archive_path, "-C", workspace]
-    for exclude in EXCLUDES:
-        argv.append(f"--exclude={exclude}")
+    argv.extend(f"--exclude={exclude}" for exclude in EXCLUDES)
     argv.append(".")
     completed = runner.run(
         ["sbx", "exec", "--no-progress", sandbox, "--", *argv],
@@ -444,7 +442,7 @@ def create_backup(
             "notes": notes,
         }
         atomic_write_json(staging / "manifest.json", manifest)
-        os.replace(staging, final_dir)
+        staging.replace(final_dir)
         index = BackupIndex(state)
         index.add(
             {

@@ -33,7 +33,7 @@
       },
       {
         "name": "validate_rule",
-        "complexity": 15
+        "complexity": 13
       },
       {
         "name": "load_secrets_catalog",
@@ -126,6 +126,10 @@
         "complexity": 11
       },
       {
+        "name": "format_policy_plan",
+        "complexity": 15
+      },
+      {
         "name": "apply_policy",
         "complexity": 22
       },
@@ -134,16 +138,12 @@
         "complexity": 23
       },
       {
-        "name": "format_policy_plan",
-        "complexity": 25
-      },
-      {
         "name": "plan_policy",
         "complexity": 26
       },
       {
         "name": "compose_profiles",
-        "complexity": 29
+        "complexity": 27
       }
     ]
   },
@@ -215,7 +215,7 @@
       },
       {
         "name": "check_local_only",
-        "complexity": 34
+        "complexity": 29
       }
     ]
   },

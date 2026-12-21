@@ -44,7 +44,6 @@ def _collect() -> tuple[dict[str, Any], StateStore, Runner, dict[str, settings.S
 
 
 def _plan_text(
-    platform: dict[str, Any],
     changes: Sequence[settings.SettingChange],
     issues: Sequence[security.SecurityIssue],
 ) -> plan_model.Plan:
@@ -80,7 +79,7 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
         metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"]
     )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
-    reviewed = _plan_text(platform, changes, issues)
+    reviewed = _plan_text(changes, issues)
     cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     return 0
 
@@ -109,7 +108,7 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
         metadata, platform["sbx"]["settings"]["set"], platform["sbx"]["settings"]["unset"]
     )
     issues = security.check_platform_assertions(platform, metadata) + _host_policy_issues(runner)
-    reviewed = _plan_text(platform, changes, issues)
+    reviewed = _plan_text(changes, issues)
     cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     cli.require_confirmation(
         digest=reviewed.digest,

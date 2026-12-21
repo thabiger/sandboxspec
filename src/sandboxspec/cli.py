@@ -7,16 +7,14 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from sandboxspec import config
 from sandboxspec import plan as plan_model
+from sandboxspec import project as project_model
 from sandboxspec.errors import AppError, Cancelled, ConfigError, ExitCode
 from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import StateStore
-
-if TYPE_CHECKING:
-    from sandboxspec import project as project_model
 
 
 @dataclass(frozen=True)
@@ -74,8 +72,6 @@ def project_context(
     start_dir: str | Path | None = None,
 ) -> project_model.ProjectContext:
     """Load a project context from the current workspace or legacy project name."""
-    from sandboxspec import project as project_model
-
     target = resolve_project_target(project_name, start_dir=start_dir)
     return project_model.load_context(
         target.name,

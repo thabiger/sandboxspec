@@ -20,8 +20,7 @@ from sandboxspec.runner import Runner, display_argv, redact_text
 
 
 def _normalize_destination(destination: str) -> str:
-    value = destination.strip().lower().rstrip(".")
-    return value
+    return destination.strip().lower().rstrip(".")
 
 
 @dataclass(frozen=True)
@@ -203,8 +202,7 @@ def compose_profiles(
         if name in seen_profiles:
             continue
         seen_profiles.add(name)
-        for profile in _load_profile_chain(root, name, local_root):
-            ordered.append((name, profile))
+        ordered.extend((name, profile) for profile in _load_profile_chain(root, name, local_root))
     seen_rules: set[tuple[Any, ...]] = set()
     for name, profile in ordered:
         for decision in ("allow", "deny"):
@@ -536,16 +534,16 @@ def format_policy_plan(plan: PolicyPlan) -> str:
         lines.append(f"      {display_argv(operation.argv)}")
     if plan.satisfied:
         lines.append("  Already effective:")
-        for rule in plan.satisfied:
-            lines.append(f"    = {rule.display()}")
+        lines.extend(f"    = {rule.display()}" for rule in plan.satisfied)
     if plan.suppressed_allows:
         lines.append("  Allowed by a profile but suppressed by an explicit deny:")
-        for rule in plan.suppressed_allows:
-            lines.append(f"    ! {rule.display()}")
+        lines.extend(f"    ! {rule.display()}" for rule in plan.suppressed_allows)
     if plan.unmanaged:
         lines.append("  Unmanaged sandbox-scoped rules (drift, not auto-adopted or deleted):")
-        for rule in plan.unmanaged:
-            lines.append(f"    ? {rule.id} {rule.decision} {', '.join(rule.resources)}")
+        lines.extend(
+            f"    ? {rule.id} {rule.decision} {', '.join(rule.resources)}"
+            for rule in plan.unmanaged
+        )
     if plan.inherited:
         lines.append("  Inherited/kit rules observed (not owned by this automation):")
         for rule in plan.inherited:
@@ -555,12 +553,10 @@ def format_policy_plan(plan: PolicyPlan) -> str:
             )
     if plan.conflicts:
         lines.append("  Conflicts requiring review:")
-        for conflict in plan.conflicts:
-            lines.append(f"    ! {redact_text(conflict)}")
+        lines.extend(f"    ! {redact_text(conflict)}" for conflict in plan.conflicts)
     if plan.overrides:
         lines.append("  Explicit denies that supersede inherited/kit allows:")
-        for override in plan.overrides:
-            lines.append(f"    > {redact_text(override)}")
+        lines.extend(f"    > {redact_text(override)}" for override in plan.overrides)
     return "\n".join(lines)
 
 

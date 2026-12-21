@@ -21,6 +21,8 @@ from sandboxspec.runner import Runner, redact_text
 from sandboxspec.state import StateStore, utc_now
 from sandboxspec.variables import ResolvedValue
 
+MIN_FREE_DISK_GIB = 5
+
 
 @dataclass
 class ProjectContext:
@@ -522,9 +524,10 @@ def _preflight_baseline(context: ProjectContext) -> None:
 def _disk_preflight(context: ProjectContext) -> None:
     usage = shutil.disk_usage(context.state.root)
     free_gib = usage.free / (1024**3)
-    if free_gib < 5:
+    if free_gib < MIN_FREE_DISK_GIB:
         raise SecurityBlock(
-            f"only {free_gib:.1f} GiB free; at least 5 GiB is required before provisioning"
+            f"only {free_gib:.1f} GiB free; at least {MIN_FREE_DISK_GIB} GiB "
+            "is required before provisioning"
         )
 
 

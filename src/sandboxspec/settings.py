@@ -17,6 +17,7 @@ from sandboxspec.runner import Runner, display_argv, redact_text
 
 TRUE_TEXT = "true"
 FALSE_TEXT = "false"
+CONTROL_CHAR_LIMIT = 0x20
 
 
 @dataclass(frozen=True)
@@ -155,7 +156,7 @@ def _check_desired_type(meta: SettingMeta, value: Any) -> None:
     elif meta.type == "string":
         if not isinstance(value, str):
             raise ConfigError(f"{meta.key} is a native string; got {type(value).__name__}")
-        if any(ord(char) < 0x20 for char in value):
+        if any(ord(char) < CONTROL_CHAR_LIMIT for char in value):
             raise ConfigError(f"{meta.key} may not contain control characters")
     elif meta.type == "json" and not _is_json_compatible(value):
         raise ConfigError(f"{meta.key} is a native JSON value; value is not JSON-compatible")

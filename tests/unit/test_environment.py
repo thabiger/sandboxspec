@@ -211,7 +211,7 @@ def test_warn_mode_does_not_raise_and_enforced_does() -> None:
         environment.validate_native_environment(data, "enforced.sbxenv.yaml")
 
 
-def test_kits_pass_through_native_forms_in_both_modes() -> None:
+def test_kits_pass_through_native_forms_in_both_modes(tmp_path: Path) -> None:
     entries = [
         "docker.io/sbx/opencode@sha256:" + "a" * 64,
         "docker.io/sbx/playwright:1.61.1",
@@ -227,7 +227,7 @@ def test_kits_pass_through_native_forms_in_both_modes() -> None:
     files = [
         environment.NativeEnvFile(
             reference="projects/demo-api.sbxenv.yaml",
-            path=Path("/tmp/placeholder.sbxenv.yaml"),
+            path=tmp_path / "placeholder.sbxenv.yaml",
             data=data,
             sha256="0" * 64,
         )

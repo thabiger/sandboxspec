@@ -192,14 +192,14 @@ def check_local_only(
     if inference["mode"] == "local-only" and inference["allow_hosted_data_transfer"]:
         issues.append(SecurityIssue("S11", "local-only project allows hosted data transfer"))
     if inference["mode"] == "local-only":
-        for target in HOSTED_INFERENCE_TARGETS:
-            if not _deny_covers(composed.denies, target):
-                issues.append(
-                    SecurityIssue(
-                        "S11",
-                        f"local-only project does not deny hosted inference target {target}",
-                    )
-                )
+        issues.extend(
+            SecurityIssue(
+                "S11",
+                f"local-only project does not deny hosted inference target {target}",
+            )
+            for target in HOSTED_INFERENCE_TARGETS
+            if not _deny_covers(composed.denies, target)
+        )
         local = inference.get("local")
         if isinstance(local, dict) and isinstance(local.get("endpoint"), str):
             destination = config.inference_endpoint_destination(
@@ -257,13 +257,13 @@ def check_policy_effective(
 ) -> list[SecurityIssue]:
     """Check effective native policy decisions for desired rules."""
     issues: list[SecurityIssue] = []
-    for violation in policy.verify_policy(runner, sandbox, composed):
-        issues.append(
-            SecurityIssue(
-                "S04",
-                f"policy verification failed for {violation.rule.destination}: {violation.reason}",
-            )
+    issues.extend(
+        SecurityIssue(
+            "S04",
+            f"policy verification failed for {violation.rule.destination}: {violation.reason}",
         )
+        for violation in policy.verify_policy(runner, sandbox, composed)
+    )
     return issues
 
 

@@ -318,8 +318,6 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
 def format_report(report: VerifyReport) -> str:
     """Render a verification report."""
     lines = [f"Verification report for {report.project}:"]
-    for check in report.checks:
-        lines.append(f"  [{check.status}] {check.name}: {check.detail}")
-    for warning in report.warnings:
-        lines.append(f"  WARNING: {redact_text(warning)}")
+    lines.extend(f"  [{check.status}] {check.name}: {check.detail}" for check in report.checks)
+    lines.extend(f"  WARNING: {redact_text(warning)}" for warning in report.warnings)
     return "\n".join(lines)

@@ -240,16 +240,15 @@ def format_bootstrap_plan(plan: BootstrapPlan) -> str:
         lines.append("  Packages: " + ", ".join(plan.packages))
     if plan.checks:
         lines.append("  Checks:")
-        for check in plan.checks:
-            lines.append("    " + " ".join(check["argv"]))
+        lines.extend("    " + " ".join(check["argv"]) for check in plan.checks)
     if plan.recipes:
         lines.append("  Reviewed guest recipes:")
-        for recipe in plan.recipes:
-            lines.append(f"    [{recipe['user']}] " + " ".join(recipe["argv"]))
+        lines.extend(
+            f"    [{recipe['user']}] " + " ".join(recipe["argv"]) for recipe in plan.recipes
+        )
     if plan.commands:
         lines.append("  Native commands:")
-        for command in plan.commands:
-            lines.append("    " + display_argv(command))
+        lines.extend("    " + display_argv(command) for command in plan.commands)
     return "\n".join(lines)
 
 

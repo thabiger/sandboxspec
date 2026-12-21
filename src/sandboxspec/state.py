@@ -69,16 +69,17 @@ def atomic_write_bytes(path: str | Path, data: bytes, *, mode: int = 0o600) -> N
     target = Path(path)
     _ensure_private_dir(target.parent)
     fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    temporary_path = Path(temporary)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(temporary, mode)
-        os.replace(temporary, target)
+        temporary_path.chmod(mode)
+        temporary_path.replace(target)
     finally:
         with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporary)
+            temporary_path.unlink()
 
 
 def atomic_write_text(path: str | Path, text: str, *, mode: int = 0o600) -> None:

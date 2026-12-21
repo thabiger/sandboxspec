@@ -22,6 +22,8 @@ from sandboxspec.runner import Runner, redact_text
 
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 PORT_PROTOCOLS = {"tcp", "tcp4", "tcp6", "udp", "udp4", "udp6"}
+MIN_PORT = 1
+MAX_PORT = 65535
 SECRET_LIKE_RE = re.compile(
     r"(?i)(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|oc_sk_[A-Za-z0-9._-]{8,}|"
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----)"
@@ -80,10 +82,14 @@ def _collect_port_findings(ports: Any, reference: str, findings: list[GuardrailF
         host = entry.get("host")
         protocol = str(entry.get("protocol", "tcp4")).lower()
         host_ip = entry.get("hostIP")
-        if isinstance(sandbox, bool) or not isinstance(sandbox, int) or not 1 <= sandbox <= 65535:
+        if (
+            isinstance(sandbox, bool)
+            or not isinstance(sandbox, int)
+            or not MIN_PORT <= sandbox <= MAX_PORT
+        ):
             raise SecurityBlock(f"ports[{index}].sandbox must be an integer port")
         if host is not None and (
-            isinstance(host, bool) or not isinstance(host, int) or not 1 <= host <= 65535
+            isinstance(host, bool) or not isinstance(host, int) or not MIN_PORT <= host <= MAX_PORT
         ):
             raise SecurityBlock(f"ports[{index}].host must be an integer port")
         if protocol not in PORT_PROTOCOLS:
@@ -147,16 +153,16 @@ def _collect_sandbox_options_findings(
     findings: list[GuardrailFinding],
 ) -> None:
     values = _as_mapping(options, "sandboxOptions")
-    for unsupported in ("template", "profile"):
-        if unsupported in values:
-            findings.append(
-                GuardrailFinding(
-                    "S03",
-                    f"sandboxOptions.{unsupported}",
-                    f"custom {unsupported} is not independently verified by this automation",
-                    reference,
-                )
-            )
+    findings.extend(
+        GuardrailFinding(
+            "S03",
+            f"sandboxOptions.{unsupported}",
+            f"custom {unsupported} is not independently verified by this automation",
+            reference,
+        )
+        for unsupported in ("template", "profile")
+        if unsupported in values
+    )
     if values.get("gpu") is True:
         findings.append(
             GuardrailFinding(
@@ -519,16 +525,14 @@ def collect_variables(files: Sequence[NativeEnvFile]) -> dict[str, str]:
 
 def declared_kits(files: Sequence[NativeEnvFile]) -> list[dict[str, Any]]:
     """Return declared native kit entries grouped by ordered environment layer."""
-    declarations: list[dict[str, Any]] = []
-    for env in files:
-        if "kits" in env.data and env.data["kits"] is not None:
-            declarations.append(
-                {
-                    "environment_file": env.reference,
-                    "entries": env.data["kits"],
-                }
-            )
-    return declarations
+    return [
+        {
+            "environment_file": env.reference,
+            "entries": env.data["kits"],
+        }
+        for env in files
+        if "kits" in env.data and env.data["kits"] is not None
+    ]
 
 
 def composition_hashes(files: Sequence[NativeEnvFile]) -> dict[str, str]:
