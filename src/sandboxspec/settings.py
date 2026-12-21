@@ -2,9 +2,9 @@
 
 Setting models, type rules, planning and assertions live in
 :mod:`sandboxspec.domain.settings`; native metadata loading and set/unset
-command execution live in :mod:`sandboxspec.adapters.sbx_settings`. Legacy
-imports keep working here. Plan formatting is temporarily retained in this
-compatibility shim until presentation extraction.
+command execution live in :mod:`sandboxspec.adapters.sbx_settings`; plan
+formatting lives in :mod:`sandboxspec.entrypoints.presentation`. Legacy
+imports keep working here.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from sandboxspec.domain.settings import (
     platform_keys,
     serialize_value,
 )
+from sandboxspec.entrypoints.presentation import format_setting_plan
 from sandboxspec.services.ports import NativeSettingsGateway
 
 logger = logging.getLogger(__name__)
@@ -54,27 +55,6 @@ def load_metadata(runner: Runner, extra_keys: Sequence[str] = ()) -> dict[str, S
 def get_metadata(runner: Runner, key: str) -> SettingMeta:
     """Load metadata for one native setting."""
     return SbxSettingsGateway(runner).get_metadata(key)
-
-
-def format_setting_plan(changes: Sequence[SettingChange]) -> str:
-    """Render a redacted host settings plan."""
-    lines: list[str] = []
-    if not changes:
-        return "No host settings changes."
-    for change in changes:
-        if change.effective_unchanged:
-            marker = "="
-            detail = "already effective"
-        else:
-            marker = "~"
-            detail = f"{change.current!r} -> {change.desired!r}"
-        lines.append(f"  {marker} {change.key}: {detail} (source: {change.source})")
-        if change.blocked_reason:
-            lines.append(f"      BLOCKED: {redact_text(change.blocked_reason)}")
-        if change.requires_restart and not change.effective_unchanged:
-            lines.append("      requires daemon restart after apply")
-        lines.append(f"      {display_argv(change.argv)}")
-    return "\n".join(lines)
 
 
 def apply_settings_with_gateway(

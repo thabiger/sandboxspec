@@ -14,10 +14,56 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.project import BackupIndexEntry, Receipt
 from sandboxspec.domain.settings import SettingChange, SettingMeta
 
 Clock = Callable[[], datetime]
+
+
+@runtime_checkable
+class HostBaselineIssue(Protocol):
+    """One host baseline assertion or native policy issue."""
+
+    @property
+    def code(self) -> str:
+        """Return the stable issue code (for example ``S03``)."""
+
+    @property
+    def message(self) -> str:
+        """Return the human-readable issue message."""
+
+
+@runtime_checkable
+class HostPlatformCatalog(Protocol):
+    """Platform baseline specification and configuration file digest access."""
+
+    def platform(self) -> PlatformSpec:
+        """Load and validate the effective platform baseline specification."""
+
+    def platform_config_path(self) -> Path:
+        """Return the effective platform configuration file path."""
+
+    def file_sha256(self, path: str | Path) -> str:
+        """Return the SHA-256 digest of one trusted configuration file."""
+
+
+@runtime_checkable
+class SettingAssertionProvider(Protocol):
+    """Provider of independent host setting assertion issues."""
+
+    def __call__(
+        self, platform: PlatformSpec, metadata: Mapping[str, SettingMeta]
+    ) -> Sequence[HostBaselineIssue]:
+        """Return setting assertion issues for the collected native metadata."""
+
+
+@runtime_checkable
+class HostPolicyIssueProvider(Protocol):
+    """Provider of host-global native policy fallback issues."""
+
+    def __call__(self) -> Sequence[HostBaselineIssue]:
+        """Return native policy issues for the current host state."""
 
 
 @runtime_checkable

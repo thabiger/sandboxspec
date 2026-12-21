@@ -30,6 +30,7 @@ from sandboxspec.domain.errors import (
     SecurityBlock,
 )
 from sandboxspec.domain.secrets import redact_text
+from sandboxspec.entrypoints import presentation
 
 _STDERR_HANDLER_NAME = "sandboxspec-stderr"
 
@@ -215,11 +216,7 @@ def plan_hash(*parts: str) -> str:
 
 def print_plan(title: str, body: str, *, digest: str | None = None) -> None:
     """Print a redacted plan body and optional confirmation digest."""
-    print(f"== {title} ==")
-    print(redact_text(body.rstrip()))
-    if digest:
-        print(f"\nplan hash: {digest}")
-        print(f"apply with: --confirm-hash {digest}")
+    presentation.print_plan(title, body, digest=digest)
 
 
 def require_confirmation(
@@ -230,25 +227,12 @@ def require_confirmation(
     typed_value: str | None = None,
 ) -> None:
     """Bind a noninteractive apply to the exact reviewed plan, or ask interactively."""
-    if provided_hash:
-        if provided_hash != digest:
-            raise Cancelled("confirmation hash does not match the current reviewed plan")
-        return
-    if not sys.stdin.isatty():
-        raise Cancelled(
-            "interactive confirmation is unavailable; rerun with the exact --confirm-hash"
-        )
-    print()
-    print(redact_text(prompt))
-    if typed_value:
-        print(f"type this exact value to continue: {typed_value}")
-        answer = input("> ").strip()
-        if answer != typed_value:
-            raise Cancelled("typed confirmation did not match")
-        return
-    answer = input(f"type the first 12 characters of plan hash {digest[:12]} to continue: ").strip()
-    if answer != digest[:12]:
-        raise Cancelled("plan hash confirmation did not match")
+    presentation.require_confirmation(
+        digest=digest,
+        provided_hash=provided_hash,
+        prompt=prompt,
+        typed_value=typed_value,
+    )
 
 
 @contextmanager

@@ -427,10 +427,12 @@ def test_ports_and_state_adapter_purity() -> None:
     root = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
     port_imports = _imports(root / "services/ports.py")
     assert {module for module in port_imports if module.startswith("sandboxspec.")} == {
+        "sandboxspec.domain.catalog",
         "sandboxspec.domain.project",
         "sandboxspec.domain.settings",
     }
     for module in port_imports - {
+        "sandboxspec.domain.catalog",
         "sandboxspec.domain.project",
         "sandboxspec.domain.settings",
     }:

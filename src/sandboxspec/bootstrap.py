@@ -6,13 +6,28 @@ cloud variables and PATH cannot change mid-invocation.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from sandboxspec import config
+from sandboxspec import config, policy, security
+from sandboxspec.adapters.catalog_repository import CatalogRepository
 from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain.catalog import PlatformSpec
+from sandboxspec.domain.errors import AppError
+from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.settings import SettingMeta
+from sandboxspec.services.host_baseline import HostBaselineService
+from sandboxspec.services.ports import (
+    HostBaselineIssue,
+    HostPolicyIssueProvider,
+    SettingAssertionProvider,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> config.AppSettings:
@@ -93,3 +108,109 @@ def build_state(
     resolved = settings if settings is not None else config.current_settings()
     resolved_repo = Path(repo_root) if repo_root is not None else config.catalog_root(resolved)
     return StateStore(root, repo_root=resolved_repo, settings=resolved)
+
+
+class _PlatformCatalogAdapter:
+    """Platform catalog port combining the catalog repository and file hashing."""
+
+    def __init__(self, repository: CatalogRepository) -> None:
+        """Bind the port to one catalog repository."""
+        self._repository = repository
+
+    def platform(self) -> PlatformSpec:
+        """Load and validate the effective platform baseline specification."""
+        return self._repository.platform()
+
+    def platform_config_path(self) -> Path:
+        """Return the effective platform configuration file path."""
+        return self._repository.platform_config_path()
+
+    def file_sha256(self, path: str | Path) -> str:
+        """Return the SHA-256 digest of one trusted configuration file."""
+        return config.file_sha256(path)
+
+
+def _host_policy_issues(runner: Runner) -> list[HostBaselineIssue]:
+    try:
+        rules = policy.load_native_rules(runner)
+    except AppError as exc:
+        logger.warning(
+            "could not inspect native policy for host baseline: error=%s",
+            redact_text(str(exc)),
+        )
+        issues: list[HostBaselineIssue] = []
+        issues.append(security.SecurityIssue("S04", f"could not inspect native policy: {exc}"))
+        return issues
+    for rule in rules:
+        if (
+            rule.decision == "deny"
+            and rule.scope == "global"
+            and rule.applies_to in {"all", "global"}
+            and rule.resource_type == "network"
+        ):
+            return []
+    issues: list[HostBaselineIssue] = []
+    issues.append(
+        security.SecurityIssue(
+            "S04",
+            "no active global network deny fallback was observed; inspect `sbx policy ls --wide`",
+        )
+    )
+    return issues
+
+
+class _HostPolicyIssueProvider:
+    """Host policy issue provider bound to one native runner."""
+
+    def __init__(self, runner: Runner) -> None:
+        """Bind the provider to a trusted native command runner."""
+        self._runner = runner
+
+    def __call__(self) -> list[HostBaselineIssue]:
+        """Return host-global native network policy fallback issues."""
+        return _host_policy_issues(self._runner)
+
+
+def _setting_assertion_issues(
+    platform: PlatformSpec,
+    metadata: Mapping[str, SettingMeta],
+) -> list[HostBaselineIssue]:
+    issues: list[HostBaselineIssue] = []
+    issues.extend(security.check_platform_assertions(platform, metadata))
+    return issues
+
+
+def build_host_baseline_service(
+    settings: config.AppSettings | None = None,
+    *,
+    runner: Runner | None = None,
+) -> HostBaselineService:
+    """Build the host baseline use case from one settings snapshot.
+
+    Args:
+        settings: Optional settings snapshot; defaults to the active snapshot
+            so a CLI invocation observes one environment snapshot.
+        runner: Optional trusted native runner override for commands or tests
+            that keep legacy runner injection; defaults to a runner built from
+            the resolved snapshot.
+
+    Returns:
+        A service wired to platform catalog, settings, state, security and
+        policy ports.
+    """
+    resolved = settings if settings is not None else config.current_settings()
+    repo_root = resolved.catalog_root()
+    repository = CatalogRepository(repo_root, settings=resolved)
+    catalog = _PlatformCatalogAdapter(repository)
+    native_runner = runner if runner is not None else build_runner(resolved)
+    state = build_state(resolved, repo_root=repo_root)
+    gateway = SbxSettingsGateway(native_runner)
+    security_issues: SettingAssertionProvider = _setting_assertion_issues
+    policy_issues: HostPolicyIssueProvider = _HostPolicyIssueProvider(native_runner)
+    return HostBaselineService(
+        catalog=catalog,
+        settings_gateway=gateway,
+        state=state,
+        security_issues=security_issues,
+        policy_issues=policy_issues,
+    )

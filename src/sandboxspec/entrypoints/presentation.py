@@ -1,0 +1,150 @@
+"""Pure CLI presentation helpers: plan/result rendering, printing and confirmation.
+
+Safety note: plan text and prompts are redacted before display; confirmation
+errors remain entry-point concerns and never mutate state.
+"""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from collections.abc import Sequence
+from typing import Protocol
+
+from sandboxspec.domain.errors import Cancelled
+from sandboxspec.domain.plan import Plan
+from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.settings import SettingChange
+
+
+class HostIssueView(Protocol):
+    """Minimal issue shape needed by host baseline output formatters."""
+
+    @property
+    def code(self) -> str:
+        """Return the stable issue code."""
+
+    @property
+    def message(self) -> str:
+        """Return the human-readable issue message."""
+
+
+class HostApplyResultView(Protocol):
+    """Minimal apply result shape needed by host baseline output formatting."""
+
+    @property
+    def applied(self) -> Sequence[object]:
+        """Return applied change records."""
+
+    @property
+    def skipped(self) -> Sequence[object]:
+        """Return skipped change records."""
+
+    @property
+    def restart_required(self) -> bool:
+        """Return whether a daemon restart is required."""
+
+    @property
+    def post_issues(self) -> Sequence[HostIssueView]:
+        """Return post-apply assertion issues."""
+
+    @property
+    def evidence_path(self) -> object:
+        """Return the written evidence path."""
+
+
+def _display_argv(argv: Sequence[str]) -> str:
+    return redact_text(shlex.join(list(argv)))
+
+
+def format_setting_plan(changes: Sequence[SettingChange]) -> str:
+    """Render a redacted host settings plan."""
+    lines: list[str] = []
+    if not changes:
+        return "No host settings changes."
+    for change in changes:
+        if change.effective_unchanged:
+            marker = "="
+            detail = "already effective"
+        else:
+            marker = "~"
+            detail = f"{change.current!r} -> {change.desired!r}"
+        lines.append(f"  {marker} {change.key}: {detail} (source: {change.source})")
+        if change.blocked_reason:
+            lines.append(f"      BLOCKED: {redact_text(change.blocked_reason)}")
+        if change.requires_restart and not change.effective_unchanged:
+            lines.append("      requires daemon restart after apply")
+        lines.append(f"      {_display_argv(change.argv)}")
+    return "\n".join(lines)
+
+
+def format_plan(title: str, body: str, *, digest: str | None = None) -> str:
+    """Render a reviewed plan title, redacted body and optional confirmation hash."""
+    lines = [f"== {title} ==", redact_text(body.rstrip())]
+    if digest:
+        lines.extend(["", f"plan hash: {digest}", f"apply with: --confirm-hash {digest}"])
+    return "\n".join(lines)
+
+
+def format_host_plan(plan: Plan) -> str:
+    """Render the reviewed host baseline plan with its confirmation hash."""
+    return format_plan(plan.title, plan.body, digest=plan.digest)
+
+
+def format_host_check_output(issues: Sequence[HostIssueView]) -> str:
+    """Render the host baseline check result and issue lines."""
+    if not issues:
+        return "Host baseline checks passed."
+    return "\n".join(f"[{issue.code}] {issue.message}" for issue in issues)
+
+
+def format_host_apply_output(result: HostApplyResultView) -> str:
+    """Render the host baseline apply summary, evidence path and post-assertions."""
+    lines = [
+        f"\nApplied {len(result.applied)} setting change(s); skipped {len(result.skipped)}.",
+        f"Evidence: {result.evidence_path}",
+    ]
+    if result.restart_required:
+        lines.append(
+            "A daemon restart is required: review the affected projects, then run "
+            "`sbx daemon restart`."
+        )
+    if result.post_issues:
+        lines.extend(f"[{issue.code}] {issue.message}" for issue in result.post_issues)
+    else:
+        lines.append("Host baseline assertions passed.")
+    return "\n".join(lines)
+
+
+def print_plan(title: str, body: str, *, digest: str | None = None) -> None:
+    """Print a redacted plan body and optional confirmation digest."""
+    sys.stdout.write(format_plan(title, body, digest=digest) + "\n")
+
+
+def require_confirmation(
+    *,
+    digest: str,
+    provided_hash: str | None,
+    prompt: str,
+    typed_value: str | None = None,
+) -> None:
+    """Bind a noninteractive apply to the exact reviewed plan, or ask interactively."""
+    if provided_hash:
+        if provided_hash != digest:
+            raise Cancelled("confirmation hash does not match the current reviewed plan")
+        return
+    if not sys.stdin.isatty():
+        raise Cancelled(
+            "interactive confirmation is unavailable; rerun with the exact --confirm-hash"
+        )
+    sys.stdout.write("\n")
+    sys.stdout.write(redact_text(prompt) + "\n")
+    if typed_value:
+        sys.stdout.write(f"type this exact value to continue: {typed_value}\n")
+        answer = input("> ").strip()
+        if answer != typed_value:
+            raise Cancelled("typed confirmation did not match")
+        return
+    answer = input(f"type the first 12 characters of plan hash {digest[:12]} to continue: ").strip()
+    if answer != digest[:12]:
+        raise Cancelled("plan hash confirmation did not match")
