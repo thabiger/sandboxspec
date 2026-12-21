@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from sandboxspec.adapters.config_files import load_json
 from sandboxspec.domain.errors import CapabilityError
@@ -61,7 +61,7 @@ class OpenCodeStore(OpenCodeStorePort):
         inference_mode: str,
         project_root: str | Path | None = None,
         variables: Mapping[str, str] | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Compose and validate native OpenCode JSON files.
 
         Provider ``settings`` string values may use strict ``${NAME}`` variables
@@ -71,20 +71,19 @@ class OpenCodeStore(OpenCodeStorePort):
         for reference in files:
             document = self._read_document(reference, project_root=project_root)
             composed = cast("dict[str, object]", merge_json(composed, document))
-        prepared = prepare_composed_config(
+        return prepare_composed_config(
             composed,
             local_endpoint=local_endpoint,
             inference_mode=inference_mode,
             variables=variables,
         )
-        return cast("dict[str, Any]", prepared)
 
-    def write_composed_config(self, path: str | Path, composed: Mapping[str, Any]) -> Path:
+    def write_composed_config(self, path: str | Path, composed: Mapping[str, object]) -> Path:
         """Write a private composed OpenCode JSON file."""
         return write_composed_config(path, composed)
 
 
-def write_composed_config(path: str | Path, composed: Mapping[str, Any]) -> Path:
+def write_composed_config(path: str | Path, composed: Mapping[str, object]) -> Path:
     """Write a private composed OpenCode JSON file."""
     target = Path(path)
     target.write_text(

@@ -11,10 +11,10 @@ import logging
 from collections.abc import Sequence
 from typing import cast
 
-from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.domain.errors import AppError, CapabilityError
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.settings import SettingChange, SettingMeta, SettingType
+from sandboxspec.services.ports import CommandRunner
 
 logger = logging.getLogger(__name__)
 _NATIVE_TYPE_VALUES = frozenset(setting_type.value for setting_type in SettingType)
@@ -57,7 +57,7 @@ def _parse_metadata(raw: object) -> dict[str, SettingMeta]:
 class SbxSettingsGateway:
     """Native metadata and set/unset command gateway for one runner."""
 
-    def __init__(self, runner: Runner) -> None:
+    def __init__(self, runner: CommandRunner) -> None:
         """Bind the gateway to a trusted native command runner."""
         self._runner = runner
 

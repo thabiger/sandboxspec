@@ -7,8 +7,9 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, recovery
+from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.domain import plan as plan_model
-from sandboxspec.domain.project import Receipt
+from sandboxspec.services.receipts import BackupReceiptUpdate, ReceiptService
 
 logger = logging.getLogger(__name__)
 
@@ -69,19 +70,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         project_root=context.project_root,
         confirmed=True,
     )
-    base_receipt = context.receipt if context.receipt is not None else Receipt.from_dict({})
-    updates: dict[str, object] = {
-        "last_backup": {
-            "backup_id": result.backup_id,
-            "created_at": result.manifest["created_at"],
-            "path": str(result.directory),
-            "complete": True,
-            "workspace_backup": result.manifest.get("workspace_backup", "guest-archive"),
-        }
-    }
-    if "project" not in base_receipt:
-        updates["project"] = name
-    context.state.write_receipt(name, base_receipt.with_updates(**updates))
+    ReceiptService(context.state, ConfigFileHasher()).record_backup(
+        context,
+        update=BackupReceiptUpdate(
+            backup_id=result.backup_id,
+            created_at=result.manifest["created_at"],
+            directory=str(result.directory),
+            workspace_backup=result.manifest.get("workspace_backup", "guest-archive"),
+        ),
+    )
     logger.info("backup command completed: project=%s backup_id=%s", name, result.backup_id)
     print(f"\nBackup complete: {result.backup_id}")
     print(f"Directory: {result.directory}")

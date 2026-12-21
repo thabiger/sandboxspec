@@ -69,7 +69,7 @@ def test_domain_settings_is_pure_and_adapter_has_no_config_or_shim_import() -> N
     adapter_imports = _imports(root / "adapters" / "sbx_settings.py")
     assert "sandboxspec.config" not in adapter_imports
     assert "sandboxspec.settings" not in adapter_imports
-    assert "sandboxspec.adapters.native_runner" in adapter_imports
+    assert "sandboxspec.services.ports" in adapter_imports
     assert "sandboxspec.domain.settings" in adapter_imports
 
 

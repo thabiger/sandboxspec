@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.domain.errors import (
     BackupError,
     CapabilityError,
@@ -29,7 +28,7 @@ from sandboxspec.domain.templates import (
     GuestInfo,
     guest_argv,
 )
-from sandboxspec.services.ports import GuestGateway
+from sandboxspec.services.ports import CommandRunner, GuestGateway
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +121,7 @@ def _merge_existing_config(
 class SbxGuestGateway(GuestGateway):
     """Native guest probing, execution, OpenCode, session and archive gateway."""
 
-    def __init__(self, runner: Runner) -> None:
+    def __init__(self, runner: CommandRunner) -> None:
         """Bind the gateway to a trusted native command runner."""
         self._runner = runner
 

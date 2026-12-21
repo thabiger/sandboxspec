@@ -9,21 +9,24 @@ from pathlib import Path
 
 from sandboxspec import cli, recovery
 from sandboxspec import project as project_model
+from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
-from sandboxspec.adapters.state_store import BackupIndex, StateStore
+from sandboxspec.adapters.state_store import BackupIndex
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.environment import assert_project_identity
 from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
-from sandboxspec.domain.project import BackupIndexEntry, Receipt
+from sandboxspec.domain.project import BackupIndexEntry
 from sandboxspec.services.guest_bootstrap import GuestBootstrapService
 from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
+from sandboxspec.services.ports import StateRepository
+from sandboxspec.services.receipts import ReceiptService, RestoreReceiptRequest
 
 logger = logging.getLogger(__name__)
 
 
-def _backup_entry(state: StateStore, backup_id: str) -> BackupIndexEntry:
+def _backup_entry(state: StateRepository, backup_id: str) -> BackupIndexEntry:
     entry = BackupIndex(state).find(backup_id)
     if entry is not None:
         return entry
@@ -161,30 +164,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             Path(entry.path) / "sessions" if manifest.get("sessions", {}).get("count") else None,
         )
         warnings = [*target_context.warnings, *creation_warnings, *inspection_warnings]
-        receipt = Receipt(
-            schema_version=1,
-            project=target_project_name,
-            status="restored-unverified",
-            updated_at=target_context.state.now(),
-            security_mode=target_context.mode,
-            workspace=project_model._workspace_contract(target_context),
-            source=project_model.project_source(target_context),
-            config_hashes=project_model.config_hashes(target_context),
-            kits=tuple(project_model._receipt_kits(target_context)),
-            accepted_warnings=tuple(project_model._receipt_warnings(warnings)),
-            sandbox={"name": target_project_name, "id": info.id},
-            restore={
-                "backup_id": args.backup,
-                "source_project": manifest.get("project"),
-                "archive_sha256": manifest.get("archive", {}).get("sha256"),
-                "session_count": manifest.get("sessions", {}).get("count"),
-            },
-            notes=(
-                "Application tests and GUI checks remain required before declaring "
-                "recovery verified.",
+        ReceiptService(target_context.state, ConfigFileHasher()).write_restored(
+            target_context,
+            request=RestoreReceiptRequest(
+                sandbox_id=info.id,
+                backup_id=args.backup,
+                manifest=manifest,
+                warnings=tuple(warnings),
             ),
         )
-        target_context.state.write_receipt(target_project_name, receipt)
         target_context.state.journal(
             "restore.complete",
             {"project": target_project_name, "backup_id": args.backup, "sandbox_id": info.id},

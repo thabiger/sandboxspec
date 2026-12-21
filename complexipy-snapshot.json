@@ -15,7 +15,7 @@
     "functions": [
       {
         "name": "main",
-        "complexity": 14
+        "complexity": 13
       }
     ]
   },

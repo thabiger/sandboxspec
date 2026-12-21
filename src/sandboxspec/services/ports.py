@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, override, runtime_checkable
 
-from sandboxspec.domain.catalog import PlatformSpec, ProfileSpec
+from sandboxspec.domain.catalog import PlatformSpec, ProfileSpec, SecretCatalog
 from sandboxspec.domain.environment import GuardrailFinding, NativeEnvFile, SandboxInfo
 from sandboxspec.domain.network import NativeRule, PolicyCheck, PolicyOperation
 from sandboxspec.domain.project import (
@@ -29,9 +29,107 @@ from sandboxspec.domain.templates import (
     BootstrapResult,
     GuestCommandResult,
     GuestInfo,
+    TemplateCatalog,
 )
 
 Clock = Callable[[], datetime]
+
+
+@runtime_checkable
+class CommandResultView(Protocol):
+    """Read-only command result fields required by native adapters."""
+
+    @property
+    def argv(self) -> tuple[str, ...]:
+        """Return the executed argv vector."""
+
+    @property
+    def returncode(self) -> int:
+        """Return the native process exit status."""
+
+    @property
+    def stdout(self) -> str:
+        """Return captured standard output."""
+
+    @property
+    def stderr(self) -> str:
+        """Return captured standard error."""
+
+    @property
+    def duration_seconds(self) -> float:
+        """Return the elapsed command duration in seconds."""
+
+
+class _CommandRunnerBase(Protocol):
+    """Base argv runner contract shared by the runtime command runner port."""
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float | None = None,
+        check: bool = True,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResultView:
+        """Execute a trusted argv vector and return the captured result."""
+
+
+@runtime_checkable
+class CommandRunner(_CommandRunnerBase, Protocol):
+    """Argv-only native command runner port used by services and adapters."""
+
+    @override
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float | None = None,
+        check: bool = True,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+        input_text: str | None = None,
+    ) -> CommandResultView:
+        """Execute a trusted argv vector and return the captured result."""
+
+    def run_interactive(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | Path | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> int:
+        """Run an interactive native approval command and return its exit code."""
+
+
+NativeRunner = CommandRunner
+
+
+@runtime_checkable
+class FileHasher(Protocol):
+    """Digest helper for trusted project configuration inputs."""
+
+    def file_sha256(self, path: str | Path) -> str:
+        """Return the SHA-256 digest of a trusted file."""
+
+    def file_sha256_str(self, text: str) -> str:
+        """Return the SHA-256 digest of a UTF-8 text value."""
+
+
+ProjectFileHasher = FileHasher
+
+
+@runtime_checkable
+class EnvironmentCompositionLoader(Protocol):
+    """Load ordered native environment layers for a project."""
+
+    def load_composition(
+        self,
+        project: ProjectSpec,
+        *,
+        project_root: str | Path | None = None,
+    ) -> builtins.list[NativeEnvFile]:
+        """Load ordered project environment layers."""
 
 
 @runtime_checkable
@@ -117,6 +215,24 @@ class ProfileCatalog(Protocol):
 
 
 @runtime_checkable
+class ProjectCatalog(ProfileCatalog, TemplateCatalog, Protocol):
+    """Platform, project, profile, template and secret catalog lookup port."""
+
+    def platform(self) -> PlatformSpec:
+        """Load and validate the effective platform baseline specification."""
+
+    def project(
+        self,
+        name: str | None = None,
+        project_root: str | Path | None = None,
+    ) -> ProjectSpec:
+        """Load and validate a legacy or project-owned project composition."""
+
+    def secrets_catalog(self) -> SecretCatalog:
+        """Load and validate typed secret catalog metadata without values."""
+
+
+@runtime_checkable
 class CatalogReferenceResolver(Protocol):
     """Resolve catalog or project-local file references without path escapes."""
 
@@ -143,10 +259,10 @@ class OpenCodeStore(Protocol):
         inference_mode: str,
         project_root: str | Path | None = None,
         variables: Mapping[str, str] | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Compose and validate native OpenCode JSON files."""
 
-    def write_composed_config(self, path: str | Path, composed: Mapping[str, Any]) -> Path:
+    def write_composed_config(self, path: str | Path, composed: Mapping[str, object]) -> Path:
         """Write a private composed OpenCode JSON file."""
 
 

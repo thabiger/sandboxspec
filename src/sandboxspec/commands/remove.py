@@ -7,12 +7,12 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, recovery
+from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
-from sandboxspec.adapters.state_store import utc_now
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.environment import assert_project_identity
 from sandboxspec.domain.errors import BackupError, ConflictError, SecurityBlock
-from sandboxspec.domain.project import Receipt
+from sandboxspec.services.receipts import ReceiptService
 
 logger = logging.getLogger(__name__)
 
@@ -90,13 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         typed_value=f"{name}:{info.id}",
     )
     environment_gateway.remove_environment(context.files, name, confirmed=True)
-    base_receipt = context.receipt if context.receipt is not None else Receipt.from_dict({})
-    receipt = base_receipt.with_updates(
-        status="removed",
-        removed_at=utc_now(context.state.clock),
-        sandbox={"name": name, "id": info.id},
-    )
-    context.state.write_receipt(name, receipt)
+    ReceiptService(context.state, ConfigFileHasher()).write_removed(context, sandbox_id=info.id)
     context.state.journal("remove.complete", {"project": name, "sandbox_id": info.id})
     logger.info("removed project sandbox: project=%s sandbox_id=%s", name, info.id)
     print(f"\nRemoved {name}. Backups and audit evidence were retained.")

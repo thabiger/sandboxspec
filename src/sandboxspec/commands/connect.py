@@ -14,11 +14,12 @@ from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.environment import assert_project_identity
 from sandboxspec.domain.errors import ConflictError
 from sandboxspec.domain.security import check_platform_assertions, raise_for_issues
+from sandboxspec.services.ports import CommandRunner
 
 logger = logging.getLogger(__name__)
 
 
-def _check_ssh(name: str, runner: cli.Runner) -> list[str]:
+def _check_ssh(name: str, runner: CommandRunner) -> list[str]:
     result = runner.run(["ssh", "-G", f"{name}.sbx"], check=False)
     if result.returncode != 0:
         return ["`ssh -G` failed; run `sbx setup ssh` and retry"]

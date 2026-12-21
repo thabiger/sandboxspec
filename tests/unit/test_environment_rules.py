@@ -121,7 +121,6 @@ def test_domain_environment_is_pure_and_adapter_avoids_config_and_shim() -> None
     }
     assert adapter_sandbox_imports <= {
         "sandboxspec.adapters.config_files",
-        "sandboxspec.adapters.native_runner",
         "sandboxspec.domain.environment",
         "sandboxspec.domain.errors",
         "sandboxspec.domain.guardrails",

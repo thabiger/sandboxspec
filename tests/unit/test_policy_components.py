@@ -946,9 +946,10 @@ def test_domain_and_service_layers_are_pure_and_use_only_ports() -> None:
     }
     assert sandbox_adapter_imports
     assert sandbox_adapter_imports <= {
-        "sandboxspec.adapters.native_runner",
         "sandboxspec.domain.errors",
         "sandboxspec.domain.network",
+        "sandboxspec.domain.secrets",
+        "sandboxspec.services.ports",
     }
     assert "sandboxspec.config" not in adapter_imports
     assert "sandboxspec.policy" not in adapter_imports

@@ -59,6 +59,77 @@ def inference_endpoint_destination(
     return values.inference_endpoint_destination(endpoint, where, parse_url=urlparse)
 
 
+def normalize_inference_endpoint(
+    endpoint: str,
+    where: str = "project.inference.local.endpoint",
+) -> tuple[str, str]:
+    """Validate and normalize a local inference endpoint for a project."""
+    return values.normalize_inference_endpoint(
+        endpoint,
+        where,
+        parse_url=urlparse,
+    )
+
+
+def normalize_local_endpoint(endpoint: str) -> tuple[str, str]:
+    """Validate and normalize the declared project local inference endpoint."""
+    return normalize_inference_endpoint(endpoint, "project.inference.local.endpoint")
+
+
+@dataclass(frozen=True)
+class ProjectSource:
+    """Typed provenance of a project-owned or legacy configuration."""
+
+    layout: str
+    project_root: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the legacy receipt source mapping."""
+        return {"layout": self.layout, "project_root": self.project_root}
+
+
+def resolve_project_source(
+    catalog_root: str | Path,
+    project_root: str | Path | None,
+) -> ProjectSource:
+    """Return typed provenance for the project-owned or legacy configuration."""
+    root = Path(project_root) if project_root is not None else Path(catalog_root)
+    return ProjectSource(
+        layout="workspace" if project_root is not None else "legacy",
+        project_root=str(root.resolve()),
+    )
+
+
+def project_source_for(
+    catalog_root: str | Path,
+    project_root: str | Path | None,
+) -> ProjectSource:
+    """Return typed provenance for the project-owned or legacy configuration."""
+    return resolve_project_source(catalog_root, project_root)
+
+
+@dataclass(frozen=True)
+class WorkspaceReceipt:
+    """Typed workspace mount and directory pair recorded in receipts."""
+
+    mount: str
+    directory: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the legacy receipt workspace mapping."""
+        return {"mount": self.mount, "directory": self.directory}
+
+
+def workspace_contract_record(workspace: WorkspaceContract) -> dict[str, str]:
+    """Return the legacy receipt workspace mapping for a validated contract."""
+    return {"mount": workspace.mount, "directory": workspace.directory}
+
+
+def receipt_workspace(workspace: WorkspaceContract) -> WorkspaceReceipt:
+    """Return the receipt workspace projection for a validated contract."""
+    return WorkspaceReceipt(mount=workspace.mount, directory=workspace.directory)
+
+
 @dataclass(frozen=True)
 class WorkspaceGitSpec:
     """Validated Git bootstrap contract for a project workspace."""
@@ -705,6 +776,94 @@ class Receipt(Mapping[str, object]):
 
     def _signature(self) -> tuple[object, ...]:
         return *(getattr(self, name) for name in _RECEIPT_FIELD_ORDER), self.extra
+
+
+def receipt_sandbox_id(receipt: Receipt | None) -> str | None:
+    """Return the recorded sandbox ID from a typed receipt, if present."""
+    if not receipt:
+        return None
+    sandbox = cast("Mapping[str, object]", receipt.sandbox if "sandbox" in receipt else {})
+    value = sandbox.get("id")
+    return value if isinstance(value, str) else None
+
+
+def receipt_owned_rule_ids(receipt: Receipt | None) -> list[str]:
+    """Return recorded owned rule IDs from a typed receipt, if present."""
+    if not receipt:
+        return []
+    policy_block = cast("Mapping[str, object]", receipt.policy if "policy" in receipt else {})
+    owned = policy_block.get("owned_rule_ids", [])
+    if isinstance(owned, (list, tuple)):
+        return list(owned)
+    return cast("list[str]", owned)
+
+
+def receipt_config_hashes(receipt: Receipt | None) -> Mapping[str, object]:
+    """Return recorded configuration hashes from a typed receipt."""
+    if not receipt:
+        return {}
+    hashes = receipt.config_hashes if "config_hashes" in receipt else {}
+    return cast("Mapping[str, object]", hashes)
+
+
+def _inference_reason(receipt: Receipt | None, inference: InferenceSpec) -> str | None:
+    recorded = receipt.inference if receipt else None
+    if recorded == inference.to_dict():
+        return None
+    return "inference configuration changed; review policy and recreate if credential scope changed"
+
+
+def _connection_reason(receipt: Receipt | None, opencode: OpencodeSpec) -> str | None:
+    recorded = receipt.connection if receipt else None
+    expected = {
+        "strategy": opencode.connection,
+        "host_port": opencode.host_port,
+    }
+    if recorded == expected:
+        return None
+    return "OpenCode connection strategy or host port changed"
+
+
+def _workspace_reason(receipt: Receipt | None, workspace: WorkspaceContract) -> str | None:
+    if not receipt:
+        return None
+    expected = receipt_workspace(workspace).to_dict()
+    recorded = receipt.workspace
+    if recorded is None:
+        return (
+            "workspace mount contract changed (creation-time option)"
+            if expected["mount"] == "host"
+            else None
+        )
+    if recorded == expected:
+        return None
+    return "workspace mount contract changed (creation-time option)"
+
+
+def recreation_reasons(
+    *,
+    environment_hashes: Mapping[str, str],
+    receipt: Receipt | None,
+    inference: InferenceSpec,
+    opencode: OpencodeSpec,
+    workspace: WorkspaceContract,
+) -> list[str]:
+    """Return reasons the project requires recreation or migration."""
+    reasons: list[str] = []
+    if receipt_config_hashes(receipt).get("environment") != environment_hashes:
+        reasons.append("native environment layers changed (creation-time options or ports)")
+    if not receipt:
+        reasons.append("no ownership receipt exists for this sandbox")
+    reasons.extend(
+        reason
+        for reason in (
+            _inference_reason(receipt, inference),
+            _connection_reason(receipt, opencode),
+            _workspace_reason(receipt, workspace),
+        )
+        if reason is not None
+    )
+    return reasons
 
 
 @dataclass(frozen=True, eq=False)

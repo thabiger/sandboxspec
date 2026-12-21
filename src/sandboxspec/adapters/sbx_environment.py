@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any, cast, override
 
 from sandboxspec.adapters.config_files import file_sha256, load_yaml
-from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.domain.environment import (
     NativeEnvFile,
     SandboxInfo,
@@ -31,7 +30,11 @@ from sandboxspec.domain.errors import (
 from sandboxspec.domain.guardrails import GuardrailFinding, validate_mode
 from sandboxspec.domain.project import ProjectSpec, WorkspaceContract
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.services.ports import CatalogReferenceResolver, NativeEnvironmentGateway
+from sandboxspec.services.ports import (
+    CatalogReferenceResolver,
+    CommandRunner,
+    NativeEnvironmentGateway,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,14 +78,14 @@ class SbxEnvironmentGateway(NativeEnvironmentGateway):
 
     def __init__(
         self,
-        runner: Runner | None = None,
+        runner: CommandRunner | None = None,
         catalog: CatalogReferenceResolver | None = None,
     ) -> None:
         """Bind the gateway to a trusted runner and optional reference resolver."""
         self._runner = runner
         self._catalog = catalog
 
-    def _require_runner(self) -> Runner:
+    def _require_runner(self) -> CommandRunner:
         if self._runner is None:
             raise CapabilityError("native environment gateway requires a command runner")
         return self._runner

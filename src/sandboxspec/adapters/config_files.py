@@ -201,3 +201,15 @@ def file_sha256(path: str | Path) -> str:
 def file_sha256_str(text: str) -> str:
     """Return the SHA-256 digest of a text value."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class ConfigFileHasher:
+    """Digest helper implementing the project configuration hashing port."""
+
+    def file_sha256(self, path: str | Path) -> str:
+        """Return the SHA-256 digest of a trusted configuration file."""
+        return file_sha256(path)
+
+    def file_sha256_str(self, text: str) -> str:
+        """Return the SHA-256 digest of a UTF-8 configuration text value."""
+        return file_sha256_str(text)

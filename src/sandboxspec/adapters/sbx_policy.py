@@ -10,7 +10,6 @@ import json
 from collections.abc import Mapping
 from typing import cast
 
-from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.domain.errors import CapabilityError
 from sandboxspec.domain.network import (
     NativeRule,
@@ -18,6 +17,8 @@ from sandboxspec.domain.network import (
     PolicyOperation,
     RuleDecision,
 )
+from sandboxspec.domain.secrets import redact_text
+from sandboxspec.services.ports import CommandRunner
 
 
 def _parse_rules_payload(stdout: str) -> list[object]:
@@ -91,7 +92,7 @@ def _parse_rule(item: dict[str, object]) -> NativeRule:
 class SbxPolicyGateway:
     """Native policy listing, command execution and decision gateway for one runner."""
 
-    def __init__(self, runner: Runner) -> None:
+    def __init__(self, runner: CommandRunner) -> None:
         """Bind the gateway to a trusted native command runner."""
         self._runner = runner
 
@@ -117,7 +118,7 @@ class SbxPolicyGateway:
         argv.append(target)
         result = self._runner.run(argv, check=False)
         if not result.stdout.strip():
-            raise CapabilityError(f"policy check failed for {target}: {result.redacted_stderr()}")
+            raise CapabilityError(f"policy check failed for {target}: {redact_text(result.stderr)}")
         try:
             payload: object = json.loads(result.stdout)
         except json.JSONDecodeError as exc:

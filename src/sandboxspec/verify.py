@@ -6,10 +6,9 @@ import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any
 
-from sandboxspec import project as project_model
-from sandboxspec.adapters.native_runner import Runner
+from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
@@ -20,9 +19,24 @@ from sandboxspec.domain import security as security_domain
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.errors import AppError
 from sandboxspec.domain.opencode import managed_config_matches
-from sandboxspec.domain.project import ProjectSpec, Receipt
+from sandboxspec.domain.project import (
+    ProjectSpec,
+    Receipt,
+    receipt_config_hashes,
+    receipt_owned_rule_ids,
+    receipt_sandbox_id,
+    workspace_contract_record,
+)
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
+from sandboxspec.services.ports import CommandRunner
+from sandboxspec.services.project_context import (
+    ProjectContext,
+    config_hashes,
+    policy_plan,
+    project_source,
+)
+from sandboxspec.services.receipts import safe_receipt_value
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +53,6 @@ def _receipt_mode(receipt: Receipt) -> str | None:
     if "security_mode" in receipt:
         return receipt.security_mode
     return "enforced"
-
-
-def _receipt_hashes(receipt: Receipt) -> Mapping[str, object]:
-    recorded = receipt.config_hashes if "config_hashes" in receipt else {}
-    return cast("Mapping[str, object]", recorded)
 
 
 @dataclass
@@ -73,7 +82,9 @@ class VerifyReport:
         return any(check.status == "FAIL" for check in self.checks)
 
 
-def _read_guest_config(runner: Runner, sandbox: str) -> tuple[dict[str, Any] | None, str | None]:
+def _read_guest_config(
+    runner: CommandRunner, sandbox: str
+) -> tuple[dict[str, Any] | None, str | None]:
     result = SbxGuestGateway(runner).read_opencode_config(sandbox)
     if result.returncode != 0:
         return None, "guest config unreadable or sandbox stopped"
@@ -86,7 +97,7 @@ def _read_guest_config(runner: Runner, sandbox: str) -> tuple[dict[str, Any] | N
     return payload, None
 
 
-def _secret_warnings(runner: Runner, project: ProjectSpec) -> list[str]:
+def _secret_warnings(runner: CommandRunner, project: ProjectSpec) -> list[str]:
     if project.inference.mode != "local-only":
         return []
     result = runner.run(["sbx", "secret", "ls", "--json"], check=False)
@@ -110,7 +121,7 @@ def _secret_warnings(runner: Runner, project: ProjectSpec) -> list[str]:
     return warnings
 
 
-def verify_project(context: project_model.ProjectContext) -> VerifyReport:
+def verify_project(context: ProjectContext) -> VerifyReport:
     """Run all read-only project verification checks.
 
     The report covers native identity and the mountless or host workspace
@@ -140,7 +151,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         inspection_warnings = environment_domain.assert_project_identity(
             sandbox,
             context.project,
-            expected_id=project_model.receipt_sandbox_id(context.receipt),
+            expected_id=receipt_sandbox_id(context.receipt),
             mode=context.mode,
         )
         for finding in inspection_warnings:
@@ -192,7 +203,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     try:
         policy_service = PolicyReconciliationService(SbxPolicyGateway(context.runner))
         native = policy_service.load_native_rules()
-        planned = project_model.policy_plan(context, native)
+        planned = policy_plan(context, native)
         if planned.conflicts:
             report.add("network policy", "FAIL", "; ".join(planned.conflicts))
         elif planned.unmanaged:
@@ -230,7 +241,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
         expected_owned = network_domain.matching_owned_rule_ids(
             native, context.composed, context.project.name
         )
-        receipt_owned = set(project_model.receipt_owned_rule_ids(context.receipt))
+        receipt_owned = set(receipt_owned_rule_ids(context.receipt))
         missing_owned = [rule_id for rule_id in expected_owned if rule_id not in receipt_owned]
         if missing_owned:
             report.add(
@@ -253,7 +264,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     else:
         receipt = context.receipt
         recorded_source = receipt.source
-        current_source = project_model.project_source(context)
+        current_source = project_source(context)
         if recorded_source is None:
             report.add("project provenance", "SKIP", "receipt predates project provenance tracking")
         elif recorded_source != current_source:
@@ -279,10 +290,7 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
             )
         else:
             report.add("security mode", "PASS", f"receipt matches guardrail mode {context.mode}")
-        current_workspace = {
-            "mount": context.project.workspace.mount,
-            "directory": context.project.workspace.directory,
-        }
+        current_workspace = workspace_contract_record(context.project.workspace)
         receipt_workspace = receipt.workspace
         if receipt_workspace is None:
             if current_workspace["mount"] == "host":
@@ -316,13 +324,13 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
                 "SKIP",
                 "receipt predates kit tracking; environment file hash still applies",
             )
-        elif _plain(receipt_kits) != project_model._receipt_safe(declared):
+        elif _plain(receipt_kits) != safe_receipt_value(declared):
             report.add("declared kits", "FAIL", "declared kits differ from the receipt")
         else:
             rendered = json.dumps(declared, sort_keys=True) if declared else "none"
             report.add("declared kits", "PASS", redact_text(rendered))
-        hashes = _receipt_hashes(receipt)
-        current_hashes = project_model.config_hashes(context)
+        hashes = receipt_config_hashes(receipt)
+        current_hashes = config_hashes(context, ConfigFileHasher())
         if hashes.get("project") != current_hashes["project"]:
             report.add("configuration drift", "FAIL", "project composition file hash changed")
         elif hashes.get("environment") != current_hashes["environment"]:

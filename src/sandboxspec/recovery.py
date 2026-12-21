@@ -14,12 +14,10 @@ from typing import Any
 
 from sandboxspec import config
 from sandboxspec.adapters import catalog_repository, config_files
-from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.state_store import (
     BackupIndex,
-    StateStore,
     atomic_write_json,
     format_backup_timestamp,
     validate_backup_id,
@@ -33,7 +31,7 @@ from sandboxspec.domain.environment import (
 from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
 from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.services.ports import Clock
+from sandboxspec.services.ports import Clock, CommandRunner, StateRepository
 
 BACKUP_SCHEMA = 1
 MIN_STAGING_FREE_GIB = 2
@@ -100,9 +98,9 @@ def _disk_free_gib(path: Path) -> float:
 
 
 def plan_backup(
-    runner: Runner,
+    runner: CommandRunner,
     *,
-    state: StateStore,
+    state: StateRepository,
     project: ProjectSpec,
     backup_id: str | None = None,
 ) -> BackupPlan:
@@ -236,9 +234,9 @@ def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tar
 
 
 def create_backup(
-    runner: Runner,
+    runner: CommandRunner,
     *,
-    state: StateStore,
+    state: StateRepository,
     project: ProjectSpec,
     files: Sequence[NativeEnvFile],
     platform: PlatformSpec,
@@ -477,6 +475,6 @@ def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dic
     return manifest
 
 
-def latest_backup_for_project(state: StateStore, project: str) -> BackupIndexEntry | None:
+def latest_backup_for_project(state: StateRepository, project: str) -> BackupIndexEntry | None:
     """Return the newest complete backup index entry."""
     return BackupIndex(state).latest(project)
