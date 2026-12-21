@@ -14,11 +14,11 @@ from typing import Any
 import pytest
 
 from sandboxspec import bootstrap, cli, config, recovery, state
-from sandboxspec import runner as runner_module
 from sandboxspec import verify as verify_service
+from sandboxspec.adapters import native_runner
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.commands import discover as discover_command
 from sandboxspec.commands import verify as verify_command
-from sandboxspec.runner import Runner
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner
 
@@ -170,7 +170,7 @@ def test_runner_timeout_policy_and_interactive_no_timeout(
         captured.append(dict(kwargs))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(runner_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(native_runner.subprocess, "run", fake_run)
     runner = Runner(path_env=str(tmp_path), env={"PATH": str(tmp_path)}, timeout=7.5)
     runner.run(["sbx", "ls"])
     runner.run(["sbx", "ls"], timeout=60)

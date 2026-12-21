@@ -14,6 +14,7 @@ from typing import Any
 
 from sandboxspec import config, opencode
 from sandboxspec.adapters import catalog_repository, config_files
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.state_store import (
     BackupIndex,
     StateStore,
@@ -32,7 +33,6 @@ from sandboxspec.environment import (
     inspect_sandbox,
 )
 from sandboxspec.guest import run_guest
-from sandboxspec.runner import Runner
 from sandboxspec.services.ports import Clock
 
 BACKUP_SCHEMA = 1

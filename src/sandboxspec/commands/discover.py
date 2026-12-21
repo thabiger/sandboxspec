@@ -9,10 +9,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from sandboxspec import cli
+from sandboxspec.adapters.native_runner import CommandResult, Runner, display_argv
 from sandboxspec.adapters.state_store import StateStore, utc_now
 from sandboxspec.domain.errors import CapabilityError
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.runner import CommandResult, Runner, display_argv
 
 logger = logging.getLogger(__name__)
 

@@ -16,12 +16,12 @@ from typing import Any, cast
 
 from sandboxspec import config
 from sandboxspec.adapters.catalog_repository import CatalogRepository
+from sandboxspec.adapters.native_runner import Runner, display_argv
 from sandboxspec.domain import values
 from sandboxspec.domain import variables as variable_resolver
 from sandboxspec.domain.catalog import ProfileRuleSpec, ProfileSpec
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.runner import Runner, display_argv
 
 logger = logging.getLogger(__name__)
 

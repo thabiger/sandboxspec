@@ -152,7 +152,7 @@ ban-relative-imports = "all"
 "src/sandboxspec/policy.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]
 "src/sandboxspec/project.py" = ["ANN401", "PLR0913", "PLR0915", "TRY301"]
 "src/sandboxspec/recovery.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "S108", "TRY301"]
-"src/sandboxspec/runner.py" = ["PLR0913", "S603"]
+"src/sandboxspec/adapters/native_runner.py" = ["PLR0913", "S603"]
 "src/sandboxspec/scaffold.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "T201"]
 "src/sandboxspec/security.py" = ["C901", "PLR0912"]
 "src/sandboxspec/settings.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "S112"]
@@ -199,17 +199,15 @@ forbidden_modules = [
 ignore_imports = [
   "sandboxspec.app -> sandboxspec.cli",
   "sandboxspec.adapters.config_files -> yaml",
+  "sandboxspec.adapters.native_runner -> subprocess",
   "sandboxspec.cli -> sandboxspec.config",
-  "sandboxspec.cli -> sandboxspec.runner",
   "sandboxspec.commands.backup -> sandboxspec.cli",
   "sandboxspec.commands.backup -> sandboxspec.recovery",
   "sandboxspec.commands.config -> sandboxspec.config",
   "sandboxspec.commands.connect -> sandboxspec.guest",
-  "sandboxspec.commands.discover -> sandboxspec.runner",
   "sandboxspec.commands.init -> sandboxspec.scaffold",
   "sandboxspec.commands.platform -> sandboxspec.config",
   "sandboxspec.commands.platform -> sandboxspec.policy",
-  "sandboxspec.commands.platform -> sandboxspec.runner",
   "sandboxspec.commands.platform -> sandboxspec.security",
   "sandboxspec.commands.platform -> sandboxspec.settings",
   "sandboxspec.commands.provision -> sandboxspec.project",
@@ -217,26 +215,16 @@ ignore_imports = [
   "sandboxspec.commands.remove -> sandboxspec.recovery",
   "sandboxspec.commands.verify -> sandboxspec.verify",
   "sandboxspec.environment -> sandboxspec.config",
-  "sandboxspec.environment -> sandboxspec.runner",
   "sandboxspec.guest -> sandboxspec.config",
-  "sandboxspec.guest -> sandboxspec.runner",
   "sandboxspec.opencode -> sandboxspec.config",
-  "sandboxspec.opencode -> sandboxspec.runner",
   "sandboxspec.policy -> sandboxspec.config",
-  "sandboxspec.policy -> sandboxspec.runner",
   "sandboxspec.project -> sandboxspec.config",
-  "sandboxspec.project -> sandboxspec.runner",
   "sandboxspec.recovery -> sandboxspec.config",
   "sandboxspec.recovery -> sandboxspec.opencode",
-  "sandboxspec.recovery -> sandboxspec.runner",
-  "sandboxspec.runner -> subprocess",
   "sandboxspec.scaffold -> sandboxspec.cli",
   "sandboxspec.scaffold -> sandboxspec.config",
   "sandboxspec.scaffold -> sandboxspec.guest",
   "sandboxspec.scaffold -> yaml",
-  "sandboxspec.security -> sandboxspec.runner",
-  "sandboxspec.settings -> sandboxspec.runner",
-  "sandboxspec.verify -> sandboxspec.runner",
 ]
 
 [[tool.importlinter.contracts]]
@@ -256,39 +244,30 @@ ignore_imports = [
   # config.py's compatibility wrappers reach the file adapter through
   # the catalog adapter, which owns yaml loading while the baseline contracts migrate.
   "sandboxspec.adapters.config_files -> yaml",
+  "sandboxspec.adapters.native_runner -> subprocess",
   "sandboxspec.config -> sandboxspec.adapters.catalog_repository",
-  "sandboxspec.environment -> sandboxspec.runner",
   "sandboxspec.guest -> sandboxspec.config",
-  "sandboxspec.guest -> sandboxspec.runner",
   "sandboxspec.opencode -> sandboxspec.config",
   "sandboxspec.opencode -> sandboxspec.guest",
-  "sandboxspec.opencode -> sandboxspec.runner",
   "sandboxspec.policy -> sandboxspec.config",
-  "sandboxspec.policy -> sandboxspec.runner",
   "sandboxspec.project -> sandboxspec.config",
   "sandboxspec.project -> sandboxspec.environment",
   "sandboxspec.project -> sandboxspec.guest",
   "sandboxspec.project -> sandboxspec.opencode",
   "sandboxspec.project -> sandboxspec.policy",
-  "sandboxspec.project -> sandboxspec.runner",
   "sandboxspec.project -> sandboxspec.security",
   "sandboxspec.project -> sandboxspec.settings",
   "sandboxspec.recovery -> sandboxspec.config",
   "sandboxspec.recovery -> sandboxspec.environment",
   "sandboxspec.recovery -> sandboxspec.guest",
   "sandboxspec.recovery -> sandboxspec.opencode",
-  "sandboxspec.recovery -> sandboxspec.runner",
-  "sandboxspec.runner -> subprocess",
   "sandboxspec.security -> sandboxspec.policy",
-  "sandboxspec.security -> sandboxspec.runner",
   "sandboxspec.security -> sandboxspec.settings",
-  "sandboxspec.settings -> sandboxspec.runner",
   "sandboxspec.verify -> sandboxspec.environment",
   "sandboxspec.verify -> sandboxspec.guest",
   "sandboxspec.verify -> sandboxspec.opencode",
   "sandboxspec.verify -> sandboxspec.policy",
   "sandboxspec.verify -> sandboxspec.project",
-  "sandboxspec.verify -> sandboxspec.runner",
   "sandboxspec.verify -> sandboxspec.security",
   "sandboxspec.verify -> sandboxspec.settings",
 ]

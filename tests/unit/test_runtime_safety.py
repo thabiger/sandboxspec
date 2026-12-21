@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 
 from sandboxspec import opencode, policy
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.errors import CapabilityError, ConflictError, RuntimeFailure, SecurityBlock
 from sandboxspec.policy import ComposedRules, NetworkRule
-from sandboxspec.runner import Runner
 from tests.fake_runner import FakeRunner, native_rule, policy_payload, result
 
 

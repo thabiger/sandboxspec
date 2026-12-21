@@ -7,11 +7,11 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import cli, config, policy, security, settings
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError
-from sandboxspec.runner import Runner
 
 logger = logging.getLogger(__name__)
 

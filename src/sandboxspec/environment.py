@@ -12,6 +12,7 @@ from typing import Any
 
 from sandboxspec import config
 from sandboxspec.adapters import catalog_repository, config_files
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import (
     CapabilityError,
@@ -23,7 +24,6 @@ from sandboxspec.domain.errors import (
 from sandboxspec.domain.guardrails import GuardrailFinding, apply_findings, validate_mode
 from sandboxspec.domain.project import ProjectSpec, WorkspaceContract
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.runner import Runner
 
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 logger = logging.getLogger(__name__)

@@ -9,13 +9,13 @@ from pathlib import Path
 
 from sandboxspec import config
 from sandboxspec.adapters.catalog_repository import CatalogRepository
+from sandboxspec.adapters.native_runner import Runner, display_argv
 from sandboxspec.domain.catalog import (
     TemplateCheckSpec,
     TemplateRecipeSpec,
 )
 from sandboxspec.domain.errors import CapabilityError, ConfigError, SecurityBlock
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.runner import Runner, display_argv
 
 logger = logging.getLogger(__name__)
 

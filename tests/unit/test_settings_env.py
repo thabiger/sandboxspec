@@ -8,8 +8,8 @@ import pytest
 import yaml
 
 from sandboxspec import app, bootstrap, cli, config, state, tui
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.errors import ConfigError, SecurityBlock
-from sandboxspec.runner import Runner
 from tests.support import repository
 
 

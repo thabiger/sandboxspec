@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from sandboxspec import config, environment, guest, opencode, policy, security, settings
 from sandboxspec.adapters import catalog_repository, config_files
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain import values, variables
@@ -28,7 +29,6 @@ from sandboxspec.domain.guardrails import GuardrailFinding
 from sandboxspec.domain.project import ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.variables import ResolvedValue
-from sandboxspec.runner import Runner
 
 MIN_FREE_DISK_GIB = 5
 logger = logging.getLogger(__name__)

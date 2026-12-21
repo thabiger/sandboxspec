@@ -10,8 +10,8 @@ import pytest
 import yaml
 
 from sandboxspec import environment, guest, opencode, policy, scaffold, settings, variables
+from sandboxspec.adapters.native_runner import CommandResult
 from sandboxspec.errors import ConfigError, RuntimeFailure, SecurityBlock
-from sandboxspec.runner import CommandResult
 from tests.fake_runner import FakeRunner, result, settings_payload
 from tests.support import repository
 

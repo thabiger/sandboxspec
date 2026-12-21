@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 
 from sandboxspec import app, cli, config, opencode, recovery
+from sandboxspec.adapters.native_runner import CommandResult, Runner
 from sandboxspec.commands import discover as discover_command
 from sandboxspec.errors import AppError, CapabilityError
-from sandboxspec.runner import CommandResult, Runner
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, inspect_payload, result
 from tests.support import repository
@@ -176,7 +176,9 @@ def test_runner_logs_redacted_argv_without_secret(
     caplog.set_level(logging.INFO)
     completed = runner.run(["fake-tool", "--token", _SAMPLE_VALUE])
     messages = [
-        record.getMessage() for record in caplog.records if record.name == "sandboxspec.runner"
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "sandboxspec.adapters.native_runner"
     ]
     assert any("native command completed" in message for message in messages)
     assert all(_SAMPLE_VALUE not in message for message in messages)

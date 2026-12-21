@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from sandboxspec import bootstrap
+from sandboxspec.adapters.native_runner import Runner, display_argv, redact_text
 from sandboxspec.errors import CapabilityError, RuntimeFailure, SecurityBlock
-from sandboxspec.runner import Runner, display_argv, redact_text
 
 
 def _fake_tool(directory: Path, name: str, body: str) -> Path:

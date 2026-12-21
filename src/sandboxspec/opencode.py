@@ -10,11 +10,11 @@ from typing import Any
 
 from sandboxspec import config
 from sandboxspec.adapters import catalog_repository, config_files
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.domain import variables as variable_resolver
 from sandboxspec.domain.errors import CapabilityError, ConflictError, SecurityBlock
 from sandboxspec.domain.secrets import contains_token_shape, redact_text
 from sandboxspec.guest import GuestCommandResult, run_guest
-from sandboxspec.runner import Runner
 
 logger = logging.getLogger(__name__)
 

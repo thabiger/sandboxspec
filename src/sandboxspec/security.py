@@ -13,13 +13,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 from sandboxspec import policy
+from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.domain import values
 from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import SecurityBlock
 from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.secrets import contains_secret_shape, redact_text
 from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
-from sandboxspec.runner import Runner
 from sandboxspec.settings import SettingMeta, check_assertions
 
 _MANDATORY_SETTING_ASSERTIONS: dict[str, Any] = {

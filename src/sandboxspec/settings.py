@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from sandboxspec.adapters.native_runner import Runner, display_argv
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import (
     AppError,
@@ -22,7 +23,6 @@ from sandboxspec.domain.errors import (
     SecurityBlock,
 )
 from sandboxspec.domain.secrets import redact_text
-from sandboxspec.runner import Runner, display_argv
 
 TRUE_TEXT = "true"
 FALSE_TEXT = "false"
