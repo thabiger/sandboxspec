@@ -20,9 +20,13 @@ deny rules may use wildcards. `reason` is local review metadata and is not passe
 to the native command.
 
 - `base` grants nothing.
-- `local-llm` allows the exact inference endpoint only.
+- `local-llm` allows the exact resolved project `inference.local.endpoint`
+  destination only (catalog profile uses the built-in `SANDBOXSPEC_LOCAL_DESTINATION`
+  variable).
 - `local-only` denies hosted inference endpoints and is required for local-only
-  projects; an exact deny suppresses a matching profile allow in the plan.
+  projects; an exact deny suppresses a matching profile allow in the plan. A
+  local-only project whose resolved local endpoint targets a hosted inference host
+  is rejected by S11.
 - `python`, `golang`, `containers`, `os-packages`, `vscode`, `opencode`, `git`
   and `hosted-go` are candidate reviewed profiles. Endpoints change by version,
   region and CDN; verify them during live commissioning.

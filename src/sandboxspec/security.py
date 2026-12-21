@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sandboxspec import policy
+from sandboxspec import config, policy
 from sandboxspec.errors import SecurityBlock
 from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
 from sandboxspec.runner import Runner, redact_text
@@ -197,6 +197,23 @@ def check_local_only(
                         f"local-only project does not deny hosted inference target {target}",
                     )
                 )
+        local = inference.get("local")
+        if isinstance(local, dict) and isinstance(local.get("endpoint"), str):
+            destination = config.inference_endpoint_destination(
+                local["endpoint"],
+                "project.inference.local.endpoint",
+            )
+            destination_host, _ = _split_destination(destination)
+            for target in HOSTED_INFERENCE_TARGETS:
+                target_host, _ = _split_destination(target)
+                if destination_host == target_host:
+                    issues.append(
+                        SecurityIssue(
+                            "S11",
+                            f"local-only project local endpoint targets hosted inference host {destination_host}",
+                        )
+                    )
+                    break
         if project["secrets"]["references"]:
             if secrets_catalog is None:
                 issues.append(SecurityIssue("S11", "local-only project references secrets without a resolved catalog"))

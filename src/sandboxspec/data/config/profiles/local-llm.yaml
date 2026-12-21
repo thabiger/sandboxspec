@@ -1,10 +1,10 @@
 schema_version: 1
-description: Exact local inference endpoint only.
+description: Exact project local inference endpoint only.
 sbx:
   policy:
     allow:
       network:
-        - destination: 192.0.2.10:1234
-          reason: Local llama.cpp-compatible inference endpoint
+        - destination: "${SANDBOXSPEC_LOCAL_DESTINATION}"
+          reason: Local OpenAI-compatible inference endpoint
     deny:
       network: []

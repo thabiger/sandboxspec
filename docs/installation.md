@@ -42,23 +42,29 @@ repository checkout is required for normal use.
 
 ## User host configuration
 
-The shipped platform defaults are examples, including a documentation-only local
-inference endpoint (`192.0.2.10`). Seed user configuration before relying on local
-inference or host-specific settings:
+Seed user host configuration before applying host-specific baseline settings:
 
 ```bash
 sandboxspec config init
-sandboxspec config init --endpoint http://192.0.2.10:1234/v1
 sandboxspec config path
 ```
 
-This creates/updates files under `~/.config/sandboxspec/` (override the location
-with `SANDBOXSPEC_CONFIG` or `XDG_CONFIG_HOME`). The directory is also a user
-catalog overlay for custom templates, profiles, environment layers and OpenCode
+This creates `~/.config/sandboxspec/platform.yaml` (override the location with
+`SANDBOXSPEC_CONFIG` or `XDG_CONFIG_HOME`). The directory is also a user catalog
+overlay for custom templates, profiles, environment layers and OpenCode
 fragments; a user file with the same name replaces the shipped file entirely,
 while project `.sandbox/` files remain confined to the project. Runtime state
 defaults to `~/.local/state/sandboxspec` and can be overridden with
 `SANDBOXSPEC_STATE`.
+
+Local inference is a project setting. `sandboxspec init` defaults to a local
+endpoint at `http://127.0.0.1:11434/v1` (Ollama's OpenAI-compatible API) and
+writes it into `.sandbox/sandbox.yaml`. Override with
+`sandboxspec init --endpoint <url>` or use a project sbxenv variable such as
+`--endpoint '${OLLAMA_ENDPOINT}'` with `OLLAMA_ENDPOINT` defined in the project
+`.sbxenv.yaml` `env:` layer. Inside the guest, `localhost`/`127.0.0.1` is the
+guest loopback, not the macOS host; point the endpoint at an address reachable
+from the guest when Ollama runs on the host.
 
 ## Quick start
 

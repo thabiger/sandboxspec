@@ -12,10 +12,11 @@ from typing import Any
 
 import yaml
 
-from sandboxspec import cli, config, guest, tui
+from sandboxspec import cli, config, guest, tui, variables
 from sandboxspec.errors import Cancelled, ConfigError, ConflictError
 
-_MANDATORY_PROFILES = ("local-llm", "local-only")
+_LOCAL_DEFAULT_PROFILES = ("local-llm", "local-only")
+DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1"
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class ScaffoldResult:
     manifest: Path
     environment_file: Path
     workspace_mount: str = "none"
+    inference_mode: str = "local-only"
+    local_endpoint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,7 @@ class _InitSelection:
     profiles: tuple[str, ...]
     connection: str
     host_workspace: bool
+    inference_mode: str = "local-only"
 
 
 def derive_project_name(directory: str | Path) -> str:
@@ -174,8 +178,8 @@ def format_profile_list(catalog_root: str | Path, project_root: str | Path | Non
         prefix = f"  {entry.name:<12} [{entry.source}]"
         if entry.replaces:
             prefix += f" (replaces {entry.replaces})"
-        if entry.name in _MANDATORY_PROFILES:
-            prefix += " (mandatory)"
+        if entry.name in _LOCAL_DEFAULT_PROFILES:
+            prefix += " (default for local inference)"
         try:
             description = config.load_profile(catalog, entry.name, project_root=root).get("description", "")
         except ConfigError as exc:
@@ -192,23 +196,31 @@ def starter_profiles(
     project_root: str | Path | None = None,
     extra_profiles: Sequence[str] = (),
     excluded_profiles: Sequence[str] = (),
+    inference_mode: str = "local-only",
 ) -> list[str]:
-    """Return the reviewed local-only profile set for a starter template."""
+    """Return the reviewed starter profile set for a template and inference mode."""
     root = Path(catalog_root)
+    if inference_mode not in {"local-only", "hosted"}:
+        raise ConfigError("inference mode must be local-only or hosted")
     chain = guest.resolve_template(root, template_name, project_root=project_root)
     profiles = list(chain.recommended_profiles)
+    excluded = set(excluded_profiles)
     for name in excluded_profiles:
-        if name in _MANDATORY_PROFILES:
-            raise ConfigError(f"profile {name!r} is mandatory for local-only starter projects")
-        if name not in profiles:
+        if name not in profiles and name not in _LOCAL_DEFAULT_PROFILES:
             raise ConfigError(f"profile {name!r} is not recommended by template {template_name!r}")
         profiles = [item for item in profiles if item != name]
     for name in extra_profiles:
         if name not in profiles:
             profiles.append(name)
-    for required in _MANDATORY_PROFILES:
-        if required not in profiles:
-            profiles.append(required)
+    if inference_mode == "local-only":
+        for name in _LOCAL_DEFAULT_PROFILES:
+            if name not in excluded and name not in profiles:
+                profiles.append(name)
+    if inference_mode == "local-only" and "local-only" not in profiles:
+        raise ConfigError(
+            "local-only inference requires the 'local-only' profile; "
+            "use --inference hosted for external providers"
+        )
     for name in profiles:
         config.resolve_named_config(root, "profiles", name, project_root=project_root)
     return profiles
@@ -219,18 +231,23 @@ def validate_starter_profiles(
     profiles: Sequence[str],
     *,
     project_root: str | Path | None = None,
+    inference_mode: str = "local-only",
 ) -> list[str]:
-    """Validate an explicit starter profile selection for local-only projects."""
+    """Validate an explicit starter profile selection for the chosen inference mode."""
     root = Path(catalog_root)
+    if inference_mode not in {"local-only", "hosted"}:
+        raise ConfigError("inference mode must be local-only or hosted")
     ordered: list[str] = []
     for name in profiles:
         if name not in ordered:
             ordered.append(name)
     if not ordered:
         raise ConfigError("starter profile selection may not be empty")
-    for required in _MANDATORY_PROFILES:
-        if required not in ordered:
-            raise ConfigError(f"profile {required!r} is mandatory for local-only starter projects")
+    if inference_mode == "local-only" and "local-only" not in ordered:
+        raise ConfigError(
+            "local-only inference requires the 'local-only' profile; "
+            "use --inference hosted for external providers"
+        )
     for name in ordered:
         config.resolve_named_config(root, "profiles", name, project_root=project_root)
     return ordered
@@ -245,15 +262,59 @@ def starter_manifest(
     host_workspace: bool = False,
     project_root: str | Path | None = None,
     profiles: Sequence[str] | None = None,
+    inference_mode: str = "local-only",
+    local_endpoint: str | None = None,
 ) -> dict[str, Any]:
     """Build the project-owned composition manifest for a starter."""
     if connection not in {"desktop-ssh", "managed-server"}:
         raise ConfigError("connection must be desktop-ssh or managed-server")
+    if inference_mode not in {"local-only", "hosted"}:
+        raise ConfigError("inference mode must be local-only or hosted")
     root = Path(catalog_root)
     if profiles is None:
-        selected_profiles = starter_profiles(root, template, project_root=project_root)
+        selected_profiles = starter_profiles(
+            root,
+            template,
+            project_root=project_root,
+            inference_mode=inference_mode,
+        )
     else:
-        selected_profiles = validate_starter_profiles(root, profiles, project_root=project_root)
+        selected_profiles = validate_starter_profiles(
+            root,
+            profiles,
+            project_root=project_root,
+            inference_mode=inference_mode,
+        )
+    if (
+        inference_mode == "hosted"
+        and "local-llm" in selected_profiles
+        and local_endpoint is None
+    ):
+        raise ConfigError("profile 'local-llm' requires --endpoint in hosted mode")
+    if inference_mode == "local-only":
+        endpoint = local_endpoint if local_endpoint is not None else DEFAULT_LOCAL_ENDPOINT
+        if "${" in endpoint:
+            variables.validate_template(endpoint, "project.inference.local.endpoint")
+        else:
+            config.normalize_inference_endpoint(endpoint, "project.inference.local.endpoint")
+        inference_block: dict[str, Any] = {
+            "mode": "local-only",
+            "allow_hosted_data_transfer": False,
+            "local": {"endpoint": endpoint, "model_id": None},
+        }
+        opencode_files = ["catalog:opencode/base.json", "catalog:opencode/local.json"]
+    else:
+        inference_block = {
+            "mode": "hosted",
+            "allow_hosted_data_transfer": True,
+        }
+        if local_endpoint is not None:
+            if "${" in local_endpoint:
+                variables.validate_template(local_endpoint, "project.inference.local.endpoint")
+            else:
+                config.normalize_inference_endpoint(local_endpoint, "project.inference.local.endpoint")
+            inference_block["local"] = {"endpoint": local_endpoint, "model_id": None}
+        opencode_files = ["catalog:opencode/base.json"]
     environment_files = ["catalog:environments/base.sbxenv.yaml"]
     template_layer = f"environments/{template}.sbxenv.yaml"
     if template != "base" and config.catalog_reference_exists(
@@ -284,10 +345,10 @@ def starter_manifest(
         },
         "workspace": workspace,
         "opencode": {
-            "files": ["catalog:opencode/base.json", "catalog:opencode/local.json"],
+            "files": opencode_files,
             "connection": connection,
         },
-        "inference": {"mode": "local-only", "allow_hosted_data_transfer": False},
+        "inference": inference_block,
         "secrets": {"references": []},
         "backup": {"sessions": True, "databases": []},
     }
@@ -311,6 +372,8 @@ def scaffold_project(
     extra_profiles: Sequence[str] = (),
     excluded_profiles: Sequence[str] = (),
     profiles: Sequence[str] | None = None,
+    inference_mode: str = "local-only",
+    local_endpoint: str | None = None,
 ) -> ScaffoldResult:
     """Create reviewed project-owned sandbox configuration without overwriting.
 
@@ -337,7 +400,12 @@ def scaffold_project(
         raise ConfigError(f"invalid template name: {template_name!r}")
     guest.resolve_template(catalog, template_name, project_root=root)
     if profiles is not None:
-        final_profiles = validate_starter_profiles(catalog, profiles, project_root=root)
+        final_profiles = validate_starter_profiles(
+            catalog,
+            profiles,
+            project_root=root,
+            inference_mode=inference_mode,
+        )
     else:
         final_profiles = starter_profiles(
             catalog,
@@ -345,6 +413,7 @@ def scaffold_project(
             project_root=root,
             extra_profiles=extra_profiles,
             excluded_profiles=excluded_profiles,
+            inference_mode=inference_mode,
         )
     manifest = starter_manifest(
         catalog,
@@ -354,6 +423,8 @@ def scaffold_project(
         host_workspace=host_workspace,
         project_root=root,
         profiles=final_profiles,
+        inference_mode=inference_mode,
+        local_endpoint=local_endpoint,
     )
     environment_path = config.workspace_config_dir(root) / f"{project_name}.sbxenv.yaml"
     if environment_path.exists():
@@ -386,6 +457,12 @@ def scaffold_project(
         manifest=manifest_path,
         environment_file=environment_path,
         workspace_mount=loaded["workspace"].get("mount", "none"),
+        inference_mode=loaded["inference"]["mode"],
+        local_endpoint=(
+            loaded["inference"]["local"]["endpoint"]
+            if isinstance(loaded["inference"].get("local"), dict)
+            else None
+        ),
     )
 
 
@@ -395,6 +472,8 @@ def format_scaffold(result: ScaffoldResult) -> str:
         f"Initialized project-owned sandbox config for {result.project_name} in {result.project_root}",
         f"  template: {result.template}",
         "  profiles: " + ", ".join(result.profiles),
+        f"  inference: {result.inference_mode}"
+        + (f" ({result.local_endpoint})" if result.local_endpoint else ""),
         f"  workspace mount: {result.workspace_mount}",
         f"  created: {result.manifest}",
         f"  created: {result.environment_file}",
@@ -486,8 +565,8 @@ def _profile_options(
             )
             continue
         tags: list[str] = []
-        if entry.name in _MANDATORY_PROFILES:
-            tags.append("(mandatory)")
+        if entry.name in _LOCAL_DEFAULT_PROFILES:
+            tags.append("(default for local inference)")
         elif entry.name in recommended:
             tags.append("(recommended)")
         text = " ".join([*tags, description]).strip()
@@ -497,7 +576,6 @@ def _profile_options(
                 label=entry.name,
                 hint=hint,
                 description=text,
-                locked=entry.name in _MANDATORY_PROFILES,
             )
         )
     return options
@@ -512,6 +590,7 @@ def _interactive_selection(
     excluded_profiles: Sequence[str],
     connection: str,
     host_workspace: bool,
+    inference_mode: str = "local-only",
 ) -> _InitSelection:
     root = Path(project_root).expanduser().resolve()
     catalog = Path(catalog_root).resolve()
@@ -586,6 +665,17 @@ def _interactive_selection(
             print(f"Unknown template: {answer}")
     guest.resolve_template(catalog, chosen_template, project_root=root)
 
+    default_inference = "hosted" if inference_mode == "hosted" else "local"
+    chosen_inference = _select_choice(
+        "Inference",
+        [
+            tui.Option("local", "local", description="local inference endpoint (local-only egress)"),
+            tui.Option("hosted", "hosted", description="external/hosted provider inference"),
+        ],
+        default_inference,
+    )
+    chosen_inference_mode = "hosted" if chosen_inference == "hosted" else "local-only"
+
     chain = guest.resolve_template(catalog, chosen_template, project_root=root)
     recommended = set(chain.recommended_profiles)
     selected = starter_profiles(
@@ -594,6 +684,7 @@ def _interactive_selection(
         project_root=root,
         extra_profiles=extra_profiles,
         excluded_profiles=excluded_profiles,
+        inference_mode=chosen_inference_mode,
     )
     profile_entries = config.list_named_configs(catalog, "profiles", project_root=root)
     if tui.raw_mode_supported():
@@ -601,7 +692,7 @@ def _interactive_selection(
             "Select network profiles",
             _profile_options(catalog, profile_entries, root, recommended),
             selected=selected,
-            locked=_MANDATORY_PROFILES,
+            locked=[],
         )
     else:
         print("Available profiles:")
@@ -615,8 +706,8 @@ def _interactive_selection(
                 tags.append("selected")
             if entry.name in recommended:
                 tags.append("recommended")
-            if entry.name in _MANDATORY_PROFILES:
-                tags.append("mandatory")
+            if entry.name in _LOCAL_DEFAULT_PROFILES:
+                tags.append("default for local inference")
             tag_text = f" [{', '.join(tags)}]" if tags else ""
             line = f"  {index}. {entry.name} [{entry.source}]{tag_text}"
             if description:
@@ -642,9 +733,6 @@ def _interactive_selection(
                         print(f"Unknown profile: {profile_name}")
                         continue
                 if profile_name in selected:
-                    if profile_name in _MANDATORY_PROFILES:
-                        print(f"{profile_name} is mandatory and stays selected.")
-                        continue
                     selected.remove(profile_name)
                     print(f"Removed {profile_name}.")
                 else:
@@ -652,7 +740,12 @@ def _interactive_selection(
                     selected.append(profile_name)
                     print(f"Added {profile_name}.")
         final_profiles = selected
-    final_profiles = validate_starter_profiles(catalog, final_profiles, project_root=root)
+    final_profiles = validate_starter_profiles(
+        catalog,
+        final_profiles,
+        project_root=root,
+        inference_mode=chosen_inference_mode,
+    )
 
     selected_connection = _select_choice(
         "Connection",
@@ -673,6 +766,7 @@ def _interactive_selection(
     )
     print("Selected init configuration:")
     print(f"  template: {chosen_template}")
+    print(f"  inference: {chosen_inference_mode}")
     print(f"  profiles: {', '.join(final_profiles)}")
     print(f"  connection: {selected_connection}")
     print(f"  workspace mount: {mount}")
@@ -681,6 +775,7 @@ def _interactive_selection(
         profiles=tuple(final_profiles),
         connection=selected_connection,
         host_workspace=mount == "host",
+        inference_mode=chosen_inference_mode,
     )
 
 
@@ -702,11 +797,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="NAME",
-        help="omit an optional template-recommended profile (repeatable)",
+        help="omit a template-recommended or local-default profile (repeatable)",
+    )
+    parser.add_argument(
+        "--inference",
+        choices=["local", "hosted"],
+        default="local",
+        help="inference composition mode (default: local)",
+    )
+    parser.add_argument(
+        "--endpoint",
+        help="project local inference endpoint URL or ${VAR} reference (default: local Ollama endpoint)",
     )
     parser.add_argument("--list-templates", action="store_true", help="list available templates and exit")
     parser.add_argument("--list-profiles", action="store_true", help="list available profiles and exit")
-    parser.add_argument("--interactive", "-i", action="store_true", help="choose template and profiles interactively")
+    parser.add_argument(
+        "--interactive",
+        "-i",
+        action="store_true",
+        help="choose template, inference and profiles interactively",
+    )
     parser.add_argument("--connection", choices=["desktop-ssh", "managed-server"], default="desktop-ssh")
     parser.add_argument(
         "--host-workspace",
@@ -725,6 +835,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             sections.append(format_profile_list(catalog, project_context))
         print("\n\n".join(sections))
         return 0
+    inference_mode = "hosted" if args.inference == "hosted" else "local-only"
     if args.interactive:
         if not _interactive_available():
             raise Cancelled("interactive mode requires a TTY; pass --template/--profile flags instead")
@@ -736,6 +847,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             excluded_profiles=args.without_profile,
             connection=args.connection,
             host_workspace=args.host_workspace,
+            inference_mode=inference_mode,
         )
         result = scaffold_project(
             args.dir,
@@ -745,6 +857,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             connection=selection.connection,
             host_workspace=selection.host_workspace,
             profiles=selection.profiles,
+            inference_mode=selection.inference_mode,
+            local_endpoint=args.endpoint,
         )
     else:
         result = scaffold_project(
@@ -756,6 +870,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             host_workspace=args.host_workspace,
             extra_profiles=args.profile,
             excluded_profiles=args.without_profile,
+            inference_mode=inference_mode,
+            local_endpoint=args.endpoint,
         )
     print(format_scaffold(result))
     return 0

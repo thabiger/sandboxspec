@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import policy, security, settings
+from sandboxspec import policy, security, settings, variables
 from sandboxspec.errors import SecurityBlock
 from sandboxspec.policy import NetworkRule
 from tests.fake_runner import FakeRunner, settings_payload
@@ -54,16 +54,36 @@ def test_local_only_denies_required(repo_root: Path) -> None:
     from sandboxspec import config
 
     project = config.load_project(repo_root, "demo-api")
+    endpoint = project["inference"]["local"]["endpoint"]
+    local_vars = {
+        variables.LOCAL_ENDPOINT_VAR: endpoint,
+        variables.LOCAL_DESTINATION_VAR: "127.0.0.1:11434",
+    }
     composed = policy.compose_profiles(
         repo_root,
         ["base", "os-packages", "python", "containers", "vscode", "opencode", "local-llm", "local-only"],
         [],
         [],
+        variables=local_vars,
     )
     assert security.check_local_only(project, composed) == []
-    without_denies = policy.compose_profiles(repo_root, ["base", "opencode", "local-llm"], [], [])
+    without_denies = policy.compose_profiles(
+        repo_root,
+        ["base", "opencode", "local-llm"],
+        [],
+        [],
+        variables=local_vars,
+    )
     issues = security.check_local_only(project, without_denies)
     assert any("opencode.ai:443" in issue.message for issue in issues)
+
+    hosted_endpoint = copy.deepcopy(project)
+    hosted_endpoint["inference"]["local"]["endpoint"] = "https://api.openai.com/v1"
+    hosted_issues = security.check_local_only(hosted_endpoint, composed)
+    assert any(
+        "local endpoint targets hosted inference host api.openai.com" in issue.message
+        for issue in hosted_issues
+    )
 
 
 def test_deny_wildcard_coverage() -> None:

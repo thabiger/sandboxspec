@@ -29,6 +29,9 @@ opencode:
 inference:
   mode: local-only
   allow_hosted_data_transfer: false
+  local:
+    endpoint: http://127.0.0.1:11434/v1
+    model_id: null
 
 secrets:
   references: []

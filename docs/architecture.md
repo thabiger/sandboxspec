@@ -55,6 +55,7 @@ restore target.
 
 - `src/sandboxspec/config.py` — safe YAML/JSON loading, duplicate-key rejection, small owned schema,
   packaged/user catalog roots, workspace discovery and catalog/project reference resolution.
+- `src/sandboxspec/variables.py` — strict `${NAME}` project variable interpolation for reviewed values.
 - `src/sandboxspec/scaffold.py` — project-owned `.sandbox` scaffold from catalog templates and profiles.
 - `src/sandboxspec/app.py` — cwd-oriented `sandboxspec` command dispatcher over thin command modules.
 - `src/sandboxspec/commands/` — CLI command modules and confirmation.

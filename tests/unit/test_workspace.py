@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import app, cli, config, environment, guest, opencode, policy, project, scaffold
+from sandboxspec import app, cli, config, environment, guest, opencode, policy, project, scaffold, variables
 from sandboxspec.errors import ConfigError, ConflictError
 from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
@@ -48,6 +48,8 @@ def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> Non
     assert created.template == "python"
     assert "python" in created.profiles
     assert "local-only" in created.profiles
+    assert created.inference_mode == "local-only"
+    assert created.local_endpoint == scaffold.DEFAULT_LOCAL_ENDPOINT
     assert created.manifest.is_file()
     assert created.environment_file.is_file()
 
@@ -61,6 +63,8 @@ def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> Non
         "catalog:opencode/base.json",
         "catalog:opencode/local.json",
     ]
+    assert loaded["inference"]["mode"] == "local-only"
+    assert loaded["inference"]["local"]["endpoint"] == scaffold.DEFAULT_LOCAL_ENDPOINT
 
     files = environment.load_composition(repo_root, loaded, project_root=project_dir)
     assert len(files) == 3
@@ -77,10 +81,13 @@ def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> Non
         project_root=project_dir,
     )
     assert context.security_issues == []
+    assert context.local_endpoint == scaffold.DEFAULT_LOCAL_ENDPOINT
     plan = project.provision_plan(context)
     assert plan.title == "Project provisioning plan"
     assert "catalog:environments/base.sbxenv.yaml" in plan.body
     assert "python" in context.template.order
+    assert "local endpoint: http://127.0.0.1:11434/v1" in plan.body
+    assert "Inference:" in plan.body
 
     config_hashes = project.config_hashes(context)
     assert set(config_hashes) == {"project", "environment", "opencode", "template", "network"}
@@ -202,12 +209,14 @@ def test_project_local_opencode_fragment_and_reference_rules(repo_root: Path, tm
         lambda data: data["opencode"]["files"].append("opencode/project.json"),
     )
     loaded = config.load_project(repo_root, None, project_root=project_dir)
+    endpoint = loaded["inference"]["local"]["endpoint"]
     composed = opencode.compose_config(
         repo_root,
         loaded["opencode"]["files"],
-        platform_endpoint="http://192.0.2.10:1234/v1",
+        local_endpoint=endpoint,
         inference_mode="local-only",
         project_root=project_dir,
+        variables={variables.LOCAL_ENDPOINT_VAR: endpoint},
     )
     assert composed["customVendorProperty"] == {"enabled": True}
 

@@ -1,6 +1,6 @@
 # Contracts
 
-**Updated:** 2026-12-19
+**Updated:** 2026-12-20
 
 Schemas and contracts for the five repository-owned configuration objects.
 None of these five schemas loosens under `security.mode: warn` — the mode
@@ -20,7 +20,7 @@ environment fields; every block below stays hard in both modes.
 ## 1. Platform Baseline — `config/platform.yaml`
 
 One per repository. Required root blocks: `schema_version: 1`, `sbx`,
-`security`, `inference`, `connection`, `backup`.
+`security`, `connection`, `backup`. Inference is project-owned (see section 6).
 
 ```yaml
 schema_version: 1                     # required, literal 1
@@ -46,11 +46,6 @@ security:
       loopback_ports_only: true
       host_mcp: false
       shared_skills: false
-
-inference:
-  local:
-    endpoint: http://192.0.2.10:1234/v1   # absolute http(s), no embedded credentials
-    model_id: null                          # optional string
 
 connection:
   strategy: managed-server            # managed-server | desktop-ssh
@@ -89,9 +84,12 @@ User configuration under `~/.config/sandboxspec/platform.yaml` (or
   `.sandbox/sandbox.yaml` may declare the separate, independently verified
   `workspace.mount: host` contract for exactly its resolved project root (see
   section 6).
-- Cross-object role: for local-only projects every OpenCode local
-  `settings.baseURL` must equal `inference.local.endpoint`; `connection`
-  drives the managed-server connect path and default host port.
+- Legacy user `platform.yaml` containing an `inference` block is rejected with
+  an actionable error; re-seed with `sandboxspec config init --force`. Host
+  baseline no longer declares an inference endpoint.
+- Cross-object role: `connection` drives the managed-server connect path and
+  default host port; project inference is validated against project-local
+  composition and OpenCode JSON.
 
 ## 2. Agent Config Fragments — `config/opencode/*.json`
 
@@ -106,7 +104,7 @@ resolve inside the repo under `config/opencode/`.
     "local": {
       "name": "Local inference",
       "package": "@opencode/ai/providers/openai-compatible",
-      "settings": { "baseURL": "http://192.0.2.10:1234/v1" },
+      "settings": { "baseURL": "${SANDBOXSPEC_LOCAL_ENDPOINT}" },
       "models": { "llama": { "name": "Local coding model" } }
     }
   }
@@ -127,9 +125,12 @@ resolve inside the repo under `config/opencode/`.
   `oc_sk_`, `sk-`, `gh[pousr]_`) — hard block in both modes.
 - Merge: later files override earlier recursively; objects merge, arrays and
   scalars replace; order is the listed order.
+- Provider `settings` string values may contain strict `${NAME}` placeholders
+  resolved from project sbxenv variables/built-ins before validation; resolved
+  values must still pass credential scanning.
 - Local-only invariants: composed `model` must be a string starting with
-  `local/`, at least one `settings.baseURL` must exist, and every such
-  baseURL must exactly equal `platform.inference.local.endpoint`.
+  `local/`, at least one `settings.baseURL` must exist, and every such resolved
+  baseURL must exactly equal the project's resolved `inference.local.endpoint`.
 - Deployment: written to `/home/agent/.config/opencode/opencode.json`,
   previous file preserved as `opencode.json.sandboxspec.bak`, existing
   guest config merged under the desired keys so unknown native keys (e.g.
@@ -169,6 +170,10 @@ sbx:
 - Destination grammar: `host` or `host:port` (bracketed IPv6 allowed); no
   scheme, userinfo, whitespace, CIDR or path. Allow rules require an explicit
   port and forbid `*`; deny rules may use a wildcard host and omit the port.
+  A destination may use strict `${NAME}` placeholders (no `://`, `@`, `/`,
+  whitespace or allow wildcard in the template); it is resolved from project
+  sbxenv variables/built-ins and revalidated with the concrete grammar before
+  policy composition. Undefined/empty variables fail closed.
 - Composition: `extends` expanded recursively parents-first with cycle
   rejection; identical rules de-duplicated with per-profile origin (and
   `project` for inline envelope rules). A deny covering an allow suppresses
@@ -286,6 +291,25 @@ catalog:
   discovery use the same layered catalog view and report provenance.
 - The manifest uses the same closed composition schema as `projects/<name>.yaml`;
   `name` is validated and is the native sandbox name.
+- Project `inference` accepts `mode` (`local-only`, `hosted`, or legacy
+  `hosted-go`), `allow_hosted_data_transfer`, and optional `local` with
+  `endpoint` and `model_id`. Local-only requires `local.endpoint` and
+  `allow_hosted_data_transfer: false`; hosted modes require consent `true`.
+  `local.endpoint` is an absolute http(s) URL without credentials, literal or a
+  strict `${NAME}` reference resolved from project sbxenv `env:` layers. The
+  resolved endpoint and built-ins (`SANDBOXSPEC_LOCAL_ENDPOINT` = resolved URL,
+  `SANDBOXSPEC_LOCAL_DESTINATION` = exact `host:port`) drive `local-llm`, local
+  OpenCode baseURL validation, S11 hosted-target rejection and plan/receipt
+  hashes.
+- Variable interpolation contract: `${NAME}` only (`^[A-Z][A-Z0-9_]*$`),
+  single-pass, no expressions/nesting/defaults; sources are the ordered project
+  `sbxenv` `env:` layers (later wins; reserved built-in names rejected in env;
+  never host process env or secrets). Allowed in `inference.local.endpoint`,
+  profile/project rule `destination` and OpenCode provider `settings` strings;
+  never in keys, decisions, modes/consent, security assertions, secret refs or
+  environment structure. Environment values are guest-visible, never secrets.
+  Plans display templates and resolved values with provenance; changing sbxenv
+  changes environment hashes and drift.
 - Project-local references resolve only inside `.sandbox/`; `catalog:` references
   resolve inside the effective catalog's `config/` directory (user overrides win
   over packaged files). Absolute paths, `..` and symlink escapes are rejected.

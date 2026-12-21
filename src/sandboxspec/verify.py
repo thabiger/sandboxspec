@@ -285,7 +285,12 @@ def verify_project(context: project_model.ProjectContext) -> VerifyReport:
     for issue in context.security_issues:
         report.add("composition security", "FAIL", f"[{issue.code}] {issue.message}")
     if not context.security_issues:
-        report.add("composition security", "PASS", "local-only and scope assertions satisfied")
+        detail = (
+            "local-only and scope assertions satisfied"
+            if context.project["inference"]["mode"] == "local-only"
+            else "composition assertions satisfied"
+        )
+        report.add("composition security", "PASS", detail)
     return report
 
 

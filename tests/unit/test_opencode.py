@@ -5,23 +5,22 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import opencode
+from sandboxspec import opencode, variables
 from sandboxspec.errors import SecurityBlock
 from tests.fake_runner import FakeRunner, result
 
 
 def test_compose_actual_local_config(repo_root: Path) -> None:
-    from sandboxspec import config
-
-    platform = config.load_platform(repo_root)
+    endpoint = "http://127.0.0.1:11434/v1"
     composed = opencode.compose_config(
         repo_root,
         ["config/opencode/base.json", "config/opencode/local.json"],
-        platform_endpoint=platform["inference"]["local"]["endpoint"],
+        local_endpoint=endpoint,
         inference_mode="local-only",
+        variables={variables.LOCAL_ENDPOINT_VAR: endpoint},
     )
     assert composed["model"] == "local/llama"
-    assert composed["providers"]["local"]["settings"]["baseURL"] == platform["inference"]["local"]["endpoint"]
+    assert composed["providers"]["local"]["settings"]["baseURL"] == endpoint
 
 
 def test_endpoint_mismatch_rejected(repo_root: Path) -> None:
@@ -29,8 +28,57 @@ def test_endpoint_mismatch_rejected(repo_root: Path) -> None:
         opencode.compose_config(
             repo_root,
             ["config/opencode/base.json", "config/opencode/local.json"],
-            platform_endpoint="http://other:1234/v1",
+            local_endpoint="http://other:1234/v1",
             inference_mode="local-only",
+            variables={variables.LOCAL_ENDPOINT_VAR: "http://192.0.2.10:1234/v1"},
+        )
+
+
+def test_provider_settings_resolve_project_variables(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    target = root / "config" / "opencode"
+    target.mkdir(parents=True)
+    (target / "provider.json").write_text(
+        json.dumps(
+            {
+                "model": "external/model",
+                "providers": {
+                    "external": {
+                        "settings": {"baseURL": "http://${OLLAMA_HOST}:11434/v1"},
+                        "models": {"model": {"name": "Model"}},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    composed = opencode.compose_config(
+        root,
+        ["config/opencode/provider.json"],
+        local_endpoint=None,
+        inference_mode="hosted",
+        variables={"OLLAMA_HOST": "192.0.2.5"},
+    )
+    assert composed["providers"]["external"]["settings"]["baseURL"] == "http://192.0.2.5:11434/v1"
+
+
+def test_provider_settings_undefined_variable_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    target = root / "config" / "opencode"
+    target.mkdir(parents=True)
+    (target / "provider.json").write_text(
+        json.dumps({"providers": {"external": {"settings": {"baseURL": "http://${MISSING}:1/v1"}}}}),
+        encoding="utf-8",
+    )
+    from sandboxspec.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="undefined variable: MISSING"):
+        opencode.compose_config(
+            root,
+            ["config/opencode/provider.json"],
+            local_endpoint=None,
+            inference_mode="hosted",
+            variables={},
         )
 
 
@@ -46,7 +94,7 @@ def test_secret_in_json_rejected(tmp_path: Path) -> None:
         opencode.compose_config(
             root,
             ["config/opencode/bad.json"],
-            platform_endpoint="http://x:1/v1",
+            local_endpoint="http://x:1/v1",
             inference_mode="local-only",
         )
 

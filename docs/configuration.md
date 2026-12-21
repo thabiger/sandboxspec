@@ -23,13 +23,11 @@ and project configuration lives under `.sandbox/` in the project repository.
 
 ### User catalog and host configuration
 
-Shipped values are safe defaults, including the documentation-only local
-inference endpoint `192.0.2.10`. Seed user overrides before using local inference
-or host-specific settings:
+Shipped host-baseline values are safe defaults. Seed user overrides for
+host-specific settings:
 
 ```bash
 sandboxspec config init
-sandboxspec config init --endpoint http://192.0.2.10:1234/v1
 sandboxspec config path
 ```
 
@@ -46,10 +44,10 @@ and relative layout as the shipped catalog:
   opencode/<name>.json
 ```
 
-The seeded host-baseline set is `platform.yaml`, `opencode/local.json` and
-`profiles/local-llm.yaml` so the platform endpoint, OpenCode `baseURL` and
-local-inference policy stay aligned. `--endpoint` rewrites all three consistently;
-review the files before applying the host baseline.
+`config init` seeds only `platform.yaml`; OpenCode local configuration and
+`local-llm` use project-derived built-in variables (`SANDBOXSPEC_LOCAL_ENDPOINT`
+and `SANDBOXSPEC_LOCAL_DESTINATION`) resolved from the project inference
+endpoint. No user endpoint files need to be kept in lockstep.
 
 Catalog precedence is shipped catalog < user catalog < project-local files:
 
@@ -239,20 +237,24 @@ Host and guest use the OpenCode 2.5 line. The local provider is native V2 JSON:
   "providers": {
     "local": {
       "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {"baseURL": "http://192.0.2.10:1234/v1"}
+      "settings": {"baseURL": "${SANDBOXSPEC_LOCAL_ENDPOINT}"}
     }
   }
 }
 ```
 
 Objects merge recursively; arrays and scalars replace. Duplicate JSON keys are
-rejected. The composed file is deployed inside the guest as
-`~/.config/opencode/opencode.json`; the previous file is preserved as
-`opencode.json.sandboxspec.bak`. The local `baseURL` must agree with
-`platform.inference.local.endpoint`, so the endpoint is not duplicated silently.
+rejected. Provider `settings` string values may use strict `${NAME}` references
+resolved from the project sbxenv `env:` layers or built-ins. The composed file is
+deployed inside the guest as `~/.config/opencode/opencode.json`; the previous
+file is preserved as `opencode.json.sandboxspec.bak`. The resolved local
+`baseURL` must agree with the project's `inference.local.endpoint`, so the
+endpoint is not duplicated silently.
 
 Add provider/model/permission properties directly in JSON; no Python provider or
-model mapping exists. Never put raw API keys in this file.
+model mapping exists. Never put raw API keys in this file. The shipped local
+fragment uses the built-in endpoint variable; an explicit literal baseURL is
+also validated against the resolved project endpoint.
 
 ## Project-owned configuration
 
@@ -277,6 +279,8 @@ Initialise from the catalog blueprint:
 
 ```bash
 sandboxspec init --dir /path/to/project [--name NAME] [--template python] [--connection desktop-ssh]
+sandboxspec init --inference local|hosted
+sandboxspec init --endpoint 'http://127.0.0.1:11434/v1'   # or '${OLLAMA_ENDPOINT}'
 sandboxspec init --profile git --without-profile vscode
 sandboxspec init --list-templates
 sandboxspec init --list-profiles
@@ -285,19 +289,61 @@ sandboxspec init --interactive
 
 `init` auto-detects a template from the merged catalog using template `detect`
 metadata (`python`, `golang` and `base` fallback ship by default; user and
-project-local templates can declare their own). It uses the template chain's
-`recommended_profiles`, appends `--profile` selections, omits optional
-recommendations named by `--without-profile`, and always retains `local-llm` and
-`local-only`. It creates the minimal local-only composition and never overwrites
-an existing manifest.
+project-local templates can declare their own). Inference defaults to local
+(`inference.mode: local-only`) with local endpoint `http://127.0.0.1:11434/v1`
+and the `local-llm` / `local-only` profiles preselected. Those profiles are
+defaults, not mandatory locks: `--without-profile local-llm` omits the local
+route, while `--without-profile local-only` requires `--inference hosted`.
+`--inference hosted` produces a hosted composition (`allow_hosted_data_transfer:
+true`, OpenCode `base.json` only, no local endpoint required) for external
+providers; add your provider JSON and reviewed network profile afterward.
+`init` never overwrites an existing manifest.
 
-`--list-templates` and `--list-profiles` show effective entries with their
-origin (`shipped`, `user`, or `project`) and create nothing. `--interactive` is
-opt-in and requires a TTY: it opens arrow-key pickers (`↑`/`↓` or `j`/`k` move,
-`space` toggles profiles, `enter` confirms, `q`/`esc` cancels) for the detected
-template, profiles, connection and workspace mount; mandatory profiles stay
-locked. Terminals without raw-mode support (for example `TERM=dumb`) fall back
-to numbered line prompts. Explicit flags prefill the interactive defaults.
+`--interactive` is opt-in and requires a TTY: it opens arrow-key pickers
+(`↑`/`↓` or `j`/`k` move, `space` toggles profiles, `enter` confirms, `q`/`esc`
+cancels) for the detected template, inference mode, profiles, connection and
+workspace mount. Terminals without raw-mode support (for example `TERM=dumb`)
+fall back to numbered line prompts. Explicit flags prefill the interactive
+defaults.
+
+### Inference endpoint and sbxenv variables
+
+The project manifest owns inference:
+
+```yaml
+# .sandbox/sandbox.yaml
+inference:
+  mode: local-only          # local-only | hosted | hosted-go (legacy)
+  allow_hosted_data_transfer: false
+  local:
+    endpoint: "${OLLAMA_ENDPOINT}"   # literal URL or strict ${NAME}
+    model_id: null
+```
+
+```yaml
+# .sandbox/<name>.sbxenv.yaml
+env:
+  OLLAMA_ENDPOINT: http://127.0.0.1:11434/v1
+```
+
+- Variables come only from the project's ordered `sbxenv` `env:` layers (later
+  layers override earlier keys; host process environment is never read).
+- `${NAME}` syntax is strict (`^[A-Z][A-Z0-9_]*$`), single-pass, fail-closed on
+  undefined/empty variables; no shell or expressions. Reserved built-ins
+  `SANDBOXSPEC_LOCAL_ENDPOINT` and `SANDBOXSPEC_LOCAL_DESTINATION` are derived
+  from the resolved local endpoint and cannot be set in project env.
+- Interpolation is allowed in `inference.local.endpoint`, profile rule
+  `destination` fields (and project inline `network.allow/deny` destinations),
+  and OpenCode provider `settings` strings. Resolved destinations are revalidated
+  (exact host/port, no wildcards/CIDR/credential shapes) and deny-over-allow
+  suppression runs after resolution. Undefined or invalid substitutions fail.
+- The plan shows both template and resolved value with provenance and includes
+  them in its digest/receipt; changing a referenced `sbxenv` value changes the
+  environment hash and requires review.
+- `env:` values are guest-visible: never store credentials there. In a
+  `local-only` project a resolved local endpoint targeting a hosted inference
+  host is rejected by S11 even if a profile allow is suppressed by local-only
+  denies.
 
 Template detection metadata is declarative in the template file:
 

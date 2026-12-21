@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 
 import pytest
 import yaml
 
-from sandboxspec import config, opencode, policy, scaffold, state
+from sandboxspec import config, opencode, policy, scaffold, state, variables
 from sandboxspec.commands import config as config_command
 from sandboxspec.errors import ConfigError, ConflictError
 
@@ -35,11 +34,11 @@ def test_user_config_overrides_platform_and_catalog_files(repo_root: Path, tmp_p
     user_root = config.user_config_root()
     user_root.mkdir(parents=True)
     platform = yaml.safe_load((repo_root / "config/platform.yaml").read_text(encoding="utf-8"))
-    platform["inference"]["local"]["endpoint"] = "http://192.0.2.20:1234/v1"
+    platform["backup"]["retention_count"] = 9
     (user_root / "platform.yaml").write_text(yaml.safe_dump(platform, sort_keys=False), encoding="utf-8")
 
     assert config.platform_config_path(repo_root) == (user_root / "platform.yaml").resolve()
-    assert config.load_platform(repo_root)["inference"]["local"]["endpoint"] == "http://192.0.2.20:1234/v1"
+    assert config.load_platform(repo_root)["backup"]["retention_count"] == 9
 
     (user_root / "environments").mkdir()
     override_env = (user_root / "environments/base.sbxenv.yaml")
@@ -66,20 +65,17 @@ def test_user_config_overrides_platform_and_catalog_files(repo_root: Path, tmp_p
     assert [rule.destination for rule in composed.allows] == ["user.example.com:443"]
 
 
-def test_config_init_seeds_consistent_endpoint_files(repo_root: Path, tmp_path: Path) -> None:
-    endpoint = "http://192.0.2.20:1234/v1"
-    assert config_command.main(["init", "--endpoint", endpoint]) == 0
+def test_config_init_seeds_platform_only(repo_root: Path, tmp_path: Path) -> None:
+    assert config_command.main(["init"]) == 0
     user_root = config.user_config_root()
     assert (user_root / "platform.yaml").is_file()
-    assert (user_root / "opencode/local.json").is_file()
-    assert (user_root / "profiles/local-llm.yaml").is_file()
+    assert not (user_root / "opencode/local.json").exists()
+    assert not (user_root / "profiles/local-llm.yaml").exists()
 
     platform = config.load_platform(repo_root)
-    assert platform["inference"]["local"]["endpoint"] == endpoint
-    document = json.loads((user_root / "opencode/local.json").read_text(encoding="utf-8"))
-    assert document["providers"]["local"]["settings"]["baseURL"] == endpoint
-    profile = yaml.safe_load((user_root / "profiles/local-llm.yaml").read_text(encoding="utf-8"))
-    assert profile["sbx"]["policy"]["allow"]["network"][0]["destination"] == "192.0.2.20:1234"
+    assert "inference" not in platform
+    raw = yaml.safe_load((user_root / "platform.yaml").read_text(encoding="utf-8"))
+    assert "inference" not in raw
 
     project_dir = tmp_path / "demo"
     project_dir.mkdir()
@@ -88,17 +84,27 @@ def test_config_init_seeds_consistent_endpoint_files(repo_root: Path, tmp_path: 
     composed = opencode.compose_config(
         repo_root,
         loaded["opencode"]["files"],
-        platform_endpoint=platform["inference"]["local"]["endpoint"],
+        local_endpoint=loaded["inference"]["local"]["endpoint"],
         inference_mode="local-only",
         project_root=project_dir,
+        variables={variables.LOCAL_ENDPOINT_VAR: loaded["inference"]["local"]["endpoint"]},
     )
-    assert composed["providers"]["local"]["settings"]["baseURL"] == endpoint
+    assert composed["providers"]["local"]["settings"]["baseURL"] == scaffold.DEFAULT_LOCAL_ENDPOINT
     assert created.manifest.name == "sandbox.yaml"
 
     with pytest.raises(ConflictError, match="already exists"):
-        config_command.main(["init", "--endpoint", endpoint])
-    assert config_command.main(["init", "--endpoint", "http://192.0.2.21:1234/v1", "--force"]) == 0
-    assert config.load_platform(repo_root)["inference"]["local"]["endpoint"] == "http://192.0.2.21:1234/v1"
+        config_command.main(["init"])
+    assert config_command.main(["init", "--force"]) == 0
+
+
+def test_platform_legacy_inference_block_rejected(repo_root: Path, tmp_path: Path) -> None:
+    user_root = config.user_config_root()
+    user_root.mkdir(parents=True)
+    platform = yaml.safe_load((repo_root / "config/platform.yaml").read_text(encoding="utf-8"))
+    platform["inference"] = {"local": {"endpoint": "http://192.0.2.20:1234/v1"}}
+    (user_root / "platform.yaml").write_text(yaml.safe_dump(platform, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ConfigError, match="platform.inference was removed"):
+        config.load_platform(repo_root)
 
 
 def test_default_state_root_uses_xdg_and_override(tmp_path: Path, monkeypatch) -> None:

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import config, environment, guest, opencode, policy, settings
+from sandboxspec import config, environment, guest, opencode, policy, settings, variables
 from sandboxspec.errors import ConfigError, RuntimeFailure, SecurityBlock
 from sandboxspec.runner import CommandResult
 from tests.fake_runner import FakeRunner, result, settings_payload
@@ -130,7 +130,7 @@ def test_e08_native_opencode_property_preserved(repo_root: Path, tmp_path: Path)
     composed = opencode.compose_config(
         root,
         ["config/opencode/extra.json"],
-        platform_endpoint="http://192.0.2.10:1234/v1",
+        local_endpoint="http://192.0.2.10:1234/v1",
         inference_mode="local-only",
     )
     assert composed["customVendorProperty"] == {"enabled": True}
@@ -290,7 +290,16 @@ def test_e15_native_failure_is_clear_and_no_fallback(repo_root: Path, tmp_path: 
 def test_e16_direct_native_rule_is_drift_not_adopted(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
     project = config.load_project(root, "demo-api")
-    composed = policy.compose_profiles(root, project["network"]["profiles"], [], [])
+    composed = policy.compose_profiles(
+        root,
+        project["network"]["profiles"],
+        [],
+        [],
+        variables={
+            variables.LOCAL_ENDPOINT_VAR: project["inference"]["local"]["endpoint"],
+            variables.LOCAL_DESTINATION_VAR: "127.0.0.1:11434",
+        },
+    )
     native = [
         {
             "id": "manual",

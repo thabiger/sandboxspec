@@ -128,11 +128,11 @@ def test_detection_glob_priority_tie_fallback_and_non_inheritance(repo_root: Pat
         scaffold.detect_template(empty_project, missing_catalog)
 
 
-def test_cli_profile_flags_and_mandatory_profiles(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:
-    project = _project(tmp_path, name="flag-project")
-    monkeypatch.chdir(project)
+def test_cli_profile_flags_and_default_profiles(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    project_dir = _project(tmp_path, name="flag-project")
+    monkeypatch.chdir(project_dir)
     assert app.main(["init", "--profile", "git", "--profile", "git", "--without-profile", "vscode"]) == 0
-    loaded = config.load_project(repo_root, None, project_root=project)
+    loaded = config.load_project(repo_root, None, project_root=project_dir)
     assert loaded["network"]["profiles"] == [
         "base",
         "os-packages",
@@ -142,16 +142,49 @@ def test_cli_profile_flags_and_mandatory_profiles(repo_root: Path, tmp_path: Pat
         "local-llm",
         "local-only",
     ]
+    assert loaded["inference"] == {
+        "mode": "local-only",
+        "allow_hosted_data_transfer": False,
+        "local": {"endpoint": scaffold.DEFAULT_LOCAL_ENDPOINT, "model_id": None},
+    }
     capsys.readouterr()
 
-    other = _project(tmp_path, name="mandatory-project")
-    with pytest.raises(ConfigError, match="mandatory"):
+    other = _project(tmp_path, name="default-profile-project")
+    with pytest.raises(ConfigError, match="requires the 'local-only' profile"):
         scaffold.main(["--dir", str(other), "--without-profile", "local-only"])
     with pytest.raises(ConfigError, match="not recommended"):
         scaffold.main(["--dir", str(other), "--without-profile", "git"])
     with pytest.raises(ConfigError, match="not found"):
         scaffold.main(["--dir", str(other), "--profile", "does-not-exist"])
     assert not (other / ".sandbox").exists()
+
+    without_local_llm = _project(tmp_path, name="without-local-llm")
+    assert scaffold.scaffold_project(
+        without_local_llm,
+        catalog_root=repo_root,
+        excluded_profiles=("local-llm",),
+    ).profiles == ("base", "os-packages", "opencode", "vscode", "python", "local-only")
+
+    hosted = _project(tmp_path, name="hosted-project")
+    created = scaffold.scaffold_project(hosted, catalog_root=repo_root, inference_mode="hosted")
+    assert "local-only" not in created.profiles
+    assert "local-llm" not in created.profiles
+    loaded_hosted = config.load_project(repo_root, None, project_root=hosted)
+    assert loaded_hosted["inference"] == {
+        "mode": "hosted",
+        "allow_hosted_data_transfer": True,
+        "local": None,
+    }
+    assert loaded_hosted["opencode"]["files"] == ["catalog:opencode/base.json"]
+
+    templated = _project(tmp_path, name="templated-endpoint")
+    scaffold.scaffold_project(
+        templated,
+        catalog_root=repo_root,
+        local_endpoint="${OLLAMA_ENDPOINT}",
+    )
+    templated_project = config.load_project(repo_root, None, project_root=templated)
+    assert templated_project["inference"]["local"]["endpoint"] == "${OLLAMA_ENDPOINT}"
 
 
 def test_list_commands_include_user_entries_and_create_nothing(
@@ -188,7 +221,7 @@ def test_list_commands_include_user_entries_and_create_nothing(
     assert "rust" in profiles_out
     assert "[user]" in profiles_out
     assert "Rust package hosts" in profiles_out
-    assert "(mandatory)" in profiles_out
+    assert "(default for local inference)" in profiles_out
     assert not (project / ".sandbox").exists()
 
 
@@ -223,7 +256,7 @@ def test_interactive_selects_template_and_toggles_profiles(
     project = _interactive_project(tmp_path, "interactive-project")
     monkeypatch.chdir(project)
     monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
-    answers = iter(["", "git", "", "", ""])
+    answers = iter(["", "", "git", "", "", ""])
     monkeypatch.setattr(scaffold, "_read_prompt", lambda _prompt: next(answers))
     assert app.main(["init", "--interactive"]) == 0
     output = capsys.readouterr().out
@@ -236,25 +269,26 @@ def test_interactive_selects_template_and_toggles_profiles(
     assert loaded["opencode"]["connection"] == "desktop-ssh"
 
 
-def test_interactive_keeps_mandatory_profiles_and_applies_choices(
+def test_interactive_toggles_default_profiles_and_applies_choices(
     repo_root: Path,
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    project = _interactive_project(tmp_path, "interactive-mandatory")
-    answers = iter(["", "local-only", "", "managed-server", "host"])
+    project_dir = _interactive_project(tmp_path, "interactive-default")
+    answers = iter(["", "", "local-llm", "", "managed-server", "host"])
     monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
     monkeypatch.setattr(scaffold, "_read_prompt", lambda _prompt: next(answers))
-    assert scaffold.main(["--dir", str(project), "--interactive"]) == 0
-    loaded = config.load_project(repo_root, None, project_root=project)
+    assert scaffold.main(["--dir", str(project_dir), "--interactive"]) == 0
+    loaded = config.load_project(repo_root, None, project_root=project_dir)
     assert "local-only" in loaded["network"]["profiles"]
+    assert "local-llm" not in loaded["network"]["profiles"]
     assert loaded["opencode"]["connection"] == "managed-server"
     assert loaded["workspace"]["mount"] == "host"
 
 
 def test_interactive_prefills_from_flags(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
     project = _project(tmp_path, marker=None, name="interactive-prefill")
-    answers = iter(["", "", "", ""])
+    answers = iter(["", "", "", "", ""])
     monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
     monkeypatch.setattr(scaffold, "_read_prompt", lambda _prompt: next(answers))
     assert (
@@ -315,6 +349,7 @@ def test_interactive_tui_selects_template_and_toggles_profiles(
         monkeypatch,
         [
             ["enter"],
+            ["enter"],
             ["down", "space", "enter"],
             ["enter"],
             ["enter"],
@@ -337,7 +372,7 @@ def test_interactive_tui_cancel_writes_nothing(
     monkeypatch,
 ) -> None:
     project = _project(tmp_path, marker=None, name="interactive-tui-cancel")
-    _patch_raw_picker(monkeypatch, [["enter"], ["q"]])
+    _patch_raw_picker(monkeypatch, [["enter"], ["enter"], ["q"]])
     assert app.main(["init", "--dir", str(project), "--interactive"]) == int(ExitCode.CANCELLED)
     assert not (project / ".sandbox").exists()
 
@@ -348,7 +383,7 @@ def test_interactive_tui_uses_flag_defaults(
     monkeypatch,
 ) -> None:
     project = _project(tmp_path, marker=None, name="interactive-tui-prefill")
-    _patch_raw_picker(monkeypatch, [["enter"], ["enter"], ["enter"], ["enter"]])
+    _patch_raw_picker(monkeypatch, [["enter"], ["enter"], ["enter"], ["enter"], ["enter"]])
     assert (
         app.main(
             [

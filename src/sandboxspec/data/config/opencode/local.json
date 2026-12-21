@@ -6,7 +6,7 @@
       "name": "Local inference",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
-        "baseURL": "http://192.0.2.10:1234/v1"
+        "baseURL": "${SANDBOXSPEC_LOCAL_ENDPOINT}"
       },
       "models": {
         "llama": {

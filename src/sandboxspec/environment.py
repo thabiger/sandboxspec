@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sandboxspec import config
-from sandboxspec.errors import CapabilityError, ConflictError, RuntimeFailure, SecurityBlock
+from sandboxspec import config, variables
+from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, RuntimeFailure, SecurityBlock
 from sandboxspec.guardrails import GuardrailFinding, apply_findings, validate_mode
 from sandboxspec.runner import Runner, redact_text
 
@@ -456,6 +456,29 @@ def load_composition(
             "host-mounted workspace contract requires a native `workspace` declaration resolving to the project root"
         )
     return files
+
+
+def collect_variables(files: Sequence[NativeEnvFile]) -> dict[str, str]:
+    """Return merged project env values for strict configuration interpolation.
+
+    Later native environment layers override earlier keys, matching native env
+    layering. Reserved built-in names are rejected so project env cannot override
+    endpoint-derived variables.
+    """
+    merged: dict[str, str] = {}
+    for env_file in files:
+        env = env_file.data.get("env")
+        if env is None:
+            continue
+        if not isinstance(env, dict):
+            raise ConfigError(f"{env_file.reference}: env must be a mapping")
+        for key, value in env.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise ConfigError(f"{env_file.reference}: env keys and values must be strings")
+            if key in variables.RESERVED_VARIABLES:
+                raise ConfigError(f"{env_file.reference}: env.{key} is a reserved variable name")
+            merged[key] = value
+    return merged
 
 
 def declared_kits(files: Sequence[NativeEnvFile]) -> list[dict[str, Any]]:

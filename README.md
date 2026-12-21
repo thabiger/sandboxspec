@@ -26,12 +26,11 @@ sandbox during installation.
 
 ## Quick start
 
-Seed editable host configuration (optional but recommended for a real local
-inference endpoint):
+Seed editable host configuration (optional but recommended for host-specific
+settings):
 
 ```bash
-sandboxspec config init                              # copy shipped defaults to ~/.config/sandboxspec
-sandboxspec config init --endpoint http://HOST:PORT/v1  # keep platform/OpenCode/profile endpoint aligned
+sandboxspec config init        # copy shipped host baseline to ~/.config/sandboxspec
 ```
 
 Review and apply the host baseline:
@@ -47,9 +46,11 @@ Initialize and run a project-owned sandbox from a project directory:
 
 ```bash
 cd /path/to/your/project
-sandboxspec init              # scaffold .sandbox/sandbox.yaml from the catalog
+sandboxspec init              # local inference default at http://127.0.0.1:11434/v1
+sandboxspec init --inference hosted  # external/hosted provider composition
+sandboxspec init --endpoint '${OLLAMA_ENDPOINT}'  # resolve endpoint from project sbxenv env
 sandboxspec init --list-templates   # show shipped/user/project templates and detection markers
-sandboxspec init --interactive      # arrow-key picker for template, profiles, connection and workspace
+sandboxspec init --interactive      # arrow-key picker for template, inference, profiles, connection and workspace
 sandboxspec plan              # review the provisioning plan
 sandboxspec provision         # after reviewing and confirming
 sandboxspec verify
@@ -58,8 +59,11 @@ sandboxspec verify
 Project-owned sandbox configuration lives beside the project source and references
 the tool's shipped catalog. The project repository owns `.sandbox/sandbox.yaml`,
 its native environment layer and optional project-local profiles, templates and
-OpenCode fragments. Legacy `projects/<name>.yaml` compositions remain available
-with `--project` / `PROJECT=`.
+OpenCode fragments. Inference mode and local endpoint are project settings;
+`local-llm` / `local-only` are local defaults, not mandatory locks. Endpoint and
+profile destinations may use strict `${NAME}` references resolved from the
+project `sbxenv` `env:` layers. Legacy `projects/<name>.yaml` compositions remain
+available with `--project` / `PROJECT=`.
 
 User host overrides and a user catalog overlay live outside the package under
 `~/.config/sandboxspec/` (override with `SANDBOXSPEC_CONFIG`; also XDG-aware).

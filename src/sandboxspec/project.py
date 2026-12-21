@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sandboxspec import config, environment, guest, opencode, policy, security, settings
+from sandboxspec import config, environment, guest, opencode, policy, security, settings, variables
 from sandboxspec import plan as plan_model
 from sandboxspec.errors import ConfigError, ConflictError, SecurityBlock
 from sandboxspec.guardrails import GuardrailFinding
@@ -40,6 +40,9 @@ class ProjectContext:
     project_root: Path | None = None
     mode: str = "enforced"
     warnings: list[GuardrailFinding] = field(default_factory=list)
+    variables: dict[str, str] = field(default_factory=dict)
+    variable_resolutions: dict[str, variables.ResolvedValue] = field(default_factory=dict)
+    local_endpoint: str | None = None
 
 
 @dataclass
@@ -96,20 +99,43 @@ def load_context(
     files = environment.load_composition(root, project, project_root=project_root)
     warnings = [finding for env in files for finding in env.warnings]
     template = guest.resolve_template(root, project["template"], project_root=project_root)
+    project_variables = environment.collect_variables(files)
+    variable_resolutions: dict[str, variables.ResolvedValue] = {}
+    local_endpoint: str | None = None
+    local_inference = project["inference"].get("local")
+    resolved_variables = dict(project_variables)
+    if isinstance(local_inference, dict):
+        endpoint_info = variables.resolve_with_info(
+            local_inference["endpoint"],
+            project_variables,
+            "project.inference.local.endpoint",
+        )
+        normalized_endpoint, destination = config.normalize_inference_endpoint(
+            endpoint_info.resolved,
+            "project.inference.local.endpoint",
+        )
+        local_endpoint = normalized_endpoint
+        local_inference["endpoint"] = local_endpoint
+        if endpoint_info.template != endpoint_info.resolved or endpoint_info.names:
+            variable_resolutions["project.inference.local.endpoint"] = endpoint_info
+        resolved_variables[variables.LOCAL_ENDPOINT_VAR] = local_endpoint
+        resolved_variables[variables.LOCAL_DESTINATION_VAR] = destination
     composed = policy.compose_profiles(
         root,
         project["network"]["profiles"],
         project["network"]["allow"],
         project["network"]["deny"],
         project_root=project_root,
+        variables=resolved_variables,
     )
     secrets_catalog = config.load_secrets_catalog(root)
     opencode_config = opencode.compose_config(
         root,
         project["opencode"]["files"],
-        platform_endpoint=platform["inference"]["local"]["endpoint"],
+        local_endpoint=local_endpoint,
         inference_mode=project["inference"]["mode"],
         project_root=project_root,
+        variables=resolved_variables,
     )
     issues = security.check_composition_security(project, composed, secrets_catalog=secrets_catalog["catalog"])
     receipt = state.read_receipt(project["name"])
@@ -136,6 +162,9 @@ def load_context(
         project_root=project_root,
         mode=mode,
         warnings=warnings,
+        variables=resolved_variables,
+        variable_resolutions=variable_resolutions,
+        local_endpoint=local_endpoint,
     )
 
 
@@ -289,6 +318,15 @@ def _receipt_warnings(warnings: list[GuardrailFinding]) -> list[dict[str, str]]:
     ]
 
 
+def _display_local_endpoint(context: ProjectContext) -> str:
+    if context.local_endpoint is None:
+        return "(not configured)"
+    resolution = context.variable_resolutions.get("project.inference.local.endpoint")
+    if resolution is not None:
+        return resolution.display()
+    return context.local_endpoint
+
+
 def provision_plan(context: ProjectContext) -> plan_model.Plan:
     """Build the reviewed project provisioning plan."""
     _native_argv, native_output = native_plan(context)
@@ -323,6 +361,43 @@ def provision_plan(context: ProjectContext) -> plan_model.Plan:
         f"OpenCode files: {', '.join(context.project['opencode']['files'])}",
         f"OpenCode composed JSON sha256={config.file_sha256_str(composed)}",
         f"OpenCode connection strategy: {context.project['opencode']['connection']}",
+        *[
+            f"  local provider baseURL: {_display_local_endpoint(context)}",
+        ],
+        "",
+        "Inference:",
+        f"  mode: {context.project['inference']['mode']}",
+        f"  allow_hosted_data_transfer: {str(context.project['inference']['allow_hosted_data_transfer']).lower()}",
+        *(
+            [
+                f"  local endpoint: {context.local_endpoint}",
+                *(
+                    [
+                        f"    template: {context.variable_resolutions['project.inference.local.endpoint'].template}",
+                    ]
+                    if "project.inference.local.endpoint" in context.variable_resolutions
+                    else []
+                ),
+            ]
+            if context.local_endpoint
+            else ["  local endpoint: (not configured)"]
+        ),
+        *(
+            [
+                "Resolved sbxenv variables:",
+                *[
+                    f"  {where}: {resolution.display()}"
+                    for where, resolution in context.composed.resolutions
+                ],
+                *[
+                    f"  {where}: {resolution.display()}"
+                    for where, resolution in context.variable_resolutions.items()
+                    if where != "project.inference.local.endpoint"
+                ],
+            ]
+            if (context.composed.resolutions or context.variable_resolutions)
+            else []
+        ),
         "",
         "Independent composition security assertions:",
         *(f"  ! [{issue.code}] {issue.message}" for issue in context.security_issues),
@@ -358,7 +433,9 @@ def recreation_reasons(context: ProjectContext) -> list[str]:
     if not receipt:
         reasons.append("no ownership receipt exists for this sandbox")
     if receipt.get("inference") != context.project["inference"]:
-        reasons.append("inference mode changed; review policy and recreate if credential scope changed")
+        reasons.append(
+            "inference configuration changed; review policy and recreate if credential scope changed"
+        )
     if receipt.get("connection") != {
         "strategy": context.project["opencode"]["connection"],
         "host_port": context.project["opencode"].get("host_port"),

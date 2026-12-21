@@ -112,8 +112,9 @@ sbx secret ls --json
 ```
 
 `opencode auth export` prints secrets and must not be used. Never copy host auth
-state. Verify the native local provider `baseURL` and model ID against
-`platform.inference.local.endpoint`; the automation rejects a disagreement.
+state. Verify the native local provider `baseURL` and model ID against the project
+`inference.local.endpoint` (or the project `sbxenv` `env:` layer supplying its
+`${VAR}`); the automation rejects a disagreement.
 
 ## Host baseline
 

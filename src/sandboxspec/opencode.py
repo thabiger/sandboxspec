@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
+from sandboxspec import variables as variable_resolver
 from sandboxspec.errors import CapabilityError, ConflictError, SecurityBlock
 from sandboxspec.guest import GuestCommandResult, run_guest
 from sandboxspec.runner import Runner, redact_text
@@ -79,15 +80,42 @@ def _find_local_provider_base_urls(node: Any, path: tuple[str, ...] = ()) -> lis
     return result
 
 
+def _resolve_settings_strings(
+    value: Any,
+    variables: Mapping[str, str] | None,
+    where: str,
+) -> Any:
+    if isinstance(value, str):
+        if "${" not in value:
+            return value
+        return variable_resolver.resolve_string(value, variables or {}, where)
+    if isinstance(value, dict):
+        return {
+            key: _resolve_settings_strings(child, variables, f"{where}.{key}")
+            for key, child in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _resolve_settings_strings(child, variables, f"{where}[{index}]")
+            for index, child in enumerate(value)
+        ]
+    return value
+
+
 def compose_config(
     repo_root: str | Path,
     files: Sequence[str],
     *,
-    platform_endpoint: str,
+    local_endpoint: str | None = None,
     inference_mode: str,
     project_root: str | Path | None = None,
+    variables: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Compose and validate native OpenCode JSON files."""
+    """Compose and validate native OpenCode JSON files.
+
+    Provider ``settings`` string values may use strict ``${NAME}`` variables
+    resolved from the project sbxenv mapping before validation.
+    """
     root = Path(repo_root)
     composed: dict[str, Any] = {}
     for reference in files:
@@ -107,18 +135,29 @@ def compose_config(
         composed = merge_json(composed, document)
     if not isinstance(composed, dict):
         raise SecurityBlock("composed OpenCode config is not an object")
+    providers = composed.get("providers")
+    if isinstance(providers, dict):
+        for provider_name, provider in providers.items():
+            if isinstance(provider, dict) and "settings" in provider:
+                provider["settings"] = _resolve_settings_strings(
+                    provider["settings"],
+                    variables,
+                    f"providers.{provider_name}.settings",
+                )
     local_base_urls = _find_local_provider_base_urls(composed)
     if inference_mode == "local-only":
+        if not local_endpoint:
+            raise SecurityBlock("local-only project has no project inference.local.endpoint")
         model = composed.get("model")
         if not isinstance(model, str) or not model.startswith("local/"):
             raise SecurityBlock("local-only projects must select a model under the native 'local' provider")
         if not local_base_urls:
             raise SecurityBlock("local-only project has no native local provider baseURL")
         for path, value in local_base_urls:
-            if value != platform_endpoint:
+            if value != local_endpoint:
                 raise SecurityBlock(
-                    "local inference endpoint in OpenCode JSON disagrees with platform.yaml: "
-                    f"{'.'.join(path)} = {value!r} != {platform_endpoint!r}"
+                    "local inference endpoint in OpenCode JSON disagrees with project inference.local.endpoint: "
+                    f"{'.'.join(path)} = {value!r} != {local_endpoint!r}"
                 )
     return composed
 

@@ -45,11 +45,6 @@ security:
       host_mcp: false
       shared_skills: false
 
-inference:
-  local:
-    endpoint: http://192.0.2.10:1234/v1
-    model_id: null
-
 connection:
   strategy: managed-server
   guest_port: 49374

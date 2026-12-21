@@ -57,10 +57,13 @@ unparseable mount fails hard in both modes.
 - Effective network decisions are checked with the native read-only
   `sbx policy check` evaluator; desired allow/deny rules must match.
 - Guest OpenCode configuration is read back and compared with the reviewed
-  composition. Agent-editable drift is reported.
+  composition. Agent-editable drift is reported. Local-only comparison uses the
+  project-resolved endpoint; profiles/OpenCode may use strict project sbxenv
+  variables, validated after substitution and hashed with plan/receipts.
 - Local-only projects must explicitly deny hosted inference endpoints, including
   routes a kit may grant. A deny in the project scope takes precedence; this is
-  checked live rather than assumed.
+  checked live rather than assumed. A local-only resolved local endpoint that
+  targets a hosted inference host is rejected.
 - Declared native kits are passed through without custom source restrictions,
   shown in the plan, recorded in the receipt, and reported by verification.
   Inherited/kit network rules are listed in full and never claimed as owned.

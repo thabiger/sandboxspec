@@ -187,6 +187,7 @@ Before committing:
 Use these boundaries when placing new code:
 
 - `src/sandboxspec/config.py` — safe loading, owned-schema validation and catalog/project resolution.
+- `src/sandboxspec/variables.py` — strict `${NAME}` interpolation from project `sbxenv` env values.
 - `src/sandboxspec/scaffold.py` — project-owned `.sandbox` scaffolding from the catalog blueprint.
 - `src/sandboxspec/tui.py` — interactive terminal pickers for CLI selections.
 - `src/sandboxspec/guardrails.py` — enforced/warn mode findings and warning formatting.

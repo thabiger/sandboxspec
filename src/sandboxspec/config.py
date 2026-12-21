@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 import yaml
 
+from sandboxspec import variables
 from sandboxspec.errors import ConfigError
 from sandboxspec.guardrails import validate_mode
 
@@ -651,15 +652,69 @@ def _validate_destination(value: Any, where: str, *, allow_wildcards: bool) -> t
     return host_part.lower().rstrip("."), port
 
 
-def validate_rule(entry: Any, where: str, *, decision: str) -> dict[str, Any]:
+def normalize_inference_endpoint(value: str, where: str = "inference endpoint") -> tuple[str, str]:
+    """Validate an absolute HTTP(S) inference endpoint and return endpoint and destination."""
+    endpoint = _str(value, where)
+    try:
+        parsed = urlparse(endpoint)
+    except ValueError as exc:
+        raise ConfigError(f"{where} is not a valid URL: {exc}") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ConfigError(f"{where} must be an absolute http(s) URL")
+    if parsed.username or parsed.password:
+        raise ConfigError(f"{where} must not embed credentials")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ConfigError(f"{where} has an invalid port: {exc}") from exc
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    host = parsed.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    return endpoint, f"{host}:{port}"
+
+
+def inference_endpoint_destination(value: str, where: str = "inference endpoint") -> str:
+    """Return the exact ``host:port`` network destination for an inference endpoint."""
+    return normalize_inference_endpoint(value, where)[1]
+
+
+def _validate_destination_template(value: Any, where: str, *, allow_wildcards: bool) -> None:
+    text = _str(value, where)
+    names = variables.validate_template(text, where)
+    if not names:
+        _validate_destination(text, where, allow_wildcards=allow_wildcards)
+        return
+    if any(char.isspace() for char in text):
+        raise ConfigError(f"{where} may not contain whitespace")
+    if "://" in text or "@" in text:
+        raise ConfigError(f"{where} must be a host[:port], not a URL or credential")
+    if "/" in text:
+        raise ConfigError(f"{where} may not contain a path or CIDR when using variables")
+    if "*" in text and not allow_wildcards:
+        raise ConfigError(f"{where} broad wildcard allow rules are forbidden")
+
+
+def validate_rule(
+    entry: Any,
+    where: str,
+    *,
+    decision: str,
+    allow_template: bool = False,
+) -> dict[str, Any]:
     """Validate and normalize one network rule entry."""
     allowed = {"destination", "reason", "protocol", "method", "path", "query"}
     rule = _mapping(entry, where, allowed=allowed)
     if "destination" not in rule:
         raise ConfigError(f"{where}.destination is required")
     allow_wildcards = decision == "deny"
-    _validate_destination(rule["destination"], f"{where}.destination", allow_wildcards=allow_wildcards)
-    result: dict[str, Any] = {"destination": rule["destination"]}
+    destination = rule["destination"]
+    if allow_template:
+        _validate_destination_template(destination, f"{where}.destination", allow_wildcards=allow_wildcards)
+    else:
+        _validate_destination(destination, f"{where}.destination", allow_wildcards=allow_wildcards)
+    result: dict[str, Any] = {"destination": destination}
     if "reason" in rule:
         result["reason"] = _str(rule["reason"], f"{where}.reason")
     if "protocol" in rule:
@@ -690,11 +745,15 @@ def validate_rule(entry: Any, where: str, *, decision: str) -> dict[str, Any]:
 def load_platform(repo_root: str | Path) -> dict[str, Any]:
     """Load and validate the platform baseline envelope."""
     raw = load_yaml(platform_config_path(repo_root))
+    if isinstance(raw, dict) and "inference" in raw:
+        raise ConfigError(
+            "platform.inference was removed; declare inference.local.endpoint in "
+            ".sandbox/sandbox.yaml and re-seed the host config with `sandboxspec config init --force`"
+        )
     allowed = {
         "schema_version",
         "sbx",
         "security",
-        "inference",
         "connection",
         "backup",
     }
@@ -738,17 +797,6 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
     for key, value in sandbox_assertions.items():
         _bool(value, f"platform.security.assertions.sandbox.{key}")
 
-    inference = _mapping(platform.get("inference"), "platform.inference", allowed={"local"})
-    local = _mapping(inference.get("local"), "platform.inference.local", allowed={"endpoint", "model_id"})
-    endpoint = _str(local.get("endpoint"), "platform.inference.local.endpoint")
-    parsed = urlparse(endpoint)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ConfigError("platform.inference.local.endpoint must be an absolute http(s) URL")
-    if parsed.username or parsed.password:
-        raise ConfigError("inference endpoint must not embed credentials")
-    if local.get("model_id") is not None:
-        _str(local["model_id"], "platform.inference.local.model_id")
-
     connection = _mapping(
         platform.get("connection"),
         "platform.connection",
@@ -783,9 +831,6 @@ def load_platform(repo_root: str | Path) -> dict[str, Any]:
                 "sbx": {"settings": setting_assertions},
                 "sandbox": sandbox_assertions,
             }
-        },
-        "inference": {
-            "local": {"endpoint": endpoint, "model_id": local.get("model_id")},
         },
         "connection": {
             "strategy": connection["strategy"],
@@ -833,7 +878,12 @@ def load_profile(repo_root: str | Path, reference: str, *, project_root: str | P
         block = _mapping(policy.get(decision, {}), f"profile {reference}.sbx.policy.{decision}", allowed={"network"})
         rules = _list(block.get("network", []), f"profile {reference}.sbx.policy.{decision}.network")
         result[decision] = [
-            validate_rule(rule, f"profile {reference}.{decision}[{index}]", decision=decision)
+            validate_rule(
+                rule,
+                f"profile {reference}.{decision}[{index}]",
+                decision=decision,
+                allow_template=True,
+            )
             for index, rule in enumerate(rules)
         ]
     return result
@@ -1039,11 +1089,11 @@ def load_project(
     if len(set(profile_names)) != len(profile_names):
         raise ConfigError("project network profiles contain duplicates")
     allow = [
-        validate_rule(rule, f"project.network.allow[{index}]", decision="allow")
+        validate_rule(rule, f"project.network.allow[{index}]", decision="allow", allow_template=True)
         for index, rule in enumerate(_list(network.get("allow", []), "project.network.allow"))
     ]
     deny = [
-        validate_rule(rule, f"project.network.deny[{index}]", decision="deny")
+        validate_rule(rule, f"project.network.deny[{index}]", decision="deny", allow_template=True)
         for index, rule in enumerate(_list(network.get("deny", []), "project.network.deny"))
     ]
 
@@ -1118,17 +1168,36 @@ def load_project(
     inference = _mapping(
         project.get("inference"),
         "project.inference",
-        allowed={"mode", "allow_hosted_data_transfer"},
+        allowed={"mode", "allow_hosted_data_transfer", "local"},
     )
-    mode = _enum(inference.get("mode"), "project.inference.mode", {"local-only", "hosted-go"})
+    mode = _enum(inference.get("mode"), "project.inference.mode", {"local-only", "hosted", "hosted-go"})
     allow_hosted = _bool(
         inference.get("allow_hosted_data_transfer", False),
         "project.inference.allow_hosted_data_transfer",
     )
     if mode == "local-only" and allow_hosted:
         raise ConfigError("local-only inference may not allow hosted data transfer")
-    if mode == "hosted-go" and not allow_hosted:
-        raise ConfigError("hosted-go inference requires allow_hosted_data_transfer: true")
+    if mode in {"hosted", "hosted-go"} and not allow_hosted:
+        raise ConfigError(f"{mode} inference requires allow_hosted_data_transfer: true")
+    local_block: dict[str, Any] | None = None
+    if inference.get("local") is not None:
+        local = _mapping(
+            inference.get("local"),
+            "project.inference.local",
+            allowed={"endpoint", "model_id"},
+        )
+        if "endpoint" not in local:
+            raise ConfigError("project.inference.local.endpoint is required")
+        endpoint = _str(local["endpoint"], "project.inference.local.endpoint")
+        variables.validate_template(endpoint, "project.inference.local.endpoint")
+        if "${" not in endpoint:
+            normalize_inference_endpoint(endpoint, "project.inference.local.endpoint")
+        model_id = local.get("model_id")
+        if model_id is not None:
+            model_id = _str(model_id, "project.inference.local.model_id")
+        local_block = {"endpoint": endpoint, "model_id": model_id}
+    if mode == "local-only" and local_block is None:
+        raise ConfigError("project.inference.local.endpoint is required for local-only inference")
 
     secrets = _mapping(project.get("secrets", {}), "project.secrets", allowed={"references"})
     references = _list(secrets.get("references", []), "project.secrets.references")
@@ -1161,7 +1230,11 @@ def load_project(
             "connection": connection,
             "host_port": host_port,
         },
-        "inference": {"mode": mode, "allow_hosted_data_transfer": allow_hosted},
+        "inference": {
+            "mode": mode,
+            "allow_hosted_data_transfer": allow_hosted,
+            "local": local_block,
+        },
         "secrets": {"references": references},
         "backup": {"sessions": sessions, "databases": databases},
         "security": {"mode": guardrail_mode},

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
+from sandboxspec import variables as variable_resolver
 from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.runner import Runner, display_argv, redact_text
 
@@ -138,10 +139,27 @@ class ComposedRules:
     denies: list[NetworkRule] = field(default_factory=list)
     suppressed_allows: list[NetworkRule] = field(default_factory=list)
     origins: dict[tuple[Any, ...], list[str]] = field(default_factory=dict)
+    resolutions: list[tuple[str, variable_resolver.ResolvedValue]] = field(default_factory=list)
 
     def all_rules(self) -> list[NetworkRule]:
         """Return denies followed by allows for deterministic planning."""
         return [*self.denies, *self.allows]
+
+
+def _resolve_rule_entry(
+    entry: Mapping[str, Any],
+    where: str,
+    decision: str,
+    variables: Mapping[str, str] | None,
+    resolutions: list[tuple[str, variable_resolver.ResolvedValue]],
+) -> dict[str, Any]:
+    destination = entry.get("destination")
+    if not isinstance(destination, str) or "${" not in destination:
+        return dict(entry)
+    resolved = variable_resolver.resolve_with_info(destination, variables or {}, where)
+    resolutions.append((where, resolved))
+    resolved_entry = {**entry, "destination": resolved.resolved}
+    return config.validate_rule(resolved_entry, where, decision=decision)
 
 
 def _load_profile_chain(
@@ -167,8 +185,13 @@ def compose_profiles(
     project_deny: Sequence[Mapping[str, Any]],
     *,
     project_root: str | Path | None = None,
+    variables: Mapping[str, str] | None = None,
 ) -> ComposedRules:
-    """Compose profiles and project rules with deny suppression."""
+    """Compose profiles and project rules with deny suppression.
+
+    Profile and project rule destinations may contain strict ``${NAME}``
+    placeholders resolved from ``variables`` before validation and composition.
+    """
     root = Path(repo_root)
     local_root = None if project_root is None else Path(project_root)
     composed = ComposedRules()
@@ -184,22 +207,43 @@ def compose_profiles(
     for name, profile in ordered:
         for decision in ("allow", "deny"):
             target = composed.allows if decision == "allow" else composed.denies
-            for entry in profile[decision]:
-                rule = _rule_from_config(entry, decision)
+            for index, entry in enumerate(profile[decision]):
+                resolved_entry = _resolve_rule_entry(
+                    entry,
+                    f"profile {name}.{decision}[{index}]",
+                    decision,
+                    variables,
+                    composed.resolutions,
+                )
+                rule = _rule_from_config(resolved_entry, decision)
                 if rule.identity() in seen_rules:
                     composed.origins.setdefault(rule.identity(), []).append(name)
                     continue
                 seen_rules.add(rule.identity())
                 target.append(rule)
                 composed.origins.setdefault(rule.identity(), []).append(name)
-    for entry in project_allow:
-        rule = _rule_from_config(entry, "allow")
+    for index, entry in enumerate(project_allow):
+        resolved_entry = _resolve_rule_entry(
+            entry,
+            f"project.network.allow[{index}]",
+            "allow",
+            variables,
+            composed.resolutions,
+        )
+        rule = _rule_from_config(resolved_entry, "allow")
         if rule.identity() not in seen_rules:
             seen_rules.add(rule.identity())
             composed.allows.append(rule)
             composed.origins.setdefault(rule.identity(), []).append("project")
-    for entry in project_deny:
-        rule = _rule_from_config(entry, "deny")
+    for index, entry in enumerate(project_deny):
+        resolved_entry = _resolve_rule_entry(
+            entry,
+            f"project.network.deny[{index}]",
+            "deny",
+            variables,
+            composed.resolutions,
+        )
+        rule = _rule_from_config(resolved_entry, "deny")
         if rule.identity() not in seen_rules:
             seen_rules.add(rule.identity())
             composed.denies.append(rule)
