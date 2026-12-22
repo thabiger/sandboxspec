@@ -54,7 +54,9 @@ def _host_project(repo_root: Path, tmp_path: Path, name: str = "host-api") -> Pa
 
 
 def _context_runner(project_dir: Path, name: str = "host-api") -> FakeRunner:
-    def handler(argv: list[str], _kwargs: dict[str, Any]):
+    def handler(  # noqa: PLR0911  fake native CLI dispatcher
+        argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv[:3] == ["sbx", "env", "plan"]:
             return result(argv, stdout="ENVIRONMENT\n  Name: host-api\n")
         if argv[:3] == ["sbx", "policy", "ls"]:
@@ -459,7 +461,9 @@ def test_host_preflight_requires_existing_project_root(repo_root: Path, tmp_path
         project_commissioning.workspace_preflight(context)
 
 
-def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_path: Path) -> None:
+def test_host_verify_reports_contract_and_mismatch_fails(  # noqa: C901, PLR0915  contract test
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     state = StateStore(tmp_path / "state")
     context = load_project_context(
@@ -476,7 +480,9 @@ def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_pa
         expected[target] = rule.decision == "allow"
     observed_workspace = {"value": str(project_dir)}
 
-    def handler(argv: list[str], _kwargs: dict[str, Any]):
+    def handler(  # noqa: PLR0911  fake native CLI dispatcher
+        argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv[:2] == ["sbx", "ls"]:
             return result(argv, stdout=json.dumps(sandbox_list("host-api")))
         if argv[:2] == ["sbx", "inspect"]:

@@ -62,7 +62,9 @@ def _edit_manifest(project_dir: Path, mutate) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
-def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> None:
+def test_scaffold_and_project_owned_plan(  # noqa: PLR0915  contract test
+    repo_root: Path, tmp_path: Path
+) -> None:
     project_dir = _project_dir(tmp_path)
     created = scaffold_project(project_dir, catalog_root=repo_root)
     assert created.project_name == "workspace-api"

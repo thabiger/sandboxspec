@@ -128,42 +128,18 @@ max-nested-blocks = 3
 ban-relative-imports = "all"
 
 [tool.ruff.lint.per-file-ignores]
+# Tests follow the project test policy: assertions, literals, fixtures without
+# full public-API annotation/docstring requirements.
 "tests/**" = ["S101", "PLR2004", "ANN", "ARG", "D"]
 # CLI entry points own argparse flags and explicit stdout/stderr output.
-"**/entrypoints/cli*" = ["FBT001", "FBT002", "T201"]
-"src/sandboxspec/domain/scaffold.py" = ["PLR0913"]
-"src/sandboxspec/entrypoints/commands/backup.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/config.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/connect.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/discover.py" = ["ANN401", "T201"]
-"src/sandboxspec/entrypoints/commands/host.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/init.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "T201"]
-"src/sandboxspec/entrypoints/commands/provision.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/reconcile.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/remove.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/restore.py" = ["T201"]
-"src/sandboxspec/entrypoints/commands/verify.py" = ["T201"]
-"src/sandboxspec/entrypoints/tui.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RUF001"]
-"src/sandboxspec/errors.py" = ["N818"]
-"src/sandboxspec/adapters/native_runner.py" = ["PLR0913", "S603"]
-"src/sandboxspec/services/scaffold_project.py" = ["C901", "PLR0912", "PLR0913", "PLR0915"]
-"tests/fake_runner.py" = ["PLR0913"]
-"tests/integration/test_cli_fake.py" = ["PLR0913", "PLR0917", "S603"]
-"tests/unit/test_config.py" = ["S104"]
-"tests/unit/test_environment.py" = ["S104"]
-"tests/unit/test_host_mount.py" = ["C901", "PLR0911", "PLR0915"]
-"tests/unit/test_policy.py" = ["PLR0911"]
-"tests/unit/test_project.py" = ["C901", "PLR0911"]
-"tests/unit/test_settings.py" = ["C901", "PLR0911", "PLR0912"]
-"tests/unit/test_workspace.py" = ["PLR0915"]
+"src/sandboxspec/entrypoints/**" = ["T201"]
+"**/entrypoints/cli*" = ["FBT001", "FBT002"]
+# CLI contract test files keep their existing lint exceptions.
 "tests/contracts/cli_harness.py" = ["C901", "E501", "PLR0911", "PLR0912", "PLR0915", "S105"]
 "tests/contracts/test_cli_contract.py" = ["E501", "PLR0911", "PLR0915", "S105"]
-"tests/unit/test_backup_restore.py" = ["C901", "PLR0911", "PLR0912", "PLR0915", "S108"]
-"tests/unit/test_project_lifecycle.py" = ["C901", "PLR0911", "PLR0912", "PLR0915", "S105"]
-"tests/unit/test_runtime_safety.py" = ["PLR0911", "S105"]
 
 [tool.ruff.format]
-# Existing test files with legacy formatting.
+# CLI contract test files retain their existing formatting.
 exclude = [
   "tests/contracts/cli_harness.py",
   "tests/contracts/test_cli_contract.py",

@@ -30,7 +30,9 @@ from tests.support import (
 def _runner(policy_rules: list[dict[str, Any]] | None = None) -> FakeRunner:
     rules = policy_rules or []
 
-    def handler(argv: list[str], _kwargs: dict[str, Any]):
+    def handler(  # noqa: PLR0911  fake native CLI dispatcher
+        argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv[:3] == ["sbx", "env", "plan"]:
             return result(argv, stdout="ENVIRONMENT\n  Name: demo-api\n")
         if argv[:3] == ["sbx", "policy", "ls"]:
@@ -121,7 +123,9 @@ def test_warn_mode_plan_receipt_and_declared_kits(repo_root: Path, tmp_path: Pat
     assert any(item["field"] == "workspace" for item in receipt["accepted_warnings"])
 
 
-def test_verify_warn_mode_reports_warnings_not_failures(repo_root: Path, tmp_path: Path) -> None:
+def test_verify_warn_mode_reports_warnings_not_failures(  # noqa: C901  warn-mode contract test
+    repo_root: Path, tmp_path: Path
+) -> None:
     root = _warn_repo(repo_root, tmp_path)
     state = StateStore(tmp_path / "state")
     context = load_project_context("demo-api", root=root, state=state, runner=_runner())
@@ -131,7 +135,9 @@ def test_verify_warn_mode_reports_warnings_not_failures(repo_root: Path, tmp_pat
         target = network._probe_target(rule.destination)
         expected[target] = rule.decision == "allow"
 
-    def handler(argv: list[str], _kwargs: dict[str, Any]):
+    def handler(  # noqa: PLR0911  fake native CLI dispatcher
+        argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv[:2] == ["sbx", "ls"]:
             return result(argv, stdout=json.dumps(sandbox_list("demo-api")))
         if argv[:2] == ["sbx", "inspect"]:

@@ -13,6 +13,9 @@ from sandboxspec.domain.errors import ConflictError, SecurityBlock
 from tests.fake_runner import FakeRunner, inspect_payload, result, sandbox_list
 from tests.support import create_environment, load_composition, plan_environment, repository
 
+# Intentionally invalid non-loopback hostIP for port validation rejection tests.
+_WILDCARD_HOST = "0.0.0.0"  # noqa: S104  invalid non-loopback fixture
+
 
 def test_load_composition_and_hashes(repo_root: Path) -> None:
     project = repository(repo_root).project("demo-api")
@@ -175,7 +178,7 @@ FEATURE_CASES = [
         "S07",
         "registries.ghcr.io.secret.command",
     ),
-    ({"ports": [{"sandbox": 80, "host": 80, "hostIP": "0.0.0.0"}]}, "S05", "ports[0].hostIP"),
+    ({"ports": [{"sandbox": 80, "host": 80, "hostIP": _WILDCARD_HOST}]}, "S05", "ports[0].hostIP"),
     ({"sandboxOptions": {"template": "custom"}}, "S03", "sandboxOptions.template"),
     ({"sandboxOptions": {"profile": "corp"}}, "S03", "sandboxOptions.profile"),
     ({"sandboxOptions": {"gpu": True}}, "S03", "sandboxOptions.gpu"),

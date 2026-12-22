@@ -222,7 +222,7 @@ def _initial_cursor(options: Sequence[Option], selected: str | None = None) -> i
 def _row_line(
     option: Option, label_width: int, *, cursor: bool, marker: str, ascii_marks: bool
 ) -> str:
-    pointer = (">" if ascii_marks else "❯") if cursor else " "
+    pointer = (">" if ascii_marks else "\u276f") if cursor else " "
     parts = [f"{pointer} {marker} {option.label.ljust(label_width)}"]
     if option.hint:
         parts.append(option.hint)
@@ -246,7 +246,7 @@ def _option_marker(
     return "●" if index == cursor else "○"
 
 
-def _option_rows(
+def _option_rows(  # noqa: PLR0913  picker render context parameters
     options: Sequence[Option],
     start: int,
     end: int,
@@ -280,7 +280,7 @@ def _ensure_options(options: Sequence[Option]) -> None:
         raise ValueError("picker requires at least one enabled option")
 
 
-def _picker_lines(
+def _picker_lines(  # noqa: PLR0913  picker render context parameters
     title: str,
     controls: str,
     options: Sequence[Option],

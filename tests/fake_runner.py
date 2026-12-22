@@ -33,7 +33,7 @@ def result(argv: Sequence[str], code: int = 0, stdout: str = "", stderr: str = "
     return CommandResult(tuple(argv), code, stdout, stderr, 0.0)
 
 
-def setting(
+def setting(  # noqa: PLR0913  mirrors native setting metadata fields
     key: str,
     native_type: str,
     value: Any,
@@ -129,7 +129,7 @@ def policy_payload(rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {"rules": rules or []}
 
 
-def native_rule(
+def native_rule(  # noqa: PLR0913  mirrors native policy rule fields
     rule_id: str,
     decision: str,
     resource: str,

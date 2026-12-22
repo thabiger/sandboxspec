@@ -98,16 +98,12 @@ def _resource_covers(resource: str, target: str) -> bool:
     target_host, target_port = _split_target(target)
     if resource_port is not None and target_port is not None and resource_port != target_port:
         return False
-    if resource_host in {"**", "*"}:
-        return True
-    if resource_host == target_host:
+    if resource_host in {"**", "*"} or resource_host == target_host:
         return True
     if resource_host.startswith("*."):
         suffix = resource_host[1:]
         return target_host.endswith(suffix) and target_host != suffix[1:]
-    if resource_host.startswith("**."):
-        return target_host.endswith(resource_host[2:])
-    return False
+    return resource_host.startswith("**.") and target_host.endswith(resource_host[2:])
 
 
 class _BackupNative:
@@ -171,18 +167,26 @@ class _BackupNative:
             return result(argv, code=1, stderr="missing copy arguments")
         source, destination = argv[2], argv[3]
         if ":" in source and ":" not in destination:
-            if self.copy_fail:
-                return result(argv, code=1, stderr="copy failed")
-            _write_archive(Path(destination), self.archive_member)
-            return result(argv)
+            return self._copy_out(argv, destination)
         if ":" not in source and ":" in destination:
-            guest_path = destination.split(":", 1)[1]
-            if guest_path.endswith("/opencode/opencode.json"):
-                self.guest_files[guest_path] = Path(source).read_text(encoding="utf-8")
-            return result(argv)
+            return self._copy_in(argv, source, destination)
         return result(argv, code=1, stderr="unsupported copy")
 
-    def _guest_exec(self, argv: list[str]):
+    def _copy_out(self, argv: list[str], destination: str):
+        if self.copy_fail:
+            return result(argv, code=1, stderr="copy failed")
+        _write_archive(Path(destination), self.archive_member)
+        return result(argv)
+
+    def _copy_in(self, argv: list[str], source: str, destination: str):
+        guest_path = destination.split(":", 1)[1]
+        if guest_path.endswith("/opencode/opencode.json"):
+            self.guest_files[guest_path] = Path(source).read_text(encoding="utf-8")
+        return result(argv)
+
+    def _guest_exec(  # noqa: C901, PLR0911, PLR0912  fake guest dispatcher
+        self, argv: list[str]
+    ):
         command = argv[argv.index("--") + 1 :] if "--" in argv else []
         if len(command) >= 3 and command[:2] == ["/bin/sh", "-c"] and "id -un" in command[2]:
             return result(argv, stdout=_PROBE_OUTPUT + "\n")
@@ -209,7 +213,9 @@ class _BackupNative:
             return result(argv, code=1, stderr=f"cat: {path}: No such file or directory")
         return result(argv)
 
-    def handle(self, argv: list[str], _kwargs: dict[str, Any]):
+    def handle(  # noqa: C901, PLR0911, PLR0912  fake native CLI dispatcher
+        self, argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv == ["sbx", "settings", "ls", "--format", "json"]:
             visible = [item for item in settings_payload() if item["key"] != "feature.ssh"]
             return result(argv, stdout=json.dumps(visible))
@@ -357,7 +363,7 @@ def _restore_plan_and_apply(capsys: pytest.CaptureFixture[str], backup_id: str) 
     return plan_output, capsys.readouterr().out
 
 
-def test_create_backup_success_writes_manifest_sessions_and_index(
+def test_create_backup_success_writes_manifest_sessions_and_index(  # noqa: PLR0915  contract test
     repo_root: Path, tmp_path: Path
 ) -> None:
     project_data, files, platform = _demo_inputs(repo_root)
@@ -546,7 +552,7 @@ def test_create_backup_copy_failure_cleans_host_staging(repo_root: Path, tmp_pat
     guest_archive = guest_tar[guest_tar.index("-czf") + 1]
     # the guest /tmp archive is left behind when sbx cp fails;
     # host staging is cleaned.
-    assert guest_archive.startswith("/tmp/sandboxspec-")
+    assert guest_archive.startswith("/tmp/sandboxspec-")  # noqa: S108  documented guest path
     assert not any(
         call[:2] == ["sbx", "exec"] and "rm" in call and guest_archive in call
         for call in native.runner.calls
@@ -693,7 +699,7 @@ def test_validate_backup_host_skipped_manifest_rules(tmp_path: Path) -> None:
             ArchiveStore().validate_backup(directory, max_uncompressed_gib=1)
 
 
-def test_restore_flow_success_writes_receipt_and_journal(
+def test_restore_flow_success_writes_receipt_and_journal(  # noqa: PLR0915  contract test
     repo_root: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

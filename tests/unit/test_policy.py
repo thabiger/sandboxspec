@@ -19,7 +19,9 @@ from tests.support import compose_profiles
 def _handler_for_rules(rules: list[dict[str, Any]]):
     counter = {"n": 0}
 
-    def handler(argv: list[str], _kwargs: dict[str, Any]):
+    def handler(  # noqa: PLR0911  fake sbx policy dispatcher
+        argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv[:3] == ["sbx", "policy", "ls"]:
             return result(argv, stdout=json.dumps(policy_payload(rules)))
         if argv[:4] == ["sbx", "policy", "allow", "network"] or argv[:4] == [

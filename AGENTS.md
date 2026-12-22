@@ -154,9 +154,15 @@ The project enables Ruff’s pydocstyle rules for `src/sandboxspec/` (tests are
 exempt). Run:
 
 ```bash
+./check.sh
 make lint
 make test
 ```
+
+Permanent Ruff exceptions are limited to the test policy (`S101`/`PLR2004`/
+`ANN`/`ARG`/`D`), CLI output and flags in `entrypoints/` (`T201`; `FBT001`/
+`FBT002` in `entrypoints/cli*`), and the CLI contract tests (`tests/contracts/**`). Add a narrow inline
+`# noqa: CODE  reason` only when a change would harm clarity.
 
 If a new public symbol is intentionally undocumented, do not add a blanket ignore.
 Either document it or explain the exception in this file.

@@ -87,7 +87,7 @@ def _scenario(tmp_path: Path) -> tuple[Path, Path, Path]:
     return path, bin_dir, calls
 
 
-def _invoke(
+def _invoke(  # noqa: PLR0913, PLR0917  test process-invocation helper
     tmp_path: Path,
     scenario: Path,
     bin_dir: Path,
@@ -107,7 +107,7 @@ def _invoke(
     env.pop("BACKUP", None)
     env.pop("SANDBOXSPEC_CATALOG", None)
     env.update(extra_env)
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603  test launches local module interpreter
         [sys.executable, "-m", "sandboxspec", *(script_args or [])],
         cwd=repo,
         env=env,
@@ -117,7 +117,7 @@ def _invoke(
     )
 
 
-def _run(
+def _run(  # noqa: PLR0913, PLR0917  test process-invocation helper
     tmp_path: Path,
     scenario: Path,
     bin_dir: Path,

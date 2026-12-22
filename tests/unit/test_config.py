@@ -12,6 +12,9 @@ from sandboxspec.domain import values as domain_values
 from sandboxspec.domain.errors import ConfigError, SecurityBlock
 from tests.support import repository
 
+# Intentionally invalid non-loopback hostIP for port validation rejection tests.
+_WILDCARD_HOST = "0.0.0.0"  # noqa: S104  invalid non-loopback fixture
+
 
 def test_duplicate_yaml_key_rejected(tmp_path: Path) -> None:
     path = tmp_path / "duplicate.yaml"
@@ -98,7 +101,7 @@ def test_native_env_allowed_and_forbidden(tmp_path: Path) -> None:
         ({"sandboxOptions": {"writableEnvFiles": True}}, "writable"),
         ({"sandboxOptions": {"fuse": True}}, "FUSE"),
         ({"sandboxOptions": {"skills": "readonly"}}, "skills"),
-        ({"ports": [{"sandbox": 80, "host": 80, "hostIP": "0.0.0.0"}]}, "loopback"),
+        ({"ports": [{"sandbox": 80, "host": 80, "hostIP": _WILDCARD_HOST}]}, "loopback"),
     ],
 )
 def test_native_env_forbidden_fields(mutation: dict, message: str) -> None:

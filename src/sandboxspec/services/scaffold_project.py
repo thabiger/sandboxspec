@@ -467,27 +467,23 @@ class ScaffoldProjectService:
         self,
         template_name: str,
         root: Path,
-        *,
-        profiles: Sequence[str] | None,
-        extra_profiles: Sequence[str],
-        excluded_profiles: Sequence[str],
-        inference_mode: str,
+        request: ScaffoldProjectRequest,
     ) -> list[str]:
-        if profiles is not None:
+        if request.profiles is not None:
             return self.validate_starter_profiles(
                 ValidateStarterProfilesRequest(
-                    profiles=profiles,
+                    profiles=request.profiles,
                     project_root=root,
-                    inference_mode=inference_mode,
+                    inference_mode=request.inference_mode,
                 )
             )
         return self.starter_profiles(
             StarterProfilesRequest(
                 template_name=template_name,
                 project_root=root,
-                extra_profiles=extra_profiles,
-                excluded_profiles=excluded_profiles,
-                inference_mode=inference_mode,
+                extra_profiles=request.extra_profiles,
+                excluded_profiles=request.excluded_profiles,
+                inference_mode=request.inference_mode,
             )
         )
 
@@ -543,14 +539,7 @@ class ScaffoldProjectService:
             request.name if request.name is not None else derive_project_name(root)
         )
         template_name = self._resolve_template_name(root, request.template)
-        final_profiles = self._select_scaffold_profiles(
-            template_name,
-            root,
-            profiles=request.profiles,
-            extra_profiles=request.extra_profiles,
-            excluded_profiles=request.excluded_profiles,
-            inference_mode=request.inference_mode,
-        )
+        final_profiles = self._select_scaffold_profiles(template_name, root, request)
         manifest = self.starter_manifest(
             StarterManifestRequest(
                 name=project_name,

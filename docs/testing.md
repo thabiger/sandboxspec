@@ -24,6 +24,22 @@ exiting non-zero if any gate fails:
 `ruff format .` before running the same gates. It never bypasses or weakens a
 gate.
 
+Ruff formatting, Ruff lint and type checks block directly.
+Only permanent exceptions remain in `pyproject.toml`:
+
+- tests policy: `tests/**` ignores `S101`, `PLR2004`, `ANN`, `ARG` and `D`
+  (tests are exempt from pydocstyle);
+- CLI entry points: `src/sandboxspec/entrypoints/**` allows `T201` for stdout
+  results, and `**/entrypoints/cli*` allows `FBT001`/`FBT002` for argparse
+  boolean flags;
+- CLI contract tests: `tests/contracts/cli_harness.py` and
+  `tests/contracts/test_cli_contract.py` remain excluded from formatting and
+  keep their existing lint exceptions.
+
+Narrow inline `# noqa: CODE  reason` comments cover validated argv execution,
+CLI/TUI forwarding helpers and test fake native dispatchers or end-to-end
+contract assertions; blanket file ignores are not used. New formatting, lint, type, architecture or complexity
+regressions still fail.
 
 The existing `make test` and `make lint` targets run only the test suite and
 Ruff lint; individual gates can also be run with `.venv/bin/...`. `make lint`

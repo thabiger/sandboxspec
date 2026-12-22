@@ -363,7 +363,7 @@ def _choose_profiles_console(
     return selected
 
 
-def _choose_profiles(
+def _choose_profiles(  # noqa: PLR0913  interactive CLI forwarding options
     catalog: Path,
     service: bootstrap.ScaffoldProjectService,
     root: Path,
@@ -434,7 +434,7 @@ def _choose_workspace_mount(*, host_workspace: bool) -> str:
     )
 
 
-def _interactive_selection(
+def _interactive_selection(  # noqa: PLR0913  interactive CLI forwarding options
     project_root: Path,
     catalog_root: Path,
     *,

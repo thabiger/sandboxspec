@@ -198,7 +198,7 @@ def test_compose_config_does_not_rescan_variable_resolved_secret(
         ),
         encoding="utf-8",
     )
-    secret = "sk-abcdefghijklmnopqrstuvwx"
+    secret = "sk-abcdefghijklmnopqrstuvwx"  # noqa: S105  synthetic redaction fixture
 
     composed = compose_opencode_config(
         root,
@@ -345,7 +345,9 @@ def test_deploy_config_ignores_guest_chown_and_chmod_failures(
     composed = _composed_file(tmp_path)
     state = {"copied": False}
 
-    def handler(argv: list[str], _kwargs: dict[str, Any]):
+    def handler(  # noqa: PLR0911  fake native CLI dispatcher
+        argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv[:2] == ["sbx", "cp"]:
             state["copied"] = True
             return result(argv)

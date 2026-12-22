@@ -137,7 +137,7 @@ class Runner:
         timeout: float,
     ) -> subprocess.CompletedProcess[str]:
         try:
-            return subprocess.run(
+            return subprocess.run(  # noqa: S603  validated argv, never shell=True
                 list(command),
                 cwd=str(options.cwd) if options.cwd is not None else None,
                 env=merged_env,
@@ -233,7 +233,7 @@ class Runner:
         if env:
             merged_env.update(env)
         self._assert_no_cloud_environment(merged_env)
-        completed = subprocess.run(
+        completed = subprocess.run(  # noqa: S603  validated argv, never shell=True
             command,
             cwd=str(cwd) if cwd is not None else None,
             env=merged_env,

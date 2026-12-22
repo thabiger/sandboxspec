@@ -75,16 +75,12 @@ def _resource_covers(resource: str, target: str) -> bool:
     target_host, target_port = _split_target(target)
     if resource_port is not None and target_port is not None and resource_port != target_port:
         return False
-    if resource_host in {"**", "*"}:
-        return True
-    if resource_host == target_host:
+    if resource_host in {"**", "*"} or resource_host == target_host:
         return True
     if resource_host.startswith("*."):
         suffix = resource_host[1:]
         return target_host.endswith(suffix) and target_host != suffix[1:]
-    if resource_host.startswith("**."):
-        return target_host.endswith(resource_host[2:])
-    return False
+    return resource_host.startswith("**.") and target_host.endswith(resource_host[2:])
 
 
 class _LifecycleNative:
@@ -146,7 +142,9 @@ class _LifecycleNative:
             for rule in effective
         )
 
-    def handle(self, argv: list[str], _kwargs: dict[str, Any]):
+    def handle(  # noqa: C901, PLR0911, PLR0912, PLR0915  fake sbx dispatcher
+        self, argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv == ["sbx", "settings", "ls", "--format", "json"]:
             visible = [item for item in self.settings if item["key"] != "feature.ssh"]
             return result(argv, stdout=json.dumps(visible))
@@ -330,7 +328,7 @@ def test_provision_plan_is_deterministic_and_reflects_sandbox_and_receipt(
     assert receipt_plan.digest != plan.digest
 
 
-def test_provision_success_commissions_project_and_journals(
+def test_provision_success_commissions_project_and_journals(  # noqa: PLR0915  contract test
     repo_root: Path, tmp_path: Path
 ) -> None:
     state = StateStore(tmp_path / "state")
@@ -391,7 +389,7 @@ def test_provision_failure_journals_redacted_error_and_leaves_no_receipt(
 ) -> None:
     state = StateStore(tmp_path / "state")
     native = _LifecycleNative()
-    secret = "sk-1234567890abcdefghij"
+    secret = "sk-1234567890abcdefghij"  # noqa: S105  synthetic redaction fixture
     native.fail_create = f"native create failed with token {secret}"
     context = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
 

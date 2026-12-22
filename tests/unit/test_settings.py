@@ -20,7 +20,9 @@ class SettingsState:
     def payload(self) -> list[dict[str, Any]]:
         return list(self.records.values())
 
-    def handler(self, argv: list[str], _kwargs: dict[str, Any]):
+    def handler(  # noqa: C901, PLR0911, PLR0912  fake settings dispatcher
+        self, argv: list[str], _kwargs: dict[str, Any]
+    ):
         if argv[:3] == ["sbx", "settings", "ls"]:
             return result(argv, stdout=json.dumps(self.payload()))
         if argv[:3] == ["sbx", "settings", "get"]:
