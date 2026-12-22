@@ -54,6 +54,34 @@ def _parse_metadata(raw: object) -> dict[str, SettingMeta]:
     return result
 
 
+def _load_metadata_json(stdout: str, *, command: str) -> object:
+    try:
+        return json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise CapabilityError(f"could not parse `{command}`") from exc
+
+
+def _load_hidden_metadata(
+    gateway: SbxSettingsGateway,
+    metadata: dict[str, SettingMeta],
+    extra_keys: Sequence[str],
+) -> None:
+    """Query declared hidden keys in order, skipping listed or unavailable keys."""
+    for key in extra_keys:
+        if key in metadata:
+            continue
+        try:
+            metadata[key] = gateway.get_metadata(key)
+        except AppError as exc:
+            # Missing keys remain missing; callers turn that into an explicit
+            # capability/security issue rather than guessing a type or default.
+            logger.warning(
+                "hidden setting metadata unavailable: key=%s error=%s",
+                key,
+                redact_text(str(exc)),
+            )
+
+
 class SbxSettingsGateway:
     """Native metadata and set/unset command gateway for one runner."""
 
@@ -64,34 +92,15 @@ class SbxSettingsGateway:
     def load_metadata(self, extra_keys: Sequence[str] = ()) -> dict[str, SettingMeta]:
         """Load native setting metadata, querying declared hidden keys."""
         result = self._runner.run(["sbx", "settings", "ls", "--format", "json"])
-        try:
-            raw = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise CapabilityError("could not parse `sbx settings ls --format json`") from exc
+        raw = _load_metadata_json(result.stdout, command="sbx settings ls --format json")
         metadata = _parse_metadata(raw)
-        for key in extra_keys:
-            if key in metadata:
-                continue
-            try:
-                metadata[key] = self.get_metadata(key)
-            except AppError as exc:
-                # Missing keys remain missing; callers turn that into an explicit
-                # capability/security issue rather than guessing a type or default.
-                logger.warning(
-                    "hidden setting metadata unavailable: key=%s error=%s",
-                    key,
-                    redact_text(str(exc)),
-                )
-                continue
+        _load_hidden_metadata(self, metadata, extra_keys)
         return metadata
 
     def get_metadata(self, key: str) -> SettingMeta:
         """Load metadata for one native setting."""
         result = self._runner.run(["sbx", "settings", "get", key, "--json"])
-        try:
-            raw = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise CapabilityError(f"could not parse `sbx settings get {key} --json`") from exc
+        raw = _load_metadata_json(result.stdout, command=f"sbx settings get {key} --json")
         return _parse_metadata([raw])[key]
 
     def execute(self, change: SettingChange) -> None:

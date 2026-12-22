@@ -79,6 +79,17 @@ class VerificationPorts:
     state: StateRepository
 
 
+def _redacted_check_failure(
+    context: ProjectContext,
+    exc: AppError,
+    *,
+    log_message: str,
+) -> str:
+    detail = redact_text(str(exc))
+    logger.warning(log_message, context.project.name, detail)
+    return detail
+
+
 def _identity_check(
     context: ProjectContext,
     environment: NativeEnvironmentGateway,
@@ -114,11 +125,10 @@ def _workspace_check(
             mode=context.mode,
         )
     except AppError as exc:
-        detail = redact_text(str(exc))
-        logger.warning(
-            "workspace contract check failed: project=%s error=%s",
-            context.project.name,
-            detail,
+        detail = _redacted_check_failure(
+            context,
+            exc,
+            log_message="workspace contract check failed: project=%s error=%s",
         )
         return Check("workspace contract and loopback", CheckStatus.FAIL, detail), []
     warnings = [finding.display() for finding in inspection_warnings]
@@ -140,17 +150,41 @@ def _host_baseline_check(
         metadata = settings.load_metadata(settings_domain.platform_keys(context.platform))
         issues = security_domain.check_platform_assertions(context.platform, metadata)
     except AppError as exc:
-        detail = redact_text(str(exc))
-        logger.warning(
-            "host baseline check failed: project=%s error=%s",
-            context.project.name,
-            detail,
+        detail = _redacted_check_failure(
+            context,
+            exc,
+            log_message="host baseline check failed: project=%s error=%s",
         )
         return Check("host baseline", CheckStatus.FAIL, detail)
     if issues:
         detail = "; ".join(f"[{issue.code}] {issue.message}" for issue in issues)
         return Check("host baseline", CheckStatus.FAIL, detail)
     return Check("host baseline", CheckStatus.PASS, "mandatory effective settings satisfied")
+
+
+def _planned_policy_checks(
+    context: ProjectContext,
+    native: list[network_domain.NativeRule],
+) -> list[Check]:
+    return policy_plan_checks(policy_plan(context, native))
+
+
+def _effective_policy_decisions(
+    context: ProjectContext,
+    policy_service: PolicyReconciliationService,
+) -> Check:
+    violations = policy_service.verify_policy(context.project.name, context.composed)
+    return effective_policy_check(violations)
+
+
+def _policy_ownership(
+    context: ProjectContext,
+    native: list[network_domain.NativeRule],
+) -> Check:
+    expected_owned = network_domain.matching_owned_rule_ids(
+        native, context.composed, context.project.name
+    )
+    return policy_ownership_check(expected_owned, receipt_owned_rule_ids(context.receipt))
 
 
 def _policy_checks(
@@ -161,22 +195,14 @@ def _policy_checks(
     try:
         policy_service = PolicyReconciliationService(gateway)
         native = policy_service.load_native_rules()
-        planned = policy_plan(context, native)
-        checks.extend(policy_plan_checks(planned))
-        violations = policy_service.verify_policy(context.project.name, context.composed)
-        checks.append(effective_policy_check(violations))
-        expected_owned = network_domain.matching_owned_rule_ids(
-            native, context.composed, context.project.name
-        )
-        checks.append(
-            policy_ownership_check(expected_owned, receipt_owned_rule_ids(context.receipt))
-        )
+        checks.extend(_planned_policy_checks(context, native))
+        checks.append(_effective_policy_decisions(context, policy_service))
+        checks.append(_policy_ownership(context, native))
     except AppError as exc:
-        detail = redact_text(str(exc))
-        logger.warning(
-            "network policy check failed: project=%s error=%s",
-            context.project.name,
-            detail,
+        detail = _redacted_check_failure(
+            context,
+            exc,
+            log_message="network policy check failed: project=%s error=%s",
         )
         checks.append(Check("network policy", CheckStatus.FAIL, detail))
     return checks
@@ -235,15 +261,9 @@ def _receipt_checks(context: ProjectContext, hasher: FileHasher) -> list[Check]:
     return checks
 
 
-def _read_guest_config(
-    gateway: GuestGateway,
-    sandbox: str,
-) -> tuple[dict[str, object] | None, str | None]:
-    result = gateway.read_opencode_config(sandbox)
-    if result.returncode != 0:
-        return None, "guest config unreadable or sandbox stopped"
+def _parse_guest_config(stdout: str) -> tuple[dict[str, object] | None, str | None]:
     try:
-        payload: object = json.loads(result.stdout)
+        payload: object = json.loads(stdout)
     except json.JSONDecodeError:
         return None, "guest config is not valid JSON"
     if not isinstance(payload, dict):
@@ -251,11 +271,26 @@ def _read_guest_config(
     return cast("dict[str, object]", payload), None
 
 
+def _read_guest_config(
+    gateway: GuestGateway,
+    sandbox: str,
+) -> tuple[dict[str, object] | None, str | None]:
+    result = gateway.read_opencode_config(sandbox)
+    if result.returncode != 0:
+        return None, "guest config unreadable or sandbox stopped"
+    return _parse_guest_config(result.stdout)
+
+
 def _guest_config_checks(context: ProjectContext, gateway: GuestGateway) -> list[Check]:
     guest_config, error = _read_guest_config(gateway, context.project.name)
     if guest_config is None:
         return [Check("guest OpenCode config", CheckStatus.SKIP, error or "unreadable")]
     return [guest_config_check(context.opencode_config, guest_config)]
+
+
+def _secret_failure(context: ProjectContext, message: str) -> list[str]:
+    logger.warning("%s: project=%s", message, context.project.name)
+    return [message]
 
 
 def _secret_warnings(
@@ -266,13 +301,11 @@ def _secret_warnings(
         return []
     result = gateway.read_secret_metadata()
     if result.returncode != 0:
-        logger.warning("could not inspect native secret scopes: project=%s", context.project.name)
-        return ["could not inspect native secret scopes"]
+        return _secret_failure(context, "could not inspect native secret scopes")
     try:
         payload: object = json.loads(result.stdout)
     except json.JSONDecodeError:
-        logger.warning("could not parse native secret metadata: project=%s", context.project.name)
-        return ["could not parse native secret metadata"]
+        return _secret_failure(context, "could not parse native secret metadata")
     return secret_scope_warnings(payload)
 
 

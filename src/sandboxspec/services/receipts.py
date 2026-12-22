@@ -62,6 +62,40 @@ def receipt_warnings(warnings: Sequence[GuardrailFinding]) -> list[dict[str, str
 
 
 @dataclass(frozen=True)
+class _ContextReceiptFields:
+    """Shared context-derived receipt fields in builder evaluation order."""
+
+    workspace: Mapping[str, object]
+    source: Mapping[str, object]
+    kits: tuple[object, ...]
+    accepted_warnings: tuple[object, ...]
+    config_hashes: Mapping[str, object]
+
+
+def _context_receipt_fields(
+    context: ProjectContext,
+    hashes: Mapping[str, object],
+    warnings: Sequence[GuardrailFinding],
+) -> _ContextReceiptFields:
+    return _ContextReceiptFields(
+        workspace=workspace_contract_record(context.project.workspace),
+        source=resolve_project_source(context.root, context.project_root).to_dict(),
+        kits=tuple(cast("list[object]", safe_receipt_value(declared_kits(context.files)))),
+        accepted_warnings=tuple(receipt_warnings(warnings)),
+        config_hashes=hashes,
+    )
+
+
+def _owned_rule_ids(
+    context: ProjectContext,
+    policy_result: PolicyApplyResult | None,
+    adopted_rule_ids: Sequence[str],
+) -> set[str]:
+    added = policy_result.added_rule_ids if policy_result else []
+    return {*receipt_owned_rule_ids(context.receipt), *added, *adopted_rule_ids}
+
+
+@dataclass(frozen=True)
 class ProvisionReceiptRequest:
     """Outcome fields for a commissioned or provisioned receipt."""
 
@@ -103,6 +137,17 @@ class BackupReceiptUpdate:
     workspace_backup: object
 
 
+def _restore_record(request: RestoreReceiptRequest) -> dict[str, object]:
+    archive = cast("Mapping[str, object]", request.manifest.get("archive", {}))
+    sessions = cast("Mapping[str, object]", request.manifest.get("sessions", {}))
+    return {
+        "backup_id": request.backup_id,
+        "source_project": request.manifest.get("project"),
+        "archive_sha256": archive.get("sha256"),
+        "session_count": sessions.get("count"),
+    }
+
+
 class ReceiptBuilder:
     """Build immutable ownership receipts from typed context and command outcomes."""
 
@@ -118,26 +163,22 @@ class ReceiptBuilder:
         accepted_warnings = context.warnings if request.warnings is None else request.warnings
         checks = request.bootstrap.checks if request.bootstrap else []
         policy_result = request.policy_result
-        resolved_hashes = hashes
+        fields = _context_receipt_fields(context, hashes, accepted_warnings)
         return Receipt(
             schema_version=1,
             project=context.project.name,
             status=request.status,
             updated_at=updated_at,
             security_mode=context.mode,
-            workspace=workspace_contract_record(context.project.workspace),
-            source=resolve_project_source(context.root, context.project_root).to_dict(),
-            kits=tuple(cast("list[object]", safe_receipt_value(declared_kits(context.files)))),
-            accepted_warnings=tuple(receipt_warnings(accepted_warnings)),
-            config_hashes=resolved_hashes,
+            workspace=fields.workspace,
+            source=fields.source,
+            kits=fields.kits,
+            accepted_warnings=fields.accepted_warnings,
+            config_hashes=fields.config_hashes,
             sandbox={"name": context.project.name, "id": request.sandbox_id},
             policy={
                 "owned_rule_ids": sorted(
-                    {
-                        *receipt_owned_rule_ids(context.receipt),
-                        *(policy_result.added_rule_ids if policy_result else []),
-                        *request.adopted_rule_ids,
-                    }
+                    _owned_rule_ids(context, policy_result, request.adopted_rule_ids)
                 ),
                 "revoked_rule_ids": policy_result.revoked_rule_ids if policy_result else [],
             },
@@ -170,28 +211,22 @@ class ReceiptBuilder:
         """Build a reconciled receipt preserving existing receipt fields."""
         base_receipt = context.receipt if context.receipt is not None else Receipt.from_dict({})
         policy_result = request.policy_result
-        added = policy_result.added_rule_ids if policy_result else []
         revoked = set(policy_result.revoked_rule_ids if policy_result else [])
-        resolved_hashes = hashes
+        fields = _context_receipt_fields(context, hashes, request.warnings)
         return base_receipt.with_updates(
             schema_version=1,
             project=context.project.name,
             status="reconciled",
             updated_at=updated_at,
             security_mode=context.mode,
-            workspace=workspace_contract_record(context.project.workspace),
-            source=resolve_project_source(context.root, context.project_root).to_dict(),
-            kits=tuple(cast("list[object]", safe_receipt_value(declared_kits(context.files)))),
-            accepted_warnings=tuple(receipt_warnings(request.warnings)),
-            config_hashes=resolved_hashes,
+            workspace=fields.workspace,
+            source=fields.source,
+            kits=fields.kits,
+            accepted_warnings=fields.accepted_warnings,
+            config_hashes=fields.config_hashes,
             policy={
                 "owned_rule_ids": sorted(
-                    {
-                        *receipt_owned_rule_ids(context.receipt),
-                        *added,
-                        *request.adopted_rule_ids,
-                    }
-                    - revoked
+                    _owned_rule_ids(context, policy_result, request.adopted_rule_ids) - revoked
                 )
             },
             template={
@@ -215,27 +250,21 @@ class ReceiptBuilder:
         Writes the restored-unverified receipt shape: policy, connection,
         inference and opencode fields are intentionally not written yet.
         """
-        archive = cast("Mapping[str, object]", request.manifest.get("archive", {}))
-        sessions = cast("Mapping[str, object]", request.manifest.get("sessions", {}))
-        resolved_hashes = hashes
+        restore = _restore_record(request)
+        fields = _context_receipt_fields(context, hashes, request.warnings)
         return Receipt(
             schema_version=1,
             project=context.project.name,
             status="restored-unverified",
             updated_at=updated_at,
             security_mode=context.mode,
-            workspace=workspace_contract_record(context.project.workspace),
-            source=resolve_project_source(context.root, context.project_root).to_dict(),
-            config_hashes=resolved_hashes,
-            kits=tuple(cast("list[object]", safe_receipt_value(declared_kits(context.files)))),
-            accepted_warnings=tuple(receipt_warnings(request.warnings)),
+            workspace=fields.workspace,
+            source=fields.source,
+            config_hashes=fields.config_hashes,
+            kits=fields.kits,
+            accepted_warnings=fields.accepted_warnings,
             sandbox={"name": context.project.name, "id": request.sandbox_id},
-            restore={
-                "backup_id": request.backup_id,
-                "source_project": request.manifest.get("project"),
-                "archive_sha256": archive.get("sha256"),
-                "session_count": sessions.get("count"),
-            },
+            restore=restore,
             notes=_RESTORE_NOTE,
         )
 

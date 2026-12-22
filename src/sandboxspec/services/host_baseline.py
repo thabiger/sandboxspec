@@ -15,7 +15,6 @@ from pathlib import Path
 
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.catalog import PlatformSpec
-from sandboxspec.domain.errors import SecurityBlock
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.settings import (
@@ -127,23 +126,32 @@ def apply_settings_with_gateway(
     return result
 
 
-def _format_setting_plan(changes: Sequence[SettingChange]) -> str:
+def _format_change_header(change: SettingChange) -> str:
+    if change.effective_unchanged:
+        return f"  = {change.key}: already effective (source: {change.source})"
+    return f"  ~ {change.key}: {change.current!r} -> {change.desired!r} (source: {change.source})"
+
+
+def _format_change_details(change: SettingChange) -> list[str]:
     lines: list[str] = []
+    if change.blocked_reason:
+        lines.append(f"      BLOCKED: {redact_text(change.blocked_reason)}")
+    if change.requires_restart and not change.effective_unchanged:
+        lines.append("      requires daemon restart after apply")
+    lines.append(f"      {_display_argv(change.argv)}")
+    return lines
+
+
+def _format_change(change: SettingChange) -> list[str]:
+    return [_format_change_header(change), *_format_change_details(change)]
+
+
+def _format_setting_plan(changes: Sequence[SettingChange]) -> str:
     if not changes:
         return "No host settings changes."
+    lines: list[str] = []
     for change in changes:
-        if change.effective_unchanged:
-            marker = "="
-            detail = "already effective"
-        else:
-            marker = "~"
-            detail = f"{change.current!r} -> {change.desired!r}"
-        lines.append(f"  {marker} {change.key}: {detail} (source: {change.source})")
-        if change.blocked_reason:
-            lines.append(f"      BLOCKED: {redact_text(change.blocked_reason)}")
-        if change.requires_restart and not change.effective_unchanged:
-            lines.append("      requires daemon restart after apply")
-        lines.append(f"      {_display_argv(change.argv)}")
+        lines.extend(_format_change(change))
     return "\n".join(lines)
 
 
@@ -226,34 +234,6 @@ class HostBaselineService:
         platform_spec, metadata = self._collect()
         return self._issues(platform_spec, metadata)
 
-    def _apply_changes(
-        self,
-        changes: Sequence[SettingChange],
-        extra_keys: Sequence[str],
-    ) -> ApplyResult:
-        actionable = [change for change in changes if not change.effective_unchanged]
-        blocked = [change for change in actionable if change.blocked_reason]
-        if blocked:
-            keys = ", ".join(change.key for change in blocked)
-            raise SecurityBlock(f"settings plan is blocked by environment overrides: {keys}")
-        logger.info("applying host setting changes: actionable=%d", len(actionable))
-        before = self._settings.load_metadata(extra_keys)
-        verify_apply_preconditions(actionable, before)
-        result = ApplyResult()
-        for change in actionable:
-            self._settings.execute(change)
-            result.applied.append(change)
-            result.restart_required = result.restart_required or change.requires_restart
-        result.post_metadata = self._settings.load_metadata(extra_keys)
-        verify_apply_convergence(actionable, result.post_metadata)
-        result.skipped = [change for change in changes if change.effective_unchanged]
-        logger.info(
-            "applied host setting changes: applied=%d skipped=%d",
-            len(result.applied),
-            len(result.skipped),
-        )
-        return result
-
     def apply(self, approved: HostBaselinePlan) -> HostBaselineApplyResult:
         """Apply an entry-point-approved reviewed plan and record evidence.
 
@@ -276,7 +256,12 @@ class HostBaselineService:
         changes = list(approved.changes)
         extra_keys = platform_keys(approved.platform)
         with self._state.lock("host-settings"):
-            result = self._apply_changes(changes, extra_keys)
+            result = apply_settings_with_gateway(
+                self._settings,
+                changes,
+                confirmed=True,
+                extra_keys=extra_keys,
+            )
         post_issues = self._issues(approved.platform, result.post_metadata)
         timestamp = self._state.now()
         evidence = {

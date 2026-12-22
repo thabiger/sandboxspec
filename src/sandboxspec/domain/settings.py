@@ -160,21 +160,12 @@ def _validate_json(meta: SettingMeta, value: object) -> None:
         raise ConfigError(f"{meta.key} is a native JSON value; value is not JSON-compatible")
 
 
-_VALIDATORS: dict[SettingType, Callable[[SettingMeta, object], None]] = {
-    SettingType.BOOL: _validate_bool,
-    SettingType.INT: _validate_int,
-    SettingType.FLOAT: _validate_float,
-    SettingType.STRING: _validate_string,
-    SettingType.JSON: _validate_json,
-}
+@dataclass(frozen=True)
+class _SettingTypeSpec:
+    """Validator and serializer pair for one supported native setting type."""
 
-
-def _check_desired_type(meta: SettingMeta, value: object) -> None:
-    if value is None:
-        raise ConfigError(f"null is not a supported value for native setting {meta.key}")
-    validator = _VALIDATORS.get(meta.type)
-    if validator is not None:
-        validator(meta, value)
+    validate: Callable[[SettingMeta, object], None]
+    serialize: Callable[[object], str]
 
 
 def _serialize_bool(value: object) -> str:
@@ -197,19 +188,28 @@ def _serialize_json(value: object) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
-_SERIALIZERS: dict[SettingType, Callable[[object], str]] = {
-    SettingType.BOOL: _serialize_bool,
-    SettingType.INT: _serialize_int,
-    SettingType.FLOAT: _serialize_float,
-    SettingType.STRING: _serialize_string,
-    SettingType.JSON: _serialize_json,
+_SETTING_TYPE_SPECS: dict[SettingType, _SettingTypeSpec] = {
+    SettingType.BOOL: _SettingTypeSpec(_validate_bool, _serialize_bool),
+    SettingType.INT: _SettingTypeSpec(_validate_int, _serialize_int),
+    SettingType.FLOAT: _SettingTypeSpec(_validate_float, _serialize_float),
+    SettingType.STRING: _SettingTypeSpec(_validate_string, _serialize_string),
+    SettingType.JSON: _SettingTypeSpec(_validate_json, _serialize_json),
 }
+
+
+def _check_desired_type(meta: SettingMeta, value: object) -> None:
+    if value is None:
+        raise ConfigError(f"null is not a supported value for native setting {meta.key}")
+    spec = _SETTING_TYPE_SPECS.get(meta.type)
+    if spec is not None:
+        spec.validate(meta, value)
 
 
 def serialize_value(meta: SettingMeta, value: object) -> str:
     """Serialize a value as one native argv string by native type."""
     _check_desired_type(meta, value)
-    serializer = _SERIALIZERS.get(meta.type, _serialize_json)
+    spec = _SETTING_TYPE_SPECS.get(meta.type)
+    serializer = spec.serialize if spec is not None else _serialize_json
     return serializer(value)
 
 
@@ -221,49 +221,50 @@ def _semantic_equal(left: object, right: object) -> bool:
     return left == right
 
 
-def _blocked_set_reason(key: str, source: str) -> str | None:
+_ENVVAR_CONSEQUENCES: dict[str, str] = {
+    "set": "setting an override would not change the effective value",
+    "unset": "unsetting the stored override will not change the effective value",
+}
+
+
+def _blocked_envvar_reason(key: str, source: str, action: str) -> str | None:
     if source != "envvar":
         return None
     return (
         f"effective value for {key} is supplied by an environment variable; "
-        "setting an override would not change the effective value"
+        f"{_ENVVAR_CONSEQUENCES[action]}"
     )
 
 
-def _blocked_unset_reason(key: str, source: str) -> str | None:
-    if source != "envvar":
-        return None
-    return (
-        f"effective value for {key} is supplied by an environment variable; "
-        "unsetting the stored override will not change the effective value"
-    )
-
-
-def _plan_set_change(
-    metadata: Mapping[str, SettingMeta], key: str, desired: object
-) -> SettingChange:
+def _require_metadata(
+    metadata: Mapping[str, SettingMeta],
+    key: str,
+    *,
+    include_default_hint: bool,
+) -> SettingMeta:
     meta = metadata.get(key)
-    if meta is None:
-        raise CapabilityError(
-            f"native setting {key!r} is not present in the installed metadata; "
-            "refusing to guess its type or default"
-        )
-    serialized = serialize_value(meta, desired)
-    argv = ("sbx", "settings", "set", key, serialized)
-    if _semantic_equal(meta.value, desired):
-        return SettingChange(
-            action="set",
-            key=key,
-            current=meta.value,
-            desired=desired,
-            source=meta.source,
-            native_type=meta.type,
-            argv=argv,
-            requires_restart=meta.requires_restart,
-            effective_unchanged=True,
-        )
+    if meta is not None:
+        return meta
+    hint = "type or default" if include_default_hint else "type"
+    raise CapabilityError(
+        f"native setting {key!r} is not present in the installed metadata; "
+        f"refusing to guess its {hint}"
+    )
+
+
+def _build_change(
+    meta: SettingMeta,
+    *,
+    action: str,
+    key: str,
+    desired: object,
+    argv: tuple[str, ...],
+) -> SettingChange:
+    effective_unchanged = (
+        _semantic_equal(meta.value, desired) if action == "set" else meta.source == "default"
+    )
     return SettingChange(
-        action="set",
+        action=action,
         key=key,
         current=meta.value,
         desired=desired,
@@ -271,40 +272,35 @@ def _plan_set_change(
         native_type=meta.type,
         argv=argv,
         requires_restart=meta.requires_restart,
-        blocked_reason=_blocked_set_reason(key, meta.source),
+        effective_unchanged=effective_unchanged,
+        blocked_reason=(
+            None if effective_unchanged else _blocked_envvar_reason(key, meta.source, action)
+        ),
+    )
+
+
+def _plan_set_change(
+    metadata: Mapping[str, SettingMeta], key: str, desired: object
+) -> SettingChange:
+    meta = _require_metadata(metadata, key, include_default_hint=True)
+    serialized = serialize_value(meta, desired)
+    return _build_change(
+        meta,
+        action="set",
+        key=key,
+        desired=desired,
+        argv=("sbx", "settings", "set", key, serialized),
     )
 
 
 def _plan_unset_change(metadata: Mapping[str, SettingMeta], key: str) -> SettingChange:
-    meta = metadata.get(key)
-    if meta is None:
-        raise CapabilityError(
-            f"native setting {key!r} is not present in the installed metadata; "
-            "refusing to guess its type"
-        )
-    argv = ("sbx", "settings", "unset", key)
-    if meta.source == "default":
-        return SettingChange(
-            action="unset",
-            key=key,
-            current=meta.value,
-            desired=None,
-            source=meta.source,
-            native_type=meta.type,
-            argv=argv,
-            requires_restart=meta.requires_restart,
-            effective_unchanged=True,
-        )
-    return SettingChange(
+    meta = _require_metadata(metadata, key, include_default_hint=False)
+    return _build_change(
+        meta,
         action="unset",
         key=key,
-        current=meta.value,
         desired=None,
-        source=meta.source,
-        native_type=meta.type,
-        argv=argv,
-        requires_restart=meta.requires_restart,
-        blocked_reason=_blocked_unset_reason(key, meta.source),
+        argv=("sbx", "settings", "unset", key),
     )
 
 
@@ -366,6 +362,32 @@ def verify_apply_preconditions(
             )
 
 
+def _verify_set_convergence(change: SettingChange, post: SettingMeta) -> None:
+    if not _semantic_equal(post.value, change.desired):
+        raise ConflictError(
+            f"effective value did not converge for {change.key}: {post.value!r} "
+            f"(source: {post.source})"
+        )
+
+
+def _verify_unset_convergence(change: SettingChange, post: SettingMeta) -> None:
+    if post.source == "override":
+        raise ConflictError(f"setting override still present after unset: {change.key}")
+
+
+def _verify_change_convergence(
+    change: SettingChange,
+    post_metadata: Mapping[str, SettingMeta],
+) -> None:
+    post = post_metadata.get(change.key)
+    if post is None:
+        raise ConflictError(f"setting disappeared after apply: {change.key}")
+    if change.action == "set":
+        _verify_set_convergence(change, post)
+    else:
+        _verify_unset_convergence(change, post)
+
+
 def verify_apply_convergence(
     changes: Sequence[SettingChange],
     post_metadata: Mapping[str, SettingMeta],
@@ -376,17 +398,31 @@ def verify_apply_convergence(
         ConflictError: A setting vanished, did not converge or kept its override.
     """
     for change in changes:
-        post = post_metadata.get(change.key)
-        if post is None:
-            raise ConflictError(f"setting disappeared after apply: {change.key}")
-        if change.action == "set":
-            if not _semantic_equal(post.value, change.desired):
-                raise ConflictError(
-                    f"effective value did not converge for {change.key}: {post.value!r} "
-                    f"(source: {post.source})"
-                )
-        elif post.source == "override":
-            raise ConflictError(f"setting override still present after unset: {change.key}")
+        _verify_change_convergence(change, post_metadata)
+
+
+def _assertion_mismatch_reason(source: str) -> str:
+    if source == "envvar":
+        return "environment variable supplies a different effective value"
+    return "effective value differs"
+
+
+def _assertion_violation(
+    key: str,
+    expected: object,
+    meta: SettingMeta | None,
+) -> AssertionViolation | None:
+    if meta is None:
+        return AssertionViolation(key, expected, None, "missing", "native setting is not installed")
+    if _semantic_equal(meta.value, expected):
+        return None
+    return AssertionViolation(
+        key,
+        expected,
+        meta.value,
+        meta.source,
+        _assertion_mismatch_reason(meta.source),
+    )
 
 
 def check_assertions(
@@ -396,17 +432,7 @@ def check_assertions(
     """Evaluate generic equality assertions against native metadata."""
     violations: list[AssertionViolation] = []
     for key, expected in assertions.items():
-        meta = metadata.get(key)
-        if meta is None:
-            violations.append(
-                AssertionViolation(
-                    key, expected, None, "missing", "native setting is not installed"
-                )
-            )
-            continue
-        if not _semantic_equal(meta.value, expected):
-            reason = "effective value differs"
-            if meta.source == "envvar":
-                reason = "environment variable supplies a different effective value"
-            violations.append(AssertionViolation(key, expected, meta.value, meta.source, reason))
+        violation = _assertion_violation(key, expected, metadata.get(key))
+        if violation is not None:
+            violations.append(violation)
     return violations
