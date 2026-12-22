@@ -27,6 +27,21 @@ _CLEAR_BELOW = "\x1b[J"
 
 _UP_SEQUENCES = (b"\x1b[A", b"\x1bOA")
 _DOWN_SEQUENCES = (b"\x1b[B", b"\x1bOB")
+_ARROW_SEQUENCES = (*_UP_SEQUENCES, *_DOWN_SEQUENCES)
+
+_SINGLE_KEYS: dict[bytes, str] = {
+    b"\r": "enter",
+    b"\n": "enter",
+    b" ": "space",
+    b"k": "up",
+    b"K": "up",
+    b"j": "down",
+    b"J": "down",
+    b"\x03": "cancel",
+    b"\x04": "cancel",
+    b"q": "cancel",
+    b"Q": "cancel",
+}
 
 
 @dataclass(frozen=True)
@@ -74,43 +89,45 @@ def _raw_session() -> Generator[Callable[[], str], None, None]:
         output.flush()
 
 
+def _next_escape_byte(fd: int) -> bytes | None:
+    if not select.select([fd], [], [], 0.02)[0]:
+        return None
+    return os.read(fd, 1) or None
+
+
+def _is_escape_prefix(sequence: bytes) -> bool:
+    return any(candidate.startswith(sequence) for candidate in _ARROW_SEQUENCES)
+
+
+def _read_escape_sequence(fd: int) -> bytes:
+    sequence = b"\x1b"
+    # Bracket sequences are at most three bytes; read byte-by-byte so a
+    # following Enter or Space typed in the same read stays buffered.
+    for _ in range(2):
+        chunk = _next_escape_byte(fd)
+        if chunk is None:
+            break
+        sequence += chunk
+        if sequence in _ARROW_SEQUENCES or not _is_escape_prefix(sequence):
+            break
+    return sequence
+
+
+def _decode_escape_sequence(sequence: bytes) -> str:
+    if sequence in _UP_SEQUENCES:
+        return "up"
+    if sequence in _DOWN_SEQUENCES:
+        return "down"
+    return "cancel"
+
+
 def _read_key(fd: int) -> str:
     data = os.read(fd, 1)
     if not data:
         return "cancel"
     if data == b"\x1b":
-        sequence = data
-        # Bracket sequences are exactly three bytes; read byte-by-byte so a
-        # following Enter or Space typed in the same read stays buffered.
-        for _ in range(2):
-            if not select.select([fd], [], [], 0.02)[0]:
-                break
-            chunk = os.read(fd, 1)
-            if not chunk:
-                break
-            sequence += chunk
-            if sequence in (*_UP_SEQUENCES, *_DOWN_SEQUENCES):
-                break
-            if not any(
-                candidate.startswith(sequence) for candidate in (*_UP_SEQUENCES, *_DOWN_SEQUENCES)
-            ):
-                break
-        if sequence in _UP_SEQUENCES:
-            return "up"
-        if sequence in _DOWN_SEQUENCES:
-            return "down"
-        return "cancel"
-    if data in (b"\r", b"\n"):
-        return "enter"
-    if data == b" ":
-        return "space"
-    if data in (b"k", b"K"):
-        return "up"
-    if data in (b"j", b"J"):
-        return "down"
-    if data in (b"\x03", b"\x04", b"q", b"Q"):
-        return "cancel"
-    return "other"
+        return _decode_escape_sequence(_read_escape_sequence(fd))
+    return _SINGLE_KEYS.get(data, "other")
 
 
 def _unicode_terminal(output: TextIO) -> bool:
@@ -147,6 +164,22 @@ class _Renderer:
         self._output.flush()
 
 
+def _extend_window(
+    heights: Sequence[int],
+    bound: int,
+    used: int,
+    budget: int,
+    step: int,
+) -> tuple[int, int, bool]:
+    candidate = bound + step
+    if not 0 <= candidate < len(heights):
+        return bound, used, False
+    height = heights[candidate]
+    if used + height > budget:
+        return bound, used, False
+    return candidate, used + height, True
+
+
 def _visible_window(options: Sequence[Option], cursor: int, budget: int) -> tuple[int, int]:
     heights = [2 if option.detail else 1 for option in options]
     if sum(heights) <= budget:
@@ -154,16 +187,9 @@ def _visible_window(options: Sequence[Option], cursor: int, budget: int) -> tupl
     start = end = cursor
     used = heights[cursor]
     while True:
-        progressed = False
-        if end + 1 < len(options) and used + heights[end + 1] <= budget:
-            end += 1
-            used += heights[end]
-            progressed = True
-        if start > 0 and used + heights[start - 1] <= budget:
-            start -= 1
-            used += heights[start]
-            progressed = True
-        if not progressed:
+        end, used, grew_end = _extend_window(heights, end, used, budget, 1)
+        start, used, grew_start = _extend_window(heights, start, used, budget, -1)
+        if not (grew_end or grew_start):
             break
     return start, end + 1
 
@@ -184,15 +210,13 @@ def _next_enabled(options: Sequence[Option], cursor: int, step: int) -> int:
 
 
 def _initial_cursor(options: Sequence[Option], selected: str | None = None) -> int:
-    for index, option in enumerate(options):
-        if option.disabled:
-            continue
-        if selected is not None and option.value == selected:
+    enabled = [index for index, option in enumerate(options) if not option.disabled]
+    if not enabled:
+        return 0
+    for index in enabled:
+        if selected is not None and options[index].value == selected:
             return index
-    for index, option in enumerate(options):
-        if not option.disabled:
-            return index
-    return 0
+    return enabled[0]
 
 
 def _row_line(
@@ -205,6 +229,21 @@ def _row_line(
     if option.description:
         parts.append(option.description)
     return "  ".join(parts).rstrip()
+
+
+def _option_marker(
+    option: Option,
+    index: int,
+    *,
+    cursor: int,
+    selected: set[str] | None,
+    ascii_marks: bool,
+) -> str:
+    if selected is not None:
+        return "[x]" if option.value in selected else "[ ]"
+    if ascii_marks:
+        return "(*)" if index == cursor else "( )"
+    return "●" if index == cursor else "○"
 
 
 def _option_rows(
@@ -220,26 +259,128 @@ def _option_rows(
     rows: list[str] = []
     for index in range(start, end):
         option = options[index]
-        if selected is not None:
-            marker = "[x]" if option.value in selected else "[ ]"
-        elif ascii_marks:
-            marker = "(*)" if index == cursor else "( )"
-        else:
-            marker = "●" if index == cursor else "○"
+        marker = _option_marker(
+            option,
+            index,
+            cursor=cursor,
+            selected=selected,
+            ascii_marks=ascii_marks,
+        )
         row = _row_line(
             option, label_width, cursor=index == cursor, marker=marker, ascii_marks=ascii_marks
         )
+        rows.append(row)
         if option.detail:
-            rows.append(row)
             rows.append("      " + option.detail)
-        else:
-            rows.append(row)
     return rows
 
 
 def _ensure_options(options: Sequence[Option]) -> None:
     if not any(not option.disabled for option in options):
         raise ValueError("picker requires at least one enabled option")
+
+
+def _picker_lines(
+    title: str,
+    controls: str,
+    options: Sequence[Option],
+    cursor: int,
+    *,
+    selected: set[str] | None,
+    ascii_marks: bool,
+    notice: str = "",
+) -> list[str]:
+    footer_lines = 1 if notice else 0
+    start, end = _visible_window(options, cursor, _row_budget(footer_lines))
+    lines = [f"? {title}    {controls}"]
+    lines.extend(
+        _option_rows(
+            options,
+            start,
+            end,
+            cursor=cursor,
+            selected=selected,
+            ascii_marks=ascii_marks,
+        )
+    )
+    if notice:
+        lines.append(f"  ! {notice}")
+    return lines
+
+
+def _move_cursor(options: Sequence[Option], cursor: int, key: str) -> int:
+    if key == "up":
+        return _next_enabled(options, cursor, -1)
+    if key == "down":
+        return _next_enabled(options, cursor, 1)
+    return cursor
+
+
+def _initial_checked(
+    options: Sequence[Option],
+    initial_order: Sequence[str],
+    locked_values: set[str],
+) -> set[str]:
+    option_values = {option.value for option in options}
+    checked = {value for value in initial_order if value in option_values}
+    checked.update(value for value in locked_values if value in option_values)
+    return checked
+
+
+def _toggle_option(
+    option: Option,
+    checked: set[str],
+    locked_values: set[str],
+) -> tuple[set[str], str]:
+    if option.disabled:
+        return checked, f"{option.label} is unavailable and cannot be selected"
+    if option.value in locked_values:
+        return checked, f"{option.label} is mandatory and stays selected"
+    if option.value in checked:
+        checked.remove(option.value)
+    else:
+        checked.add(option.value)
+    return checked, ""
+
+
+def _ordered_selection(
+    options: Sequence[Option],
+    initial_order: Sequence[str],
+    checked: set[str],
+) -> list[str]:
+    ordered = [value for value in initial_order if value in checked]
+    ordered.extend(
+        option.value
+        for option in options
+        if option.value in checked and option.value not in ordered
+    )
+    return ordered
+
+
+def _finish_multi(
+    renderer: _Renderer,
+    title: str,
+    options: Sequence[Option],
+    initial_order: Sequence[str],
+    checked: set[str],
+) -> list[str]:
+    ordered = _ordered_selection(options, initial_order, checked)
+    listing = ", ".join(ordered) if ordered else "(none)"
+    renderer.finish(f"? {title}: {listing}")
+    return ordered
+
+
+def _apply_multi_key(
+    options: Sequence[Option],
+    cursor: int,
+    key: str,
+    checked: set[str],
+    locked_values: set[str],
+) -> tuple[int, set[str], str]:
+    if key == "space":
+        checked, notice = _toggle_option(options[cursor], checked, locked_values)
+        return cursor, checked, notice
+    return _move_cursor(options, cursor, key), checked, ""
 
 
 def select_one(
@@ -270,31 +411,25 @@ def select_one(
     with _raw_session() as read_key:
         try:
             while True:
-                start, end = _visible_window(options, cursor, _row_budget(0))
-                lines = [f"? {title}    {controls}"]
-                lines.extend(
-                    _option_rows(
+                renderer.draw(
+                    _picker_lines(
+                        title,
+                        controls,
                         options,
-                        start,
-                        end,
-                        cursor=cursor,
+                        cursor,
                         selected=None,
                         ascii_marks=ascii_marks,
                     )
                 )
-                renderer.draw(lines)
                 key = read_key()
-                if key == "up":
-                    cursor = _next_enabled(options, cursor, -1)
-                elif key == "down":
-                    cursor = _next_enabled(options, cursor, 1)
-                elif key == "enter":
+                if key == "enter":
                     option = options[cursor]
                     renderer.finish(f"? {title}: {option.label}")
                     return option.value
-                elif key == "cancel":
+                if key == "cancel":
                     renderer.finish(f"? {title}: cancelled")
                     raise Cancelled("interactive selection cancelled")
+                cursor = _move_cursor(options, cursor, key)
         except KeyboardInterrupt:
             renderer.finish(f"? {title}: cancelled")
             raise
@@ -332,59 +467,34 @@ def select_many(
     )
     locked_values = set(locked)
     initial_order = list(dict.fromkeys(selected))
-    option_values = {option.value for option in options}
-    checked = {value for value in initial_order if value in option_values}
-    checked.update(value for value in locked_values if value in option_values)
+    checked = _initial_checked(options, initial_order, locked_values)
     renderer = _Renderer()
     cursor = _initial_cursor(options)
     notice = ""
     with _raw_session() as read_key:
         try:
             while True:
-                footer_lines = 1 if notice else 0
-                start, end = _visible_window(options, cursor, _row_budget(footer_lines))
-                lines = [f"? {title}    {controls}"]
-                lines.extend(
-                    _option_rows(
+                renderer.draw(
+                    _picker_lines(
+                        title,
+                        controls,
                         options,
-                        start,
-                        end,
-                        cursor=cursor,
+                        cursor,
                         selected=checked,
                         ascii_marks=ascii_marks,
+                        notice=notice,
                     )
                 )
-                if notice:
-                    lines.append(f"  ! {notice}")
-                renderer.draw(lines)
                 key = read_key()
                 notice = ""
-                if key == "up":
-                    cursor = _next_enabled(options, cursor, -1)
-                elif key == "down":
-                    cursor = _next_enabled(options, cursor, 1)
-                elif key == "space":
-                    option = options[cursor]
-                    if option.disabled:
-                        notice = f"{option.label} is unavailable and cannot be selected"
-                    elif option.value in locked_values:
-                        notice = f"{option.label} is mandatory and stays selected"
-                    elif option.value in checked:
-                        checked.remove(option.value)
-                    else:
-                        checked.add(option.value)
-                elif key == "enter":
-                    ordered = [value for value in initial_order if value in checked]
-                    ordered.extend(
-                        option.value
-                        for option in options
-                        if option.value in checked and option.value not in ordered
-                    )
-                    renderer.finish(f"? {title}: {', '.join(ordered) if ordered else '(none)'}")
-                    return ordered
-                elif key == "cancel":
+                if key == "enter":
+                    return _finish_multi(renderer, title, options, initial_order, checked)
+                if key == "cancel":
                     renderer.finish(f"? {title}: cancelled")
                     raise Cancelled("interactive selection cancelled")
+                cursor, checked, notice = _apply_multi_key(
+                    options, cursor, key, checked, locked_values
+                )
         except KeyboardInterrupt:
             renderer.finish(f"? {title}: cancelled")
             raise

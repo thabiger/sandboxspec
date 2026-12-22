@@ -14,28 +14,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/entrypoints/tui.py",
-    "file_name": "tui.py",
-    "functions": [
-      {
-        "name": "_visible_window",
-        "complexity": 11
-      },
-      {
-        "name": "_option_rows",
-        "complexity": 17
-      },
-      {
-        "name": "select_many",
-        "complexity": 23
-      },
-      {
-        "name": "_read_key",
-        "complexity": 25
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/services/scaffold_project.py",
     "file_name": "scaffold_project.py",
     "functions": [
