@@ -642,10 +642,18 @@ def test_consumers_use_domain_adapter_not_environment_shim() -> None:
         "verify.py",
         "recovery.py",
         "commands/connect.py",
-        "commands/remove.py",
-        "commands/restore.py",
+        "bootstrap.py",
     ]
     for relative in consumers:
         imports = _imports(_ROOT / relative)
         assert "sandboxspec.environment" not in imports, relative
         assert "sandboxspec.adapters.sbx_environment" in imports, relative
+    for relative in (
+        "services/restore_project.py",
+        "services/remove_project.py",
+        "commands/remove.py",
+        "commands/restore.py",
+    ):
+        imports = _imports(_ROOT / relative)
+        assert "sandboxspec.environment" not in imports, relative
+        assert "sandboxspec.adapters.sbx_environment" not in imports, relative

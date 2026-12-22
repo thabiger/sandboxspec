@@ -141,8 +141,8 @@ ban-relative-imports = "all"
 "src/sandboxspec/commands/platform.py" = ["T201"]
 "src/sandboxspec/commands/provision.py" = ["T201"]
 "src/sandboxspec/commands/reconcile.py" = ["T201"]
-"src/sandboxspec/commands/remove.py" = ["PLR0915", "T201"]
-"src/sandboxspec/commands/restore.py" = ["PLR0915", "S108", "T201"]
+"src/sandboxspec/commands/remove.py" = ["T201"]
+"src/sandboxspec/commands/restore.py" = ["T201"]
 "src/sandboxspec/commands/verify.py" = ["T201"]
 "src/sandboxspec/config.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "PLR0915"]
 "src/sandboxspec/environment.py" = ["ANN401", "C901", "PLR0912", "PLR0913", "PLR0915"]
@@ -201,12 +201,11 @@ ignore_imports = [
   "sandboxspec.cli -> sandboxspec.config",
   "sandboxspec.commands.backup -> sandboxspec.bootstrap",
   "sandboxspec.commands.config -> sandboxspec.config",
-  "sandboxspec.commands.init -> sandboxspec.scaffold",
   "sandboxspec.commands.platform -> sandboxspec.bootstrap",
   "sandboxspec.commands.provision -> sandboxspec.bootstrap",
   "sandboxspec.commands.reconcile -> sandboxspec.bootstrap",
-  "sandboxspec.commands.remove -> sandboxspec.recovery",
-  "sandboxspec.commands.verify -> sandboxspec.verify",
+  "sandboxspec.commands.remove -> sandboxspec.bootstrap",
+  "sandboxspec.commands.restore -> sandboxspec.bootstrap",
   "sandboxspec.environment -> sandboxspec.config",
   "sandboxspec.guest -> sandboxspec.config",
   "sandboxspec.policy -> sandboxspec.config",

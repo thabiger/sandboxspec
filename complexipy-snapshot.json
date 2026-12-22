@@ -10,16 +10,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/commands/remove.py",
-    "file_name": "remove.py",
-    "functions": [
-      {
-        "name": "main",
-        "complexity": 13
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/scaffold.py",
     "file_name": "scaffold.py",
     "functions": [

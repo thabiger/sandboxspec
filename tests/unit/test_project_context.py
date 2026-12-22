@@ -816,8 +816,8 @@ def test_sources_use_shared_receipt_builder_and_no_private_project_access() -> N
     assert private_accesses == []
     for relative in (
         "commands/backup.py",
-        "commands/remove.py",
-        "commands/restore.py",
+        "services/remove_project.py",
+        "services/restore_project.py",
         "project.py",
     ):
         assert "ReceiptService" in (_ROOT / relative).read_text(encoding="utf-8")
@@ -1339,12 +1339,20 @@ def test_adapters_and_entry_helpers_accept_runner_and_state_ports() -> None:
         encoding="utf-8"
     )
     assert "CommandRunner" in (_ROOT / "recovery.py").read_text(encoding="utf-8")
-    assert "StateRepository" in (_ROOT / "commands" / "restore.py").read_text(encoding="utf-8")
+    assert "StateRepository" in (_ROOT / "services" / "restore_project.py").read_text(
+        encoding="utf-8"
+    )
     assert "StateRepository" in (_ROOT / "recovery.py").read_text(encoding="utf-8")
+    assert "ReceiptService" in (_ROOT / "services" / "remove_project.py").read_text(
+        encoding="utf-8"
+    )
+    assert "ReceiptService" in (_ROOT / "services" / "restore_project.py").read_text(
+        encoding="utf-8"
+    )
+    assert "FileHasher" in (_ROOT / "services" / "remove_project.py").read_text(encoding="utf-8")
+    assert "ConfigFileHasher" in (_ROOT / "bootstrap.py").read_text(encoding="utf-8")
     for relative in (
         "commands/backup.py",
-        "commands/remove.py",
-        "commands/restore.py",
         "project.py",
     ):
         text = (_ROOT / relative).read_text(encoding="utf-8")

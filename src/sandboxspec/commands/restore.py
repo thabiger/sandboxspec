@@ -1,50 +1,14 @@
-"""Restore a backup into a new, already-declared project environment."""
+"""Confirm and restore a backup into a new project environment."""
 
 from __future__ import annotations
 
 import argparse
-import logging
 from collections.abc import Sequence
-from pathlib import Path
 
-from sandboxspec import cli, recovery
-from sandboxspec import project as project_model
-from sandboxspec.adapters.config_files import ConfigFileHasher
-from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
-from sandboxspec.adapters.sbx_guest import SbxGuestGateway
-from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
-from sandboxspec.adapters.state_store import BackupIndex
-from sandboxspec.domain import plan as plan_model
-from sandboxspec.domain.environment import assert_project_identity
-from sandboxspec.domain.errors import AppError, Cancelled, ConflictError, SecurityBlock
-from sandboxspec.domain.project import BackupIndexEntry
-from sandboxspec.services.guest_bootstrap import GuestBootstrapService
-from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
-from sandboxspec.services.ports import StateRepository
-from sandboxspec.services.receipts import ReceiptService, RestoreReceiptRequest
-
-logger = logging.getLogger(__name__)
-
-
-def _backup_entry(state: StateRepository, backup_id: str) -> BackupIndexEntry:
-    entry = BackupIndex(state).find(backup_id)
-    if entry is not None:
-        return entry
-    raise ConflictError(f"backup is not in the local index: {backup_id}")
-
-
-def _extract_restore(
-    context: project_model.ProjectContext,
-    archive: Path,
-    session_dir: Path | None,
-) -> None:
-    gateway = SbxGuestGateway(context.runner)
-    project_name = context.project.name
-    workspace = context.project.workspace.directory
-    guest_archive = f"/tmp/sandboxspec-restore-{context.state.now().replace(':', '')}.tar.gz"
-    gateway.extract_archive(project_name, workspace, archive, guest_archive)
-    if session_dir and session_dir.is_dir():
-        gateway.import_sessions(project_name, session_dir)
+from sandboxspec import bootstrap, cli
+from sandboxspec.domain.errors import Cancelled
+from sandboxspec.entrypoints import presentation
+from sandboxspec.services.restore_project import RestoreTarget
 
 
 @cli.settings_bound
@@ -59,131 +23,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise Cancelled("BACKUP is required")
     platform = cli.load_platform()
     state = cli.build_state()
-    entry = _backup_entry(state, args.backup)
-    manifest = recovery.validate_backup(
-        entry.path, max_uncompressed_gib=int(platform.backup.max_archive_gib)
+    service = bootstrap.build_restore_project_service(
+        platform=platform,
+        state=state,
+        runner_factory=cli.build_runner,
     )
-    if manifest.get("workspace_backup") == "host-skipped":
-        raise SecurityBlock(
-            "restore is not available for host-skipped backups: no source archive exists; "
-            "restore source from the host repository or VCS and restore only mountless backups"
-        )
+    source = service.prepare_backup(args.backup)
     target = cli.resolve_project_target(args.project)
-    target_project_name = target.name
-    if target_project_name == manifest.get("project"):
-        raise SecurityBlock("restore must target a different project name in v1")
-    logger.info(
-        "restore requested: backup=%s source_project=%s target_project=%s",
-        args.backup,
-        manifest.get("project"),
-        target_project_name,
-    )
-    try:
-        target_context = project_model.load_context(
-            target.name,
-            root=target.catalog_root,
-            state=state,
-            runner=cli.build_runner(),
+    data = service.plan(
+        source,
+        RestoreTarget(
+            name=target.name,
+            catalog_root=target.catalog_root,
             project_root=target.project_root,
-        )
-    except AppError as exc:
-        logger.info(
-            "restore target context unavailable: project=%s error=%s",
-            target_project_name,
-            cli.redact_text(str(exc)),
-        )
-        raise ConflictError(
-            f"target project composition does not exist or is invalid: {target_project_name}; "
-            "create projects/<name>.yaml or .sandbox/sandbox.yaml explicitly first"
-        ) from exc
-    if target_context.project.workspace.mount == "host":
-        raise SecurityBlock(
-            "restore target has a host-mounted workspace; restore only writes into a "
-            "mountless guest workspace"
-        )
-    environment_gateway = SbxEnvironmentGateway(target_context.runner)
-    if environment_gateway.find_sandbox(target_project_name) is not None:
-        raise ConflictError(f"target sandbox already exists: {target_project_name}")
-    _native_argv, native_output = project_model.native_plan(target_context)
-    body = [
-        f"Restore backup {args.backup}",
-        f"Source project: {manifest.get('project')}",
-        f"Target project: {target_project_name}",
-        f"Target workspace: {target_context.project.workspace.directory}",
-        f"Archive: {entry.path}/backup.tar.gz",
-        "Native target environment plan:",
-        native_output or "(no output)",
-        "",
-        "Restore re-applies current trusted policy and configuration, not old policy.",
-        "Archived files are validated on the host and extracted only inside the guest workspace.",
-    ]
-    reviewed = plan_model.Plan.build(
-        "Restore plan",
-        body,
-        args.backup,
-        target_project_name,
-        native_output,
-        manifest.get("archive", {}).get("sha256", ""),
+        ),
     )
+    reviewed = presentation.build_restore_plan(data)
     cli.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)
     cli.require_confirmation(
         digest=reviewed.digest,
         provided_hash=args.confirm_hash,
         prompt="Create the target sandbox and restore this backup?",
-        typed_value=target_project_name,
+        typed_value=data.target_name,
     )
-    project_model.preflight(target_context)
-    with target_context.state.lock(f"project-{target_project_name}"):
-        creation_warnings = environment_gateway.create_environment(
-            target_context.files,
-            target_project_name,
-            confirmed=True,
-            mode=target_context.mode,
-            workspace=target_context.project.workspace,
-        )
-        info = environment_gateway.inspect_sandbox(target_project_name)
-        inspection_warnings = assert_project_identity(
-            info,
-            target_context.project,
-            mode=target_context.mode,
-        )
-        native = project_model.native_rules(target_context)
-        planned_policy = project_model.policy_plan(target_context, native)
-        if planned_policy.conflicts:
-            raise ConflictError("; ".join(planned_policy.conflicts))
-        PolicyReconciliationService(SbxPolicyGateway(target_context.runner)).apply_policy(
-            planned_policy
-        )
-        GuestBootstrapService(SbxGuestGateway(target_context.runner)).bootstrap_guest(
-            target_project_name, target_context.template
-        )
-        project_model.deploy_config(target_context)
-        _extract_restore(
-            target_context,
-            Path(entry.path) / "backup.tar.gz",
-            Path(entry.path) / "sessions" if manifest.get("sessions", {}).get("count") else None,
-        )
-        warnings = [*target_context.warnings, *creation_warnings, *inspection_warnings]
-        ReceiptService(target_context.state, ConfigFileHasher()).write_restored(
-            target_context,
-            request=RestoreReceiptRequest(
-                sandbox_id=info.id,
-                backup_id=args.backup,
-                manifest=manifest,
-                warnings=tuple(warnings),
-            ),
-        )
-        target_context.state.journal(
-            "restore.complete",
-            {"project": target_project_name, "backup_id": args.backup, "sandbox_id": info.id},
-        )
-    logger.info(
-        "restored backup: backup_id=%s project=%s sandbox_id=%s",
-        args.backup,
-        target_project_name,
-        info.id,
-    )
-    print(f"\nRestored {args.backup} into {target_project_name} ({info.id}).")
+    result = service.restore(data)
+    print(f"\nRestored {result.backup_id} into {result.target_name} ({result.sandbox_id}).")
     print("Restore is not verified until tests, hashes and application checks pass.")
     return 0
 

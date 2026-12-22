@@ -24,7 +24,7 @@ from sandboxspec.domain.network import (
     PolicyPlan,
 )
 from sandboxspec.domain.plan import Plan
-from sandboxspec.domain.project import ProjectSpec, Receipt
+from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec, Receipt
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.security import SecurityIssue
 from sandboxspec.domain.settings import SettingChange
@@ -351,6 +351,62 @@ class ReconcilePlanView(Protocol):
         """Return the accepted warnings fingerprint bound into the plan."""
 
 
+class RestorePlanView(Protocol):
+    """Structured service plan inputs needed to build a reviewed restore plan."""
+
+    @property
+    def backup_id(self) -> str:
+        """Return the backup ID bound into the plan body and fingerprint."""
+
+    @property
+    def source_project(self) -> object:
+        """Return the source project name recorded in the backup manifest."""
+
+    @property
+    def target_name(self) -> str:
+        """Return the target project name bound into the plan fingerprint."""
+
+    @property
+    def target_workspace(self) -> str:
+        """Return the target guest workspace directory."""
+
+    @property
+    def entry(self) -> BackupIndexEntry:
+        """Return the backup index entry carrying the archive directory."""
+
+    @property
+    def native_output(self) -> str:
+        """Return redacted native environment plan output."""
+
+    @property
+    def archive_sha256(self) -> object:
+        """Return the archived backup digest bound into the plan fingerprint."""
+
+
+class RemovePlanView(Protocol):
+    """Structured service plan inputs needed to build a reviewed removal plan."""
+
+    @property
+    def name(self) -> str:
+        """Return the project and sandbox name being removed."""
+
+    @property
+    def sandbox(self) -> SandboxInfo:
+        """Return the inspected existing sandbox identity and state."""
+
+    @property
+    def latest(self) -> BackupIndexEntry | None:
+        """Return the latest backup index entry, if any."""
+
+    @property
+    def warnings(self) -> Sequence[str]:
+        """Return backup safety warnings accepted by explicit override."""
+
+    @property
+    def host_workspace(self) -> str | None:
+        """Return the host workspace root when the project uses a host mount."""
+
+
 def _format_warnings(
     warnings: Sequence[GuardrailFinding],
 ) -> list[str]:
@@ -535,6 +591,59 @@ def build_reconcile_plan(view: ReconcilePlanView) -> tuple[Plan, list[str]]:
         view.warnings_fingerprint,
     )
     return plan, reasons
+
+
+def build_restore_plan(view: RestorePlanView) -> Plan:
+    """Build the reviewed project restore plan from service plan inputs."""
+    body = [
+        f"Restore backup {view.backup_id}",
+        f"Source project: {view.source_project}",
+        f"Target project: {view.target_name}",
+        f"Target workspace: {view.target_workspace}",
+        f"Archive: {view.entry.path}/backup.tar.gz",
+        "Native target environment plan:",
+        view.native_output or "(no output)",
+        "",
+        "Restore re-applies current trusted policy and configuration, not old policy.",
+        "Archived files are validated on the host and extracted only inside the guest workspace.",
+    ]
+    return Plan.build(
+        "Restore plan",
+        body,
+        view.backup_id,
+        view.target_name,
+        view.native_output,
+        view.archive_sha256,
+    )
+
+
+def build_remove_plan(view: RemovePlanView) -> Plan:
+    """Build the reviewed project removal plan from service plan inputs."""
+    warnings = list(view.warnings)
+    lines = [
+        f"Removal plan for {view.name}",
+        f"  Native identity: {view.sandbox.name} ({view.sandbox.id}), state {view.sandbox.state}",
+        f"  Latest backup: {view.latest.backup_id if view.latest else 'NONE'}",
+        *(
+            [f"  Override: {warning}" for warning in warnings]
+            if warnings
+            else ["  Backup: complete manifest present; restore-test status must still be reviewed"]
+        ),
+        *(
+            [f"  Host workspace: {view.host_workspace} (not modified or deleted)"]
+            if view.host_workspace is not None
+            else []
+        ),
+        "  Native commands: sbx stop NAME; sbx env rm --name NAME <explicit files>",
+        "  Global credential bindings are not pruned automatically.",
+    ]
+    return Plan.build(
+        "Removal plan",
+        lines,
+        view.name,
+        view.sandbox.id,
+        str(view.latest),
+    )
 
 
 def format_plan(title: str, body: str, *, digest: str | None = None) -> str:

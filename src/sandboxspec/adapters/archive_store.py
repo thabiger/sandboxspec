@@ -107,6 +107,10 @@ class ArchiveStore(BackupArchiveGateway):
         """Return whether a filesystem path exists."""
         return Path(path).exists()
 
+    def directory_exists(self, path: str | Path) -> bool:
+        """Return whether a filesystem path is an existing directory."""
+        return Path(path).is_dir()
+
     def create_staging(self, staging: Path) -> None:
         """Create a private backup staging directory."""
         staging.mkdir(parents=True, mode=0o700)
@@ -168,6 +172,10 @@ class ArchiveStore(BackupArchiveGateway):
     ) -> BackupIndexEntry | None:
         """Return the newest complete backup index entry for a project."""
         return BackupIndex(state).latest(project)
+
+    def find_backup_entry(self, state: StateRepository, backup_id: str) -> BackupIndexEntry | None:
+        """Return the first backup index entry matching a backup ID, or None."""
+        return BackupIndex(state).find(backup_id)
 
     def record_backup_index(self, state: StateRepository, entry: BackupIndexEntry) -> None:
         """Record a completed backup entry in the private backup index."""

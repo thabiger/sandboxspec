@@ -7,7 +7,7 @@ cloud variables and PATH cannot change mid-invocation.
 from __future__ import annotations
 
 import logging
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -32,14 +32,28 @@ from sandboxspec.domain.settings import SettingMeta
 from sandboxspec.services.backup_project import BackupProjectPorts, BackupProjectService
 from sandboxspec.services.host_baseline import HostBaselineService
 from sandboxspec.services.ports import (
+    CommandRunner,
     HostBaselineIssue,
     HostPolicyIssueProvider,
     SettingAssertionProvider,
+    StateRepository,
 )
 from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
-from sandboxspec.services.project_context import ProjectContext
+from sandboxspec.services.project_context import (
+    ProjectContext,
+    ProjectContextPorts,
+    ProjectContextService,
+)
 from sandboxspec.services.provision_project import ProvisionProjectService
 from sandboxspec.services.reconcile_project import ReconcileProjectService
+from sandboxspec.services.remove_project import (
+    RemoveProjectPorts,
+    RemoveProjectService,
+)
+from sandboxspec.services.restore_project import (
+    RestoreProjectPorts,
+    RestoreProjectService,
+)
 from sandboxspec.services.verify_project import VerificationPorts, VerifyProjectService
 
 logger = logging.getLogger(__name__)
@@ -123,6 +137,51 @@ def build_state(
     resolved = settings if settings is not None else config.current_settings()
     resolved_repo = Path(repo_root) if repo_root is not None else config.catalog_root(resolved)
     return StateStore(root, repo_root=resolved_repo, settings=resolved)
+
+
+def load_project_context(
+    project_name: str | None,
+    *,
+    root: Path,
+    state: StateRepository,
+    runner: CommandRunner,
+    project_root: Path | None = None,
+) -> ProjectContext:
+    """Load trusted project inputs and the current receipt from explicit ports.
+
+    Safety note: the project context is composed from the catalog repository,
+    native environment loader, OpenCode store, state and runner injected here.
+
+    Args:
+        project_name: Legacy catalog project name or project-owned manifest name.
+        root: Catalog/repository root holding trusted platform and project files.
+        state: Private state repository used to load the current receipt.
+        runner: Trusted argv command runner for native inspection and loading.
+        project_root: Optional project-owned workspace root.
+
+    Returns:
+        The fully loaded typed project context.
+    """
+    repository = CatalogRepository(root, settings=config.current_settings())
+    service = ProjectContextService(
+        root=Path(root),
+        ports=ProjectContextPorts(
+            catalog=repository,
+            environment=SbxEnvironmentGateway(runner, catalog=repository),
+            opencode_store=OpenCodeStore(repository),
+            state=state,
+            runner=runner,
+        ),
+    )
+    context = service.load(project_name, project_root=project_root)
+    logger.info(
+        "loaded project context: project=%s mode=%s root=%s receipt=%s",
+        context.project.name,
+        context.mode,
+        context.source.project_root,
+        "present" if context.receipt else "absent",
+    )
+    return context
 
 
 class _PlatformCatalogAdapter:
@@ -311,3 +370,42 @@ def build_verify_project_service(
     """Build the read-only project verification use case from a loaded project context."""
     resolved = ports if ports is not None else build_verification_ports(context)
     return VerifyProjectService(resolved)
+
+
+def build_remove_project_ports(context: ProjectContext) -> RemoveProjectPorts:
+    """Build native environment, archive and hashing ports for project removal."""
+    return RemoveProjectPorts(
+        environment=SbxEnvironmentGateway(context.runner),
+        archive=ArchiveStore(),
+        hasher=ConfigFileHasher(),
+    )
+
+
+def build_remove_project_service(
+    context: ProjectContext,
+    *,
+    ports: RemoveProjectPorts | None = None,
+) -> RemoveProjectService:
+    """Build the backup-gated removal use case from one loaded project context."""
+    resolved = ports if ports is not None else build_remove_project_ports(context)
+    return RemoveProjectService(resolved)
+
+
+def build_restore_project_service(
+    *,
+    platform: PlatformSpec,
+    state: StateRepository,
+    runner_factory: Callable[[], CommandRunner] | None = None,
+) -> RestoreProjectService:
+    """Build the project restore use case from one platform/state snapshot."""
+    resolved_factory = runner_factory if runner_factory is not None else build_runner
+    return RestoreProjectService(
+        RestoreProjectPorts(
+            platform=platform,
+            state=state,
+            archive=ArchiveStore(),
+            load_context=load_project_context,
+            runner_factory=resolved_factory,
+            commissioning_ports_for=build_project_commissioning_ports,
+        )
+    )

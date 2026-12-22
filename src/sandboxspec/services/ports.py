@@ -526,6 +526,9 @@ class BackupArchiveGateway(DiskSpaceProbe, Protocol):
     def path_exists(self, path: str | Path) -> bool:
         """Return whether a filesystem path exists."""
 
+    def directory_exists(self, path: str | Path) -> bool:
+        """Return whether a filesystem path is an existing directory."""
+
     def create_staging(self, staging: Path) -> None:
         """Create a private backup staging directory."""
 
@@ -550,6 +553,9 @@ class BackupArchiveGateway(DiskSpaceProbe, Protocol):
         self, state: StateRepository, project: str
     ) -> BackupIndexEntry | None:
         """Return the newest complete backup index entry for a project."""
+
+    def find_backup_entry(self, state: StateRepository, backup_id: str) -> BackupIndexEntry | None:
+        """Return the first backup index entry matching a backup ID, or None."""
 
     def record_backup_index(self, state: StateRepository, entry: BackupIndexEntry) -> None:
         """Record a completed backup entry in the private backup index."""

@@ -16,8 +16,7 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import cli, config, environment, recovery, scaffold
-from sandboxspec import project as project_model
+from sandboxspec import bootstrap, cli, config, environment, recovery, scaffold
 from sandboxspec.commands import restore as restore_command
 from sandboxspec.errors import BackupError, Cancelled, ConfigError, ConflictError, SecurityBlock
 from sandboxspec.state import BackupIndex, StateStore
@@ -822,7 +821,7 @@ def test_restore_wraps_target_context_domain_error_with_cause(
     def fail_load_context(*_args: Any, **_kwargs: Any) -> Any:
         raise cause
 
-    monkeypatch.setattr(project_model, "load_context", fail_load_context)
+    monkeypatch.setattr(bootstrap, "load_project_context", fail_load_context)
     with pytest.raises(
         ConflictError, match="target project composition does not exist or is invalid"
     ) as exc_info:
