@@ -23,6 +23,7 @@ from sandboxspec.domain.network import (
     PolicyAction,
     PolicyApplyResult,
     PolicyCheck,
+    PolicyOperation,
     PolicyPlan,
     PolicyViolation,
     RuleDecision,
@@ -98,46 +99,60 @@ class _CompositionBuilder:
         )
         return network_domain._rule_from_config(resolved, decision)
 
-    def add_profile_rules(self, name: str, profile: ProfileSpec) -> None:
-        for decision, target, entries in (
-            (RuleDecision.ALLOW, self.composed.allows, profile.allow),
-            (RuleDecision.DENY, self.composed.denies, profile.deny),
-        ):
-            self._add_profile_entries(name, decision, target, entries)
+    def _target_for(self, decision: RuleDecision) -> list[NetworkRule]:
+        return self.composed.allows if decision == RuleDecision.ALLOW else self.composed.denies
 
-    def _add_profile_entries(
+    def _record_origin(self, identity: tuple[Any, ...], origin: str) -> None:
+        self.composed.origins.setdefault(identity, []).append(origin)
+
+    def _record_rule(
         self,
-        name: str,
-        decision: RuleDecision,
+        rule: NetworkRule,
+        *,
         target: list[NetworkRule],
-        entries: Sequence[ProfileRuleSpec],
+        origin: str,
+        keep_duplicate_origin: bool,
     ) -> None:
-        for index, entry in enumerate(entries):
-            where = f"profile {name}.{decision}[{index}]"
-            rule = self._resolve_rule(entry, where, decision)
-            identity = rule.identity()
-            if identity not in self.seen_rules:
-                self.seen_rules.add(identity)
-                target.append(rule)
-            self.composed.origins.setdefault(identity, []).append(name)
+        identity = rule.identity()
+        if identity in self.seen_rules:
+            if keep_duplicate_origin:
+                self._record_origin(identity, origin)
+            return
+        self.seen_rules.add(identity)
+        target.append(rule)
+        self._record_origin(identity, origin)
+
+    def add_profile_rules(self, name: str, profile: ProfileSpec) -> None:
+        for decision, entries in (
+            (RuleDecision.ALLOW, profile.allow),
+            (RuleDecision.DENY, profile.deny),
+        ):
+            target = self._target_for(decision)
+            for index, entry in enumerate(entries):
+                where = f"profile {name}.{decision}[{index}]"
+                rule = self._resolve_rule(entry, where, decision)
+                self._record_rule(
+                    rule,
+                    target=target,
+                    origin=name,
+                    keep_duplicate_origin=True,
+                )
 
     def add_project_rules(
         self,
         decision: RuleDecision,
         entries: Sequence[Mapping[str, Any] | ProfileRuleSpec],
     ) -> None:
+        target = self._target_for(decision)
         for index, entry in enumerate(entries):
             where = f"project.network.{decision}[{index}]"
             rule = self._resolve_rule(entry, where, decision)
-            identity = rule.identity()
-            if identity in self.seen_rules:
-                continue
-            self.seen_rules.add(identity)
-            target = (
-                self.composed.allows if decision == RuleDecision.ALLOW else self.composed.denies
+            self._record_rule(
+                rule,
+                target=target,
+                origin="project",
+                keep_duplicate_origin=False,
             )
-            target.append(rule)
-            self.composed.origins.setdefault(identity, []).append("project")
 
     def suppress_allows(self) -> None:
         deny_rules = list(self.composed.denies)
@@ -170,6 +185,21 @@ def compose_profiles(request: ProfileCompositionRequest) -> ComposedRules:
     return builder.composed
 
 
+def _new_matching_rule_ids(
+    rule: NetworkRule,
+    after: Sequence[NativeRule],
+    before_ids: set[str],
+    already_added: Sequence[str],
+) -> list[str]:
+    return [
+        candidate.id
+        for candidate in after
+        if candidate.matches(rule)
+        and candidate.id not in before_ids
+        and candidate.id not in already_added
+    ]
+
+
 def _added_rule_ids(
     plan: PolicyPlan,
     after: Sequence[NativeRule],
@@ -179,11 +209,7 @@ def _added_rule_ids(
     for operation in plan.operations:
         if operation.action != PolicyAction.ADD or operation.rule is None:
             continue
-        candidates = [
-            rule.id
-            for rule in after
-            if rule.matches(operation.rule) and rule.id not in before_ids and rule.id not in added
-        ]
+        candidates = _new_matching_rule_ids(operation.rule, after, before_ids, added)
         if not candidates:
             # Native may have merged into an existing rule or returned an ID we
             # could not diff. Report rather than claim ownership.
@@ -194,18 +220,26 @@ def _added_rule_ids(
     return added
 
 
+def _revoked_rule_id(
+    operation: PolicyOperation,
+    after_by_id: Mapping[str, NativeRule],
+) -> str | None:
+    if operation.action != PolicyAction.REVOKE or not operation.native_rule_id:
+        return None
+    if operation.native_rule_id in after_by_id:
+        raise ConflictError(f"managed rule still present after revoke: {operation.native_rule_id}")
+    return operation.native_rule_id
+
+
 def _revoked_rule_ids(
     plan: PolicyPlan,
     after_by_id: Mapping[str, NativeRule],
 ) -> list[str]:
     revoked: list[str] = []
     for operation in plan.operations:
-        if operation.action == PolicyAction.REVOKE and operation.native_rule_id:
-            if operation.native_rule_id in after_by_id:
-                raise ConflictError(
-                    f"managed rule still present after revoke: {operation.native_rule_id}"
-                )
-            revoked.append(operation.native_rule_id)
+        rule_id = _revoked_rule_id(operation, after_by_id)
+        if rule_id is not None:
+            revoked.append(rule_id)
     return revoked
 
 

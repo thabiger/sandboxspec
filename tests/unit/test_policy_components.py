@@ -764,7 +764,6 @@ def test_security_domain_exports_security_helpers() -> None:
     assert domain_security.SecurityIssue is SecurityIssue
     for name in (
         "_deny_covers",
-        "_split_destination",
         "check_mandatory_settings",
         "check_platform_assertions",
         "raise_for_issues",
@@ -775,6 +774,7 @@ def test_security_domain_exports_security_helpers() -> None:
         "required_settings_document",
     ):
         assert callable(getattr(domain_security, name))
+    assert domain_security.destination_covers is network.destination_covers
     assert domain_security.NetworkRule is network.NetworkRule
     assert domain_security.HOSTED_INFERENCE_TARGETS == (
         "opencode.ai:443",

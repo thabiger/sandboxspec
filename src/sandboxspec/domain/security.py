@@ -13,7 +13,13 @@ from typing import Any
 
 from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import SecurityBlock
-from sandboxspec.domain.network import ComposedRules, NativeRule, NetworkRule
+from sandboxspec.domain.network import (
+    ComposedRules,
+    NativeRule,
+    NetworkRule,
+    destination_covers,
+    split_destination,
+)
 from sandboxspec.domain.project import ProjectSpec, inference_endpoint_destination
 from sandboxspec.domain.secrets import contains_secret_shape, redact_text
 from sandboxspec.domain.settings import SettingMeta, check_assertions
@@ -63,37 +69,80 @@ def _feature_ssh_enabled(meta: SettingMeta) -> bool:
     return isinstance(value, dict) and value.get("enabled") is True
 
 
-def check_mandatory_settings(metadata: Mapping[str, SettingMeta]) -> list[SecurityIssue]:
-    """Check the mandatory effective host settings baseline."""
-    issues: list[SecurityIssue] = []
+def _feature_ssh_issues(metadata: Mapping[str, SettingMeta]) -> list[SecurityIssue]:
     feature_ssh = metadata.get("feature.ssh")
     if feature_ssh is None:
-        issues.append(
+        return [
             SecurityIssue(
                 "S03",
                 "native setting feature.ssh is missing; the required SSH server control "
                 "cannot be verified",
             )
+        ]
+    if _feature_ssh_enabled(feature_ssh):
+        return []
+    return [
+        SecurityIssue(
+            "S03",
+            f"feature.ssh is not enabled: {feature_ssh.value!r} (source: {feature_ssh.source})",
         )
-    elif not _feature_ssh_enabled(feature_ssh):
-        issues.append(
-            SecurityIssue(
-                "S03",
-                f"feature.ssh is not enabled: {feature_ssh.value!r} (source: {feature_ssh.source})",
-            )
-        )
+    ]
+
+
+def _mandatory_setting_issues(metadata: Mapping[str, SettingMeta]) -> list[SecurityIssue]:
+    issues: list[SecurityIssue] = []
     for key, expected in _MANDATORY_SETTING_ASSERTIONS.items():
         meta = metadata.get(key)
         if meta is None:
             issues.append(SecurityIssue("S03", f"mandatory native setting is missing: {key}"))
             continue
-        if meta.value != expected or type(meta.value) is not type(expected):
-            issues.append(
-                SecurityIssue(
-                    "S03",
-                    f"{key} must be {expected!r}; observed {meta.value!r} (source: {meta.source})",
-                )
+        if meta.value == expected and type(meta.value) is type(expected):
+            continue
+        issues.append(
+            SecurityIssue(
+                "S03",
+                f"{key} must be {expected!r}; observed {meta.value!r} (source: {meta.source})",
             )
+        )
+    return issues
+
+
+def check_mandatory_settings(metadata: Mapping[str, SettingMeta]) -> list[SecurityIssue]:
+    """Check the mandatory effective host settings baseline."""
+    return [*_feature_ssh_issues(metadata), *_mandatory_setting_issues(metadata)]
+
+
+def _platform_setting_assertion_issues(
+    platform: PlatformSpec,
+    metadata: Mapping[str, SettingMeta],
+) -> list[SecurityIssue]:
+    assertions = platform.security.assertions.sbx.settings
+    return [
+        SecurityIssue(
+            "S03",
+            f"assertion failed for {violation.key}: expected {violation.expected!r}, "
+            f"observed {violation.actual!r} ({violation.reason}, source: {violation.source})",
+        )
+        for violation in check_assertions(metadata, assertions)
+    ]
+
+
+def _sandbox_assertion_issues(platform: PlatformSpec) -> list[SecurityIssue]:
+    # The platform baseline stays mountless in both guardrail modes. A
+    # host-mounted workspace is a project-scoped contract validated independently
+    # against the resolved project root and native inspection.
+    sandbox_assertions = platform.security.assertions.sandbox
+    issues: list[SecurityIssue] = []
+    for key, mandatory in _MANDATORY_SANDBOX_ASSERTIONS.items():
+        observed = sandbox_assertions.get(key, mandatory)
+        if observed == mandatory:
+            continue
+        issues.append(
+            SecurityIssue(
+                "S01" if key == "local_only" else "S03",
+                f"platform sandbox assertion {key} must be {mandatory!r}; got {observed!r}",
+            )
+        )
     return issues
 
 
@@ -102,30 +151,11 @@ def check_platform_assertions(
     metadata: Mapping[str, SettingMeta],
 ) -> list[SecurityIssue]:
     """Check platform assertions and mandatory S01-S12 controls."""
-    issues = check_mandatory_settings(metadata)
-    assertions = platform.security.assertions.sbx.settings
-    for violation in check_assertions(metadata, assertions):
-        issues.append(
-            SecurityIssue(
-                "S03",
-                f"assertion failed for {violation.key}: expected {violation.expected!r}, "
-                f"observed {violation.actual!r} ({violation.reason}, source: {violation.source})",
-            )
-        )
-    # The platform baseline stays mountless in both guardrail modes. A
-    # host-mounted workspace is a project-scoped contract validated independently
-    # against the resolved project root and native inspection.
-    sandbox_assertions = platform.security.assertions.sandbox
-    for key, mandatory in _MANDATORY_SANDBOX_ASSERTIONS.items():
-        observed = sandbox_assertions.get(key, mandatory)
-        if observed != mandatory:
-            issues.append(
-                SecurityIssue(
-                    "S01" if key == "local_only" else "S03",
-                    f"platform sandbox assertion {key} must be {mandatory!r}; got {observed!r}",
-                )
-            )
-    return issues
+    return [
+        *check_mandatory_settings(metadata),
+        *_platform_setting_assertion_issues(platform, metadata),
+        *_sandbox_assertion_issues(platform),
+    ]
 
 
 def raise_for_issues(issues: Sequence[SecurityIssue]) -> None:
@@ -138,41 +168,11 @@ def raise_for_issues(issues: Sequence[SecurityIssue]) -> None:
     )
 
 
-def _split_destination(value: str) -> tuple[str, str | None]:
-    normalized = value.lower().rstrip(".")
-    if normalized.startswith("["):
-        end = normalized.find("]")
-        if end < 0:
-            return normalized, None
-        host = normalized[1:end]
-        rest = normalized[end + 1 :]
-        return host, rest[1:] if rest.startswith(":") else None
-    if ":" in normalized:
-        host, port = normalized.rsplit(":", 1)
-        return host, port
-    return normalized, None
-
-
-def _host_covers(host: str, target_host: str) -> bool:
-    if host == target_host:
-        return True
-    if host.startswith("*."):
-        suffix = host[1:]  # ".example.com"
-        return target_host.endswith(suffix) and target_host != suffix[1:]
-    if host.startswith("**."):
-        return target_host.endswith(host[2:])
-    return False
-
-
 def _deny_covers(denies: Sequence[NetworkRule], target: str) -> bool:
-    target_host, target_port = _split_destination(target)
-    for rule in denies:
-        host, port = _split_destination(rule.destination)
-        if target_port is not None and port is not None and target_port != port:
-            continue
-        if _host_covers(host, target_host):
-            return True
-    return False
+    """Return whether any deny rule covers a target destination."""
+    return any(
+        destination_covers(rule.destination, target, strip_whitespace=False) for rule in denies
+    )
 
 
 def _missing_hosted_denies(composed: ComposedRules) -> list[SecurityIssue]:
@@ -186,23 +186,40 @@ def _missing_hosted_denies(composed: ComposedRules) -> list[SecurityIssue]:
     ]
 
 
+def _destination_host(destination: str) -> str:
+    return split_destination(destination, strip_whitespace=False)[0]
+
+
 def _local_endpoint_issues(project: ProjectSpec) -> list[SecurityIssue]:
     local = project.inference.local
     if local is None:
         return []
     destination = inference_endpoint_destination(local.endpoint, "project.inference.local.endpoint")
-    destination_host, _ = _split_destination(destination)
-    for target in HOSTED_INFERENCE_TARGETS:
-        target_host, _ = _split_destination(target)
-        if destination_host == target_host:
-            return [
-                SecurityIssue(
-                    "S11",
-                    "local-only project local endpoint targets hosted inference host "
-                    f"{destination_host}",
-                )
-            ]
-    return []
+    destination_host = _destination_host(destination)
+    if not any(
+        destination_host == _destination_host(target) for target in HOSTED_INFERENCE_TARGETS
+    ):
+        return []
+    return [
+        SecurityIssue(
+            "S11",
+            f"local-only project local endpoint targets hosted inference host {destination_host}",
+        )
+    ]
+
+
+def _secret_reference_issues(name: str, secrets_catalog: SecretCatalog) -> list[SecurityIssue]:
+    entry = secrets_catalog.get(name)
+    if entry is None:
+        return [SecurityIssue("S11", f"unknown secret catalog entry: {name}")]
+    if entry.service == "local-inference":
+        return []
+    return [
+        SecurityIssue(
+            "S11",
+            f"local-only project references non-local secret service: {name}",
+        )
+    ]
 
 
 def _secret_scope_issues(
@@ -217,16 +234,7 @@ def _secret_scope_issues(
         ]
     issues: list[SecurityIssue] = []
     for name in project.secrets.references:
-        entry = secrets_catalog.get(name)
-        if entry is None:
-            issues.append(SecurityIssue("S11", f"unknown secret catalog entry: {name}"))
-        elif entry.service != "local-inference":
-            issues.append(
-                SecurityIssue(
-                    "S11",
-                    f"local-only project references non-local secret service: {name}",
-                )
-            )
+        issues.extend(_secret_reference_issues(name, secrets_catalog))
     return issues
 
 

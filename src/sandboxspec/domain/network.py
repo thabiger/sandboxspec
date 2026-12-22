@@ -40,6 +40,10 @@ class PolicyAction(StrEnum):
     REVOKE = "revoke"
 
 
+_INHERITED_ORIGINS = frozenset({RuleOrigin.KIT, RuleOrigin.GLOBAL, RuleOrigin.ORGANIZATION})
+_LOCAL_ORIGINS = frozenset({RuleOrigin.LOCAL, RuleOrigin.SCOPED})
+
+
 def _coerce_decision(value: RuleDecision | str) -> RuleDecision | str:
     """Normalize known decisions while tolerating legacy unknown strings."""
     if isinstance(value, RuleDecision):
@@ -111,18 +115,7 @@ class NetworkRule:
 
     def native_argv(self, sandbox: str) -> list[str]:
         """Build the native policy add-command for this rule."""
-        argv = ["sbx", "policy", str(self.decision), "network", "--sandbox", sandbox]
-        if self.protocol not in {"tcp", ""}:
-            protocol = "tcp" if self.protocol in {"tcp4", "tcp6"} else self.protocol
-            argv.extend(["--protocol", protocol])
-        if self.method:
-            argv.extend(["--method", self.method])
-        if self.path:
-            argv.extend(["--path", self.path])
-        for key, value in self.query:
-            argv.extend(["--query", f"{key}={value}"])
-        argv.append(self.destination)
-        return argv
+        return list(policy_add_argv(self, sandbox))
 
     def display(self) -> str:
         """Render a compact human-readable rule description."""
@@ -139,22 +132,67 @@ class NetworkRule:
         return f"{self.decision} {self.destination}{suffix}"
 
 
-def _split_target(value: str) -> tuple[str, str | None]:
-    normalized = value.strip().lower().rstrip(".")
+def _protocol_args(protocol: str) -> list[str]:
+    if protocol in {"tcp", ""}:
+        return []
+    native = "tcp" if protocol in {"tcp4", "tcp6"} else protocol
+    return ["--protocol", native]
+
+
+def policy_add_argv(rule: NetworkRule, sandbox: str) -> tuple[str, ...]:
+    """Build the native argv tuple that adds a network policy rule."""
+    argv = ["sbx", "policy", str(rule.decision), "network", "--sandbox", sandbox]
+    argv.extend(_protocol_args(rule.protocol))
+    if rule.method:
+        argv.extend(["--method", rule.method])
+    if rule.path:
+        argv.extend(["--path", rule.path])
+    for key, value in rule.query:
+        argv.extend(["--query", f"{key}={value}"])
+    argv.append(rule.destination)
+    return tuple(argv)
+
+
+def policy_revoke_argv(sandbox: str, rule_id: str) -> tuple[str, ...]:
+    """Build the native argv tuple that revokes one managed network policy rule."""
+    return ("sbx", "policy", "rm", "network", "--sandbox", sandbox, "--id", rule_id)
+
+
+def _split_bracketed_host(normalized: str) -> tuple[str, str | None]:
+    end = normalized.find("]")
+    if end < 0:
+        return normalized, None
+    host = normalized[1:end]
+    rest = normalized[end + 1 :]
+    return host, rest[1:] if rest.startswith(":") else None
+
+
+def split_destination(value: str, *, strip_whitespace: bool = True) -> tuple[str, str | None]:
+    """Split a destination into a normalized host and optional port.
+
+    Args:
+        value: Destination such as ``example.com:443`` or ``[::1]:8443``.
+        strip_whitespace: Whether surrounding whitespace is removed before parsing.
+
+    Returns:
+        The normalized host and optional port string.
+    """
+    normalized = value.strip() if strip_whitespace else value
+    normalized = normalized.lower().rstrip(".")
     if normalized.startswith("["):
-        end = normalized.find("]")
-        if end < 0:
-            return normalized, None
-        host = normalized[1:end]
-        rest = normalized[end + 1 :]
-        return host, rest[1:] if rest.startswith(":") else None
+        return _split_bracketed_host(normalized)
     if ":" in normalized:
         host, port = normalized.rsplit(":", 1)
         return host, port
     return normalized, None
 
 
-def _host_pattern_covers(deny_host: str, allow_host: str) -> bool:
+def _split_target(value: str) -> tuple[str, str | None]:
+    return split_destination(value)
+
+
+def host_pattern_covers(deny_host: str, allow_host: str) -> bool:
+    """Return whether a deny host pattern covers an allow host."""
     if deny_host == allow_host:
         return True
     if deny_host.startswith("*."):
@@ -165,13 +203,18 @@ def _host_pattern_covers(deny_host: str, allow_host: str) -> bool:
     return False
 
 
-def destination_covers(deny_destination: str, allow_destination: str) -> bool:
+def destination_covers(
+    deny_destination: str,
+    allow_destination: str,
+    *,
+    strip_whitespace: bool = True,
+) -> bool:
     """Return whether a deny destination covers an allow destination."""
-    deny_host, deny_port = _split_target(deny_destination)
-    allow_host, allow_port = _split_target(allow_destination)
+    deny_host, deny_port = split_destination(deny_destination, strip_whitespace=strip_whitespace)
+    allow_host, allow_port = split_destination(allow_destination, strip_whitespace=strip_whitespace)
     if deny_port is not None and allow_port is not None and deny_port != allow_port:
         return False
-    return _host_pattern_covers(deny_host, allow_host)
+    return host_pattern_covers(deny_host, allow_host)
 
 
 def _rule_from_config(entry: Mapping[str, Any], decision: RuleDecision | str) -> NetworkRule:
@@ -288,6 +331,26 @@ class NativeRule:
     def _query_matches(self, rule: NetworkRule) -> bool:
         return not (rule.query and self.query != rule.query)
 
+    def is_inherited(self) -> bool:
+        """Return whether this native rule is inherited or otherwise immutable."""
+        return (
+            self.origin in _INHERITED_ORIGINS
+            or self.scope == "global"
+            or (self.origin == RuleOrigin.SCOPED and not self.editable)
+        )
+
+    def is_editable_local(self) -> bool:
+        """Return whether this native rule is an editable local or scoped rule."""
+        return self.origin in _LOCAL_ORIGINS and self.editable
+
+    def is_inherited_override(self) -> bool:
+        """Return whether an opposite rule is reported as an inherited override."""
+        return self.origin in _INHERITED_ORIGINS or not self.editable
+
+    def denies_conflict(self, rule: NetworkRule) -> bool:
+        """Return whether this native rule has the opposite decision for a desired rule."""
+        return self.decision != rule.decision and self.matches(_opposite_rule(rule, self))
+
     def matches(self, rule: NetworkRule) -> bool:
         """Return whether this native rule satisfies a desired rule."""
         return (
@@ -349,12 +412,11 @@ def _opposite_rule(rule: NetworkRule, native: NativeRule) -> NetworkRule:
 
 
 def _record_observations(plan: PolicyPlan, rule: NetworkRule, opposite: list[NativeRule]) -> None:
-    inherited_opposite = [
-        item
-        for item in opposite
-        if item.origin in {"kit", "global", "organization"} or not item.editable
-    ]
-    local_opposite = [item for item in opposite if item not in inherited_opposite]
+    inherited_opposite: list[NativeRule] = []
+    local_opposite: list[NativeRule] = []
+    for item in opposite:
+        target = inherited_opposite if item.is_inherited_override() else local_opposite
+        target.append(item)
     if inherited_opposite:
         plan.overrides.append(
             f"{rule.display()} will supersede inherited rule(s): "
@@ -375,11 +437,7 @@ def _add_desired_operation(
     if any(native.matches(rule) for native in effective):
         plan.satisfied.append(rule)
         return
-    opposite = [
-        native
-        for native in effective
-        if native.decision != rule.decision and native.matches(_opposite_rule(rule, native))
-    ]
+    opposite = [native for native in effective if native.denies_conflict(rule)]
     if opposite:
         _record_observations(plan, rule, opposite)
     plan.operations.append(
@@ -388,24 +446,14 @@ def _add_desired_operation(
             rule=rule,
             native_rule_id=None,
             reason="desired rule is not effective",
-            argv=tuple(rule.native_argv(plan.sandbox)),
+            argv=policy_add_argv(rule, plan.sandbox),
         )
     )
 
 
-def _is_inherited_rule(native: NativeRule) -> bool:
-    return (
-        native.origin in {"kit", "global", "organization"}
-        or native.scope == "global"
-        or (native.origin == "scoped" and not native.editable)
-    )
-
-
 def _is_unmanaged_rule(native: NativeRule, desired: ComposedRules) -> bool:
-    return (
-        native.origin in {"local", "scoped"}
-        and native.editable
-        and not any(native.matches(rule) for rule in desired.all_rules())
+    return native.is_editable_local() and not any(
+        native.matches(rule) for rule in desired.all_rules()
     )
 
 
@@ -415,16 +463,7 @@ def _revoke_operation(sandbox: str, native: NativeRule) -> PolicyOperation:
         rule=None,
         native_rule_id=native.id,
         reason="managed rule is no longer desired",
-        argv=(
-            "sbx",
-            "policy",
-            "rm",
-            "network",
-            "--sandbox",
-            sandbox,
-            "--id",
-            native.id,
-        ),
+        argv=policy_revoke_argv(sandbox, native.id),
     )
 
 
@@ -440,7 +479,7 @@ def _observe_native_rule(
         if not any(native.matches(rule) for rule in desired.all_rules()):
             plan.operations.append(_revoke_operation(plan.sandbox, native))
         return
-    if _is_inherited_rule(native):
+    if native.is_inherited():
         plan.inherited.append(native)
     elif _is_unmanaged_rule(native, desired):
         plan.unmanaged.append(native)
@@ -492,11 +531,7 @@ def matching_owned_rule_ids(
     """
     ids: set[str] = set()
     for native in native_rules:
-        if (
-            native.origin not in {"local", "scoped"}
-            or not native.editable
-            or native.sandbox_id != sandbox
-        ):
+        if not native.is_editable_local() or native.sandbox_id != sandbox:
             continue
         if any(native.matches(rule) for rule in desired.all_rules()):
             ids.add(native.id)

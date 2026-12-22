@@ -89,6 +89,36 @@ def _parse_rule(item: dict[str, object]) -> NativeRule:
     )
 
 
+def _check_argv(sandbox: str, target: str, protocol: str) -> list[str]:
+    argv = ["sbx", "policy", "check", "network", "--sandbox", sandbox, "--json"]
+    if protocol and protocol != "tcp":
+        argv.extend(["--protocol", protocol])
+    argv.append(target)
+    return argv
+
+
+def _parse_check_payload(stdout: str, target: str) -> dict[str, object]:
+    try:
+        payload: object = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise CapabilityError(f"could not parse policy check for {target}") from exc
+    if not isinstance(payload, dict) or "allowed" not in payload:
+        raise CapabilityError(f"unexpected policy check response for {target}")
+    return cast("dict[str, object]", payload)
+
+
+def _build_policy_check(record: Mapping[str, object], target: str) -> PolicyCheck:
+    allowed = bool(record.get("allowed"))
+    return PolicyCheck(
+        target=str(record.get("target", target)),
+        decision=RuleDecision.ALLOW if allowed else RuleDecision.DENY,
+        allowed=allowed,
+        rule=str(record.get("rule", "")),
+        context=str(record.get("context", "")),
+        reason=str(record.get("reason", "")),
+    )
+
+
 class SbxPolicyGateway:
     """Native policy listing, command execution and decision gateway for one runner."""
 
@@ -112,29 +142,10 @@ class SbxPolicyGateway:
 
     def check(self, sandbox: str, target: str, *, protocol: str = "tcp") -> PolicyCheck:
         """Evaluate a network target with native policy check."""
-        argv = ["sbx", "policy", "check", "network", "--sandbox", sandbox, "--json"]
-        if protocol and protocol != "tcp":
-            argv.extend(["--protocol", protocol])
-        argv.append(target)
-        result = self._runner.run(argv, check=False)
+        result = self._runner.run(_check_argv(sandbox, target, protocol), check=False)
         if not result.stdout.strip():
             raise CapabilityError(f"policy check failed for {target}: {redact_text(result.stderr)}")
-        try:
-            payload: object = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise CapabilityError(f"could not parse policy check for {target}") from exc
-        if not isinstance(payload, dict) or "allowed" not in payload:
-            raise CapabilityError(f"unexpected policy check response for {target}")
-        record = cast("dict[str, object]", payload)
-        allowed = bool(record.get("allowed"))
-        return PolicyCheck(
-            target=str(record.get("target", target)),
-            decision=RuleDecision.ALLOW if allowed else RuleDecision.DENY,
-            allowed=allowed,
-            rule=str(record.get("rule", "")),
-            context=str(record.get("context", "")),
-            reason=str(record.get("reason", "")),
-        )
+        return _build_policy_check(_parse_check_payload(result.stdout, target), target)
 
 
 __all__ = ["SbxPolicyGateway"]
