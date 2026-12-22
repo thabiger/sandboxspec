@@ -17,15 +17,17 @@ exiting non-zero if any gate fails:
 - `ruff check .`
 - `ty check src`
 - `lint-imports`
-- `complexipy` (snapshot mode)
+- `complexipy`
 - `.venv/bin/python -m pytest -q`
 
 `./check.sh --fix` applies `ruff check --fix .` (safe fixes only) and
 `ruff format .` before running the same gates. It never bypasses or weakens a
 gate.
 
-Ruff formatting, Ruff lint and type checks block directly.
-Only permanent exceptions remain in `pyproject.toml`:
+All gates block directly from a clean checkout: no report-only mode and no
+import-linter `ignore_imports` entries. `complexipy` enforces the configured
+maximum cognitive complexity of 10 for `src`, and `lint-imports` enforces all
+four target layer contracts. Only permanent exceptions remain in `pyproject.toml`:
 
 - tests policy: `tests/**` ignores `S101`, `PLR2004`, `ANN`, `ARG` and `D`
   (tests are exempt from pydocstyle);
@@ -38,13 +40,13 @@ Only permanent exceptions remain in `pyproject.toml`:
 
 Narrow inline `# noqa: CODE  reason` comments cover validated argv execution,
 CLI/TUI forwarding helpers and test fake native dispatchers or end-to-end
-contract assertions; blanket file ignores are not used. New formatting, lint, type, architecture or complexity
-regressions still fail.
+contract assertions; blanket file ignores are not used. New formatting, lint,
+type, architecture or complexity regressions fail directly.
 
-The existing `make test` and `make lint` targets run only the test suite and
-Ruff lint; individual gates can also be run with `.venv/bin/...`. `make lint`
-includes Ruff's pydocstyle rules for `src/sandboxspec/`; tests are exempt. The
-documentation policy is in `AGENTS.md`.
+The `make test` and `make lint` targets run only the test suite and Ruff lint
+across the repository; individual gates can also be run with `.venv/bin/...`.
+`make lint` includes Ruff's pydocstyle rules for `src/sandboxspec/`; tests are
+exempt. The documentation policy is in `AGENTS.md`.
 
 ## Offline suite
 
@@ -54,12 +56,26 @@ network. It asserts exact argv arrays, plans, security blocks, stale-plan
 rejection, archive traversal, duplicate keys, env overrides, policy ownership and
 drift.
 
-Coverage categories:
+Layout and coverage categories:
 
-- `tests/unit/`: config, runner, settings, policy, environment, security,
-  OpenCode, guest and recovery.
-- `tests/integration/test_extensibility.py`: E01–E19 data-only extensibility and guardrail modes.
-- `tests/live/`: opt-in operator-run harness (not run by `make test`).
+- `tests/contracts/`: CLI contract tests
+  (`test_cli_contract.py`, 68 tests) with deterministic fake native tools from
+  `cli_harness.py`; excluded from Ruff formatting.
+- `tests/unit/`: domain rules and models (plan, variables, guardrails, catalog,
+  network policy/security, settings, environment, OpenCode, templates/guest,
+  backup, verification, URL parsing, operation modes and docstring/import
+  guards); services over fake ports (host baseline, project context and
+  commissioning, provision/reconcile, verify, connect, backup/restore/remove,
+  policy reconciliation, discovery/user config, scaffold, guest bootstrap,
+  receipts, clock/timeouts); adapters and storage (native runner, state store,
+  catalog/config repository, sbx gateways, OpenCode/workspace/archive adapters,
+  packaging); and entrypoints/presentation (thin commands, CLI composition, host
+  presentation, TUI, logging, errors and runtime safety).
+- `tests/integration/`: `test_cli_fake.py` end-to-end CLI flows through fake
+  native tools and `test_extensibility.py` for E01–E19 data-only extensibility
+  and guardrail modes.
+- `tests/live/`: opt-in operator-run harness; not run by `./check.sh`,
+  `make test` or `make check`.
 
 ## Extensibility coverage (E01–E19)
 

@@ -146,23 +146,26 @@ Use Google-style sections for nontrivial functions:
 - `Side effects:` when relevant
 
 First line: short summary ending with a period. Leave a blank line before a
-multi-line description. Keep line length within the project’s 120-character limit.
+multi-line description. Keep line length within the project’s 100-character limit
+(`[tool.ruff] line-length = 100`).
 
 ## Enforcement
 
 The project enables Ruff’s pydocstyle rules for `src/sandboxspec/` (tests are
-exempt). Run:
+exempt). Run all strict gates first, then single checks as needed:
 
 ```bash
-./check.sh
-make lint
-make test
+./check.sh   # or make check: format, lint, types, imports, complexity, tests
+make lint    # Ruff lint only
+make test    # pytest only
 ```
 
-Permanent Ruff exceptions are limited to the test policy (`S101`/`PLR2004`/
-`ANN`/`ARG`/`D`), CLI output and flags in `entrypoints/` (`T201`; `FBT001`/
-`FBT002` in `entrypoints/cli*`), and the CLI contract tests (`tests/contracts/**`). Add a narrow inline
-`# noqa: CODE  reason` only when a change would harm clarity.
+`./check.sh` has no report-only mode and no import-linter ignore exemptions.
+Permanent Ruff exceptions are limited to the test policy
+(`S101`/`PLR2004`/`ANN`/`ARG`/`D`), CLI output and flags in `entrypoints/`
+(`T201`; `FBT001`/`FBT002` in `entrypoints/cli*`), and the CLI contract tests
+(`tests/contracts/**`). Add a narrow inline `# noqa: CODE  reason` only when a
+change would harm clarity.
 
 If a new public symbol is intentionally undocumented, do not add a blanket ignore.
 Either document it or explain the exception in this file.
@@ -182,8 +185,8 @@ Before committing:
 
 - [ ] Public API docstrings added or updated.
 - [ ] Module docstrings updated if responsibilities changed.
-- [ ] `make lint` clean.
-- [ ] `make test` clean.
+- [ ] `./check.sh` clean (all strict gates; `make check` equivalent).
+- [ ] `make lint` and `make test` clean when running single checks.
 - [ ] Security implications reviewed (S01–S12).
 - [ ] No secrets or raw logs in the diff.
 - [ ] Architecture and configuration docs updated if a flow, configuration
@@ -210,18 +213,22 @@ Use these boundaries when placing new code:
 
 - `src/sandboxspec/config.py` — immutable `AppSettings` snapshot, settings scope and UTC helpers.
 - `src/sandboxspec/bootstrap.py` — composition root; builds adapters, ports, services and the per-invocation `App`.
-- `src/sandboxspec/domain/` — pure models and rules: errors, catalog, values, variables, URL parsing,
-  guardrails, plans, project specs, settings metadata, network policy, environment, templates,
-  OpenCode matching, verification, backups, secrets and security invariants.
+- `src/sandboxspec/domain/` — pure models and rules: errors, catalog, values, variables,
+  `urls.py` pure URL parsing, guardrails, plan, project specs, settings metadata, network policy,
+  environment, templates, OpenCode matching, verification, backups, secrets, security invariants,
+  and `operations.py` operation modes/typed execution options.
 - `src/sandboxspec/services/ports.py` — `Protocol` ports and clock alias in domain language.
-- `src/sandboxspec/services/` — use cases: project context/commissioning/plan/provision/reconcile/
-  verify/connect/backup/restore/remove, policy reconciliation, host baseline, capability discovery,
-  user config, scaffold, guest bootstrap and receipts.
-- `src/sandboxspec/adapters/` — port implementations: native argv runner, `sbx` gateways, catalog
-  repository, config hashing, state and archive stores, OpenCode store, workspace files, capability
-  probe, disk space and SSH config.
+- `src/sandboxspec/services/` — use cases: project context/commissioning/scaffold/plan/provision/
+  reconcile/verify/connect/backup/restore/remove, policy reconciliation, host baseline,
+  capability discovery, user config, guest bootstrap and receipts.
+- `src/sandboxspec/adapters/` — port implementations: `native_runner`, `sbx_environment`,
+  `sbx_settings`, `sbx_policy`, `sbx_secrets`, `sbx_guest`, `catalog_repository`, `config_files`,
+  `state_store`, `archive_store`, `opencode_store`, `workspace_files`, `capability_probe`,
+  `disk_space` and `ssh_config`.
 - `src/sandboxspec/entrypoints/cli.py` — CLI entry point, dispatch, settings scope and error mapping.
-- `src/sandboxspec/entrypoints/commands/` — thin CLI command modules and confirmation.
+- `src/sandboxspec/entrypoints/commands/` — thin CLI command modules (`config`, `init`, `plan`,
+  `apply`, `provision`, `reconcile`, `verify`, `connect`, `backup`, `restore`, `remove`, `discover`,
+  `host`) and confirmation.
 - `src/sandboxspec/entrypoints/presentation.py` — plan/report rendering and redacted display.
 - `src/sandboxspec/entrypoints/tui.py` — interactive terminal pickers for CLI selections.
 - `src/sandboxspec/data/` — packaged catalog and legacy example projects.

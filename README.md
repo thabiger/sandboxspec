@@ -13,10 +13,23 @@ guidance, backup/restore and safe removal.
 
 ## Install
 
+Published package with an isolated tool environment:
+
 ```bash
 uv tool install sandboxspec
 # or
 pipx install sandboxspec
+```
+
+Local development checkout (creates `.venv`, installs `requirements.lock` and
+the editable package; no native tool, daemon, global policy, credential or
+sandbox is changed):
+
+```bash
+./install.sh
+export PATH="$PWD/.venv/bin:$PATH"
+sandboxspec --help
+python -m sandboxspec --help
 ```
 
 Native prerequisites are operator-installed (`sbx` for Docker Sandboxes, plus
@@ -24,37 +37,41 @@ Native prerequisites are operator-installed (`sbx` for Docker Sandboxes, plus
 installs or upgrades native tools, restarts the daemon, logs in or creates a
 sandbox during installation.
 
-## Quick start
+## Typical command flow
 
-Seed editable host configuration (optional but recommended for host-specific
-settings):
+Host configuration and baseline (once per host, from any directory):
 
 ```bash
 sandboxspec config init        # copy shipped host baseline to ~/.config/sandboxspec
+sandboxspec discover           # read-only native capability evidence
+sandboxspec host plan          # review host settings and security assertions
+sandboxspec host apply         # after reviewing the plan and confirming
+sandboxspec host check         # verify mandatory baseline assertions
 ```
 
-Review and apply the host baseline:
+Project lifecycle (from the project directory):
 
 ```bash
-sandboxspec discover          # read-only native capability evidence
-sandboxspec host plan        # review host settings and security assertions
-sandboxspec host apply       # after reviewing the plan and confirming
-sandboxspec host check       # verify mandatory baseline assertions
-```
-
-Initialize and run a project-owned sandbox from a project directory:
-
-```bash
-cd /path/to/your/project
-sandboxspec init              # local inference default at http://127.0.0.1:11434/v1
+sandboxspec init                     # local inference default at http://127.0.0.1:11434/v1
 sandboxspec init --inference hosted  # external/hosted provider composition
 sandboxspec init --endpoint '${OLLAMA_ENDPOINT}'  # resolve endpoint from project sbxenv env
-sandboxspec init --list-templates   # show shipped/user/project templates and detection markers
-sandboxspec init --interactive      # arrow-key picker for template, inference, profiles, connection and workspace
+sandboxspec init --list-templates    # show shipped/user/project templates and detection markers
+sandboxspec init --interactive       # arrow-key picker for template, inference, profiles, connection and workspace
+
 sandboxspec plan              # review the provisioning plan
 sandboxspec provision         # after reviewing and confirming
 sandboxspec verify
+sandboxspec connect           # native OpenCode Desktop/VS Code/SSH guidance
+# work natively, then:
+sandboxspec backup
+sandboxspec restore --backup <backup-id> --project <new-project>  # mountless target
+sandboxspec remove            # backup-gated, explicitly confirmed
 ```
+
+After changing mutable project configuration, run `sandboxspec plan` and
+`sandboxspec reconcile` (or `sandboxspec apply` inside the project) and then
+`verify` again. Every mutating command prints its reviewed plan and hash and
+requires confirmation; see `docs/workflows.md`.
 
 Project-owned sandbox configuration lives beside the project source and references
 the tool's shipped catalog. The project repository owns `.sandbox/sandbox.yaml`,
@@ -106,29 +123,63 @@ code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
 ## Repository map
 
 ```text
-src/sandboxspec/            package modules and cwd-oriented CLI dispatcher
-src/sandboxspec/data/       package catalog: platform baseline, native sbxenv layers,
-                            profiles, templates, OpenCode JSON and legacy examples
-tests/                      offline unit/integration tests with fake native tools
-docs/                       architecture, installation, configuration, workflows, security, testing
+src/sandboxspec/
+  config.py        immutable AppSettings snapshot, settings scope and UTC helpers
+  bootstrap.py     composition root wiring settings, adapters, ports and services
+  domain/          pure models and rules (no I/O, config, frameworks or outer layers)
+  services/        use cases and services/ports.py Protocol ports
+  adapters/        native argv, sbx gateways, catalog/files, state/archive, SSH
+  entrypoints/     CLI dispatch, thin commands, presentation and TUI
+  data/            packaged catalog and legacy example projects
+tests/             contract, unit, integration and opt-in live tests
+docs/              architecture, configuration, contracts, workflows, security, testing
 ```
+
+Compatibility import facades (`app.py`, `cli.py`, `scaffold.py`,
+`errors.py`, `runner.py`, `commands/*`) exist only for
+`tests/contracts/` imports; target code imports the layered modules directly.
+
+| Concern | Use case / module |
+|---|---|
+| Settings snapshot and helpers | `config.py` |
+| Composition root and per-invocation app | `bootstrap.py` |
+| Capability discovery and user config | `services/discover_capabilities.py`, `services/manage_user_config.py`, `entrypoints/commands/discover.py`, `entrypoints/commands/config.py` |
+| Host baseline | `services/host_baseline.py`, `entrypoints/commands/host.py` |
+| Project scaffold and context | `services/scaffold_project.py`, `services/project_context.py`, `entrypoints/commands/init.py` |
+| Plan, provision, reconcile and receipts | `services/project_commissioning.py`, `services/provision_project.py`, `services/reconcile_project.py`, `services/receipts.py`, `entrypoints/commands/plan.py`, `entrypoints/commands/apply.py`, `entrypoints/commands/provision.py`, `entrypoints/commands/reconcile.py` |
+| Verify and connect | `services/verify_project.py`, `services/connect_project.py`, `entrypoints/commands/verify.py`, `entrypoints/commands/connect.py` |
+| Backup, restore and remove | `services/backup_project.py`, `services/restore_project.py`, `services/remove_project.py`, `entrypoints/commands/backup.py`, `entrypoints/commands/restore.py`, `entrypoints/commands/remove.py` |
+| Policy reconciliation and guest bootstrap | `services/policy_reconciliation.py`, `services/guest_bootstrap.py`, `services/ports.py` |
+| Pure domain rules | `domain/` (`plan.py`, `network.py`, `security.py`, `settings.py`, `environment.py`, `opencode.py`, `templates.py`, `backup.py`, `verification.py`, `operations.py`, `urls.py`, and sibling models) |
+| Native and file adapters | `adapters/` (`native_runner.py`, `sbx_*.py`, `catalog_repository.py`, `config_files.py`, `state_store.py`, `archive_store.py`, `opencode_store.py`, `workspace_files.py`, `capability_probe.py`, `disk_space.py`, `ssh_config.py`) |
+| CLI, presentation and TUI | `entrypoints/cli.py`, `entrypoints/commands/`, `entrypoints/presentation.py`, `entrypoints/tui.py` |
 
 ## Development
 
 ```bash
 ./install.sh          # local .venv, requirements, editable package install
-./check.sh            # format, lint, types, architecture, complexity and tests
-./check.sh --fix      # format and apply safe Ruff autofixes, then run all gates
+./check.sh            # strict gates: format, lint, types, architecture, complexity, tests
+./check.sh --fix      # safe Ruff autofixes/formatting, then run all gates
 make check            # same gates through make
+make lint             # single check: Ruff lint across the repository
+make test             # single check: pytest suite
 ```
 
-`make test` and `make lint` remain available for single checks. `./check.sh`
-uses the local `.venv` tools and runs every gate even when an earlier one
-fails; Ruff format, Ruff lint and type checks block directly with only the
-permanent exceptions documented in `docs/testing.md`. See `docs/testing.md`
-for gate details.
+`./check.sh` uses the local `.venv` tools and runs every gate even when an
+earlier one fails. All six gates are strict: no report-only mode and no
+import-linter ignore exemptions; only permanent policy and CLI contract test
+exceptions documented in `docs/testing.md` remain. `./install.sh` can be rerun
+safely; it installs only
+the local `.venv` tools and editable package.
 
-See `docs/architecture.md` for the design, `docs/configuration.md` and
-`docs/contracts.md` for the configuration contract, and `docs/testing.md` for
-verification scope. Contribution and documentation rules for agents are in
-`AGENTS.md`.
+## Documentation
+
+- `docs/installation.md` — native prerequisites, package install and first host baseline
+- `docs/architecture.md` — trust boundaries, module layers and authority/drift model
+- `docs/configuration.md` and `docs/contracts.md` — configuration layout and schemas
+- `docs/workflows.md` — command flow, planning/confirmation, drift and exit codes
+- `docs/security-model.md`, `docs/network-and-secrets.md`, `docs/opencode-desktop.md`,
+  `docs/vscode-and-compose.md`, `docs/backup-and-recovery.md` — security and native workflows
+- `docs/testing.md` — quality gates, offline suite layout, live acceptance and remaining risks
+- `docs/compatibility.md` and `docs/troubleshooting.md` — verified native baseline and recovery
+- `AGENTS.md` — contribution, documentation and architecture rules for coding agents

@@ -9,7 +9,7 @@ Trusted macOS host
   reviewed project repository (.sandbox/sandbox.yaml and local config)
                      |
                      v
-  sandboxspec CLI -> focused package modules -> native sbx CLI/daemon
+  sandboxspec CLI -> layered package (domain/services/adapters) -> native sbx CLI/daemon
                               -> protected state/audit/backups
   OpenCode Desktop / VS Code / browser
                  |
@@ -79,7 +79,7 @@ boundaries with no `ignore_imports` exemptions:
 - `src/sandboxspec/domain/` — pure models and rules: errors, catalog, values, variables,
   pure URL parsing, guardrails, plan and confirmation digests, project specs, settings metadata,
   network policy composition, environment findings, templates, OpenCode matching, verification,
-  backup rules, secrets redaction and security invariants.
+  backup rules, secrets redaction, security invariants and typed operation/execution options.
 - `src/sandboxspec/services/ports.py` — domain-language `Protocol` ports owned by services.
 - `src/sandboxspec/services/` — use cases: project context and commissioning, plan/provision,
   reconcile, verify, connect, backup/restore/remove, policy reconciliation, host baseline,

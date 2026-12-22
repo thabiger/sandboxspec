@@ -11,9 +11,9 @@ usage() {
     cat <<'EOF'
 Usage: ./check.sh [--fix]
 
-Runs every quality gate from the repository root:
+Runs every strict quality gate from the repository root:
   ruff format --check ., ruff check ., ty check src, lint-imports,
-  complexipy (snapshot mode) and pytest -q.
+  complexipy and pytest -q.
 
 Options:
   --fix       Format with ruff and apply safe Ruff autofixes before checking.
