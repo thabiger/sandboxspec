@@ -523,9 +523,6 @@ class GuestGateway(Protocol):
     def git_state(self, sandbox: str, workspace: str) -> dict[str, Any]:
         """Read guest Git branch, head and dirty state."""
 
-    def diagnose_vim(self, sandbox: str) -> dict[str, str]:
-        """Collect read-only Vim, PATH and alternatives diagnostics."""
-
     def configure_opencode_service(self, sandbox: str, port: str) -> GuestCommandResult:
         """Configure and start the guest OpenCode managed service on loopback."""
 

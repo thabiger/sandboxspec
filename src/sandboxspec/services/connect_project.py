@@ -195,6 +195,3 @@ class ConnectProjectService:
             context.project.name, str(managed.guest_port)
         )
         return status.stdout.strip() or status.stderr.strip()
-
-
-ConnectService = ConnectProjectService

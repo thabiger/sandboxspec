@@ -1220,7 +1220,7 @@ def test_adapter_git_state_exact_argv_order_and_flags() -> None:
     assert all(kwargs == {"check": False} for _argv, kwargs in captured)
 
 
-def test_adapter_configure_opencode_service_and_diagnose_vim() -> None:
+def test_adapter_configure_opencode_service_argv_order_and_status() -> None:
     service_calls: list[tuple[list[str], dict[str, object]]] = []
 
     def service_handler(argv: list[str], kwargs: dict[str, object]):
@@ -1245,39 +1245,6 @@ def test_adapter_configure_opencode_service_and_diagnose_vim() -> None:
     ]
     assert all(kwargs == {"check": False} for _argv, kwargs in service_calls)
     assert status.stdout == "running\n"
-    vim_calls: list[list[str]] = []
-
-    def vim_handler(argv: list[str], _kwargs: dict[str, object]):
-        vim_calls.append(list(argv))
-        script = argv[-1]
-        if "command -v vim" in script:
-            return result(argv, stdout=" /usr/bin/vim \n")
-        if "update-alternatives" in script:
-            return result(argv, stderr=f"alt {_SAMPLE_VALUE}")
-        return result(argv, stdout="")
-
-    report = SbxGuestGateway(FakeRunner(vim_handler)).diagnose_vim("demo-api")
-    expected_scripts = [
-        "command -v vim || true",
-        "dpkg -L vim 2>/dev/null | head -40 || true",
-        "ls -l /usr/bin/vim.basic /usr/bin/vim /etc/alternatives/vim 2>/dev/null || true",
-        "update-alternatives --display vim 2>/dev/null || true",
-        "printf '%s\\n' \"$PATH\"",
-    ]
-    assert vim_calls == [
-        template_domain.guest_argv("demo-api", ["/bin/sh", "-c", script])
-        for script in expected_scripts
-    ]
-    assert list(report) == [
-        "command",
-        "dpkg",
-        "binaries",
-        "alternatives",
-        "path",
-    ]
-    assert report["command"] == "/usr/bin/vim"
-    assert report["alternatives"] == redact_text(f"alt {_SAMPLE_VALUE}")
-    assert _SAMPLE_VALUE not in report["alternatives"]
 
 
 def test_service_and_adapter_signatures() -> None:
@@ -1287,10 +1254,7 @@ def test_service_and_adapter_signatures() -> None:
         "sandbox",
         "template",
     ]
-    assert list(inspect.signature(SbxGuestGateway.diagnose_vim).parameters) == [
-        "self",
-        "sandbox",
-    ]
+    assert not hasattr(SbxGuestGateway, "diagnose_vim")
     run_sig = inspect.signature(SbxGuestGateway.run)
     assert list(run_sig.parameters) == ["self", "sandbox", "argv", "user"]
     assert run_sig.parameters["user"].kind is inspect.Parameter.KEYWORD_ONLY

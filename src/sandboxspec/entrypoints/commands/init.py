@@ -16,11 +16,10 @@ from sandboxspec.domain.scaffold import (
     InitSelection,
     ScaffoldResult,
     TemplateMatch,
-    describe_template_matches,
     top_template_matches,
 )
 from sandboxspec.entrypoints import presentation, tui
-from sandboxspec.entrypoints.cli import settings_bound
+from sandboxspec.entrypoints.cli import build_command_parser, settings_bound
 
 
 def _legacy_override(name: str) -> Callable[..., object] | None:
@@ -165,43 +164,23 @@ def _default_template(
     return None
 
 
-def _print_template_detection(
-    matches: Sequence[TemplateMatch], top_matches: Sequence[TemplateMatch]
-) -> None:
-    if len(top_matches) == 1:
-        item = top_matches[0]
-        print(f"Detected template: {item.name} (matched: {', '.join(item.matched)})")
-    elif top_matches:
-        described = describe_template_matches(top_matches)
-        print(f"Multiple templates match this project: {described}")
-    elif not matches:
-        print("No template detection pattern matched this project.")
-
-
-def _template_listing_line(
-    service: bootstrap.ScaffoldProjectService,
-    entry: CatalogEntry,
-    index: int,
-    root: Path,
-) -> str:
-    try:
-        description, detect_text = service.template_description(entry.name, root)
-    except ConfigError as exc:
-        return f"  {index}. {entry.name} [{entry.source}] [invalid: {exc}]"
-    line = f"  {index}. {entry.name} [{entry.source}]"
-    if description:
-        line += f" {description}"
-    return line + detect_text
-
-
 def _print_template_listing(
     service: bootstrap.ScaffoldProjectService,
     entries: Sequence[CatalogEntry],
     root: Path,
 ) -> None:
-    print("Available templates:")
+    print(presentation.TEMPLATE_LISTING_HEADING)
     for index, entry in enumerate(entries, start=1):
-        print(_template_listing_line(service, entry, index, root))
+        try:
+            description, detect_text = service.template_description(entry.name, root)
+        except ConfigError as exc:
+            print(presentation.format_template_listing_line(index, entry, error=str(exc)))
+            continue
+        print(
+            presentation.format_template_listing_line(
+                index, entry, description=description, detect_text=detect_text
+            )
+        )
 
 
 def _template_prompt(entries: Sequence[CatalogEntry], default_template: str | None) -> str:
@@ -255,7 +234,8 @@ def _choose_template(
     matches = service.match_templates(root)
     top_matches = top_template_matches(matches)
     default_template = _default_template(template, matches, top_matches, entries)
-    _print_template_detection(matches, top_matches)
+    for line in presentation.format_template_detection(matches, top_matches):
+        print(line)
     if tui.raw_mode_supported():
         chosen = tui.select_one(
             "Select a template",
@@ -301,19 +281,6 @@ def _profile_tags(name: str, selected: Sequence[str], recommended: set[str]) -> 
     return tags
 
 
-def _profile_listing_line(
-    entry: CatalogEntry,
-    index: int,
-    description: str,
-    tags: Sequence[str],
-) -> str:
-    tag_text = f" [{', '.join(tags)}]" if tags else ""
-    line = f"  {index}. {entry.name} [{entry.source}]{tag_text}"
-    if description:
-        line += f" {description}"
-    return line
-
-
 def _print_profile_listing(
     service: bootstrap.ScaffoldProjectService,
     entries: Sequence[CatalogEntry],
@@ -321,11 +288,11 @@ def _print_profile_listing(
     selected: Sequence[str],
     recommended: set[str],
 ) -> None:
-    print("Available profiles:")
+    print(presentation.PROFILE_LISTING_HEADING)
     for index, entry in enumerate(entries, start=1):
         description = _profile_description(service, entry.name, root)
         tags = _profile_tags(entry.name, selected, recommended)
-        print(_profile_listing_line(entry, index, description, tags))
+        print(presentation.format_profile_listing_line(index, entry, description, tags))
 
 
 def _resolve_profile_token(token: str, entries: Sequence[CatalogEntry]) -> str | None:
@@ -457,19 +424,6 @@ def _choose_workspace_mount(*, host_workspace: bool) -> str:
     )
 
 
-def _format_init_summary(selection: InitSelection, mount: str) -> str:
-    return "\n".join(
-        [
-            "Selected init configuration:",
-            f"  template: {selection.template}",
-            f"  inference: {selection.inference_mode}",
-            f"  profiles: {', '.join(selection.profiles)}",
-            f"  connection: {selection.connection}",
-            f"  workspace mount: {mount}",
-        ]
-    )
-
-
 def _interactive_selection(
     project_root: Path,
     catalog_root: Path,
@@ -504,12 +458,12 @@ def _interactive_selection(
         host_workspace=mount == "host",
         inference_mode=chosen_inference_mode,
     )
-    print(_format_init_summary(selection, mount))
+    print(presentation.format_init_summary(selection, mount))
     return selection
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="init.py")
+    parser = build_command_parser("init.py")
     parser.add_argument("--dir", default=".", help="project directory to initialize")
     parser.add_argument("--name", help="project and sandbox name (default: directory name)")
     parser.add_argument("--template", help="catalog template name (default: auto-detect)")

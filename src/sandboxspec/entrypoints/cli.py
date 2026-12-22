@@ -9,6 +9,7 @@ legacy hooks; the bridge below honors only those two overrides.
 
 from __future__ import annotations
 
+import argparse
 import logging
 import sys
 from collections.abc import Callable, Generator, Sequence
@@ -123,6 +124,26 @@ class ExitCode(IntEnum):
     RUNTIME_FAILURE = 6
     BACKUP_FAILURE = 7
     CANCELLED = 8
+
+
+def build_command_parser(prog: str) -> argparse.ArgumentParser:
+    """Create a command parser with the explicit legacy program name."""
+    return argparse.ArgumentParser(prog=prog)
+
+
+def add_project_argument(parser: argparse.ArgumentParser, *, default: str | None) -> None:
+    """Add the standard ``--project`` option with its resolved default."""
+    parser.add_argument("--project", default=default)
+
+
+def add_confirm_hash_argument(parser: argparse.ArgumentParser) -> None:
+    """Add the standard ``--confirm-hash`` reviewed-plan option."""
+    parser.add_argument("--confirm-hash")
+
+
+def add_backup_argument(parser: argparse.ArgumentParser, *, default: str | None) -> None:
+    """Add the standard ``--backup`` option with its resolved default."""
+    parser.add_argument("--backup", default=default)
 
 
 _ERROR_EXIT_CODE_BY_TYPE: dict[type[AppError], ExitCode] = {

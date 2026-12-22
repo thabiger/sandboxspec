@@ -157,23 +157,6 @@ class SbxGuestGateway(GuestGateway):
             result.checks.append({"argv": " ".join(check.argv), "output": output[:500]})
         return result
 
-    def diagnose_vim(self, sandbox: str) -> dict[str, str]:
-        """Collect read-only Vim, PATH and alternatives diagnostics."""
-        commands = {
-            "command": "command -v vim || true",
-            "dpkg": "dpkg -L vim 2>/dev/null | head -40 || true",
-            "binaries": (
-                "ls -l /usr/bin/vim.basic /usr/bin/vim /etc/alternatives/vim 2>/dev/null || true"
-            ),
-            "alternatives": "update-alternatives --display vim 2>/dev/null || true",
-            "path": "printf '%s\\n' \"$PATH\"",
-        }
-        report: dict[str, str] = {}
-        for name, script in commands.items():
-            completed = self.run(sandbox, ["/bin/sh", "-c", script])
-            report[name] = redact_text((completed.stdout or completed.stderr).strip())
-        return report
-
     def read_opencode_config(self, sandbox: str) -> GuestCommandResult:
         """Read the guest agent OpenCode JSON config."""
         return self.run(sandbox, ["cat", "/home/agent/.config/opencode/opencode.json"])

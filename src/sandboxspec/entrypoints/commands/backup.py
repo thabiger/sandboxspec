@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import run_cli, settings_bound
+from sandboxspec.entrypoints.cli import (
+    add_confirm_hash_argument,
+    add_project_argument,
+    build_command_parser,
+    run_cli,
+    settings_bound,
+)
 from sandboxspec.services.receipts import BackupReceiptUpdate
 
 logger = logging.getLogger(__name__)
@@ -19,9 +24,9 @@ logger = logging.getLogger(__name__)
 def main(argv: Sequence[str] | None = None) -> int:
     """Create a reviewed project backup."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="backup.py")
-    parser.add_argument("--project", default=app.project_from_environment())
-    parser.add_argument("--confirm-hash")
+    parser = build_command_parser("backup.py")
+    add_project_argument(parser, default=app.project_from_environment())
+    add_confirm_hash_argument(parser)
     args = parser.parse_args(argv)
     context = app.project_context(args.project)
     name = context.project.name
@@ -61,14 +66,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     logger.info("backup command completed: project=%s backup_id=%s", name, result.backup_id)
-    print(f"\nBackup complete: {result.backup_id}")
-    print(f"Directory: {result.directory}")
-    if result.archive_sha256:
-        print(f"Archive sha256: {result.archive_sha256}")
-    else:
-        print("Archive: not created (host-owned workspace source skipped)")
-    print(f"Sessions exported: {len(result.session_ids)}")
-    print("Restore status: not-run. A checksum is not a tested recovery.")
+    print(presentation.format_backup_completion(result))
     return 0
 
 

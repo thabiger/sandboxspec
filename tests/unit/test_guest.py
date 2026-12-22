@@ -12,6 +12,7 @@ from sandboxspec.domain import templates as guest_domain
 from sandboxspec.domain.errors import Cancelled, SecurityBlock
 from sandboxspec.entrypoints import presentation
 from sandboxspec.services.guest_bootstrap import GuestBootstrapService
+from sandboxspec.services.ports import GuestGateway
 from tests.fake_runner import FakeRunner, result
 from tests.support import resolve_template
 
@@ -128,14 +129,10 @@ def test_bootstrap_guest_runs_gateway_commands(repo_root: Path) -> None:
     ]
 
 
-def test_diagnose_vim_is_read_only_report() -> None:
-    def handler(argv: list[str], _kwargs: dict):
-        if "command -v vim" in argv[-1]:
-            return result(argv, stdout="/usr/bin/vim")
-        if "update-alternatives" in argv[-1]:
-            return result(argv, stdout="/usr/bin/vim.basic")
-        return result(argv, stdout="")
-
-    report = SbxGuestGateway(FakeRunner(handler)).diagnose_vim("demo-api")
-    assert report["command"] == "/usr/bin/vim"
-    assert "alternatives" in report
+def test_guest_gateway_has_no_removed_vim_diagnostic() -> None:
+    assert not hasattr(SbxGuestGateway, "diagnose_vim")
+    assert not hasattr(GuestGateway, "diagnose_vim")
+    info = SbxGuestGateway(FakeRunner(lambda argv, _kwargs: result(argv, stdout=PROBE))).probe(
+        "demo-api"
+    )
+    assert info.tools["vim"] == "/usr/bin/vim"

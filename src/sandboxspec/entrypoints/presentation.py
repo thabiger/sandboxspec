@@ -7,13 +7,13 @@ confirmation errors remain entry-point concerns and never mutate state.
 from __future__ import annotations
 
 import json
-import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, cast
 
 from sandboxspec.domain.backup import BackupPlan
+from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.environment import NativeEnvFile, SandboxInfo, declared_kits
 from sandboxspec.domain.errors import Cancelled
 from sandboxspec.domain.guardrails import GuardrailFinding
@@ -26,16 +26,23 @@ from sandboxspec.domain.network import (
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec, Receipt
 from sandboxspec.domain.scaffold import (
+    InitSelection,
     ProfileListingRow,
     ScaffoldResult,
     TemplateListingRow,
+    TemplateMatch,
+    describe_template_matches,
 )
-from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.secrets import display_argv, redact_text
 from sandboxspec.domain.security import SecurityIssue
 from sandboxspec.domain.settings import SettingChange
+from sandboxspec.domain.settings import format_setting_plan as domain_format_setting_plan
 from sandboxspec.domain.templates import BootstrapPlan, TemplateChain
 from sandboxspec.domain.variables import ResolvedValue
 from sandboxspec.domain.verification import VerifyReport
+
+TEMPLATE_LISTING_HEADING = "Available templates:"
+PROFILE_LISTING_HEADING = "Available profiles:"
 
 
 class HostIssueView(Protocol):
@@ -74,8 +81,63 @@ class HostApplyResultView(Protocol):
         """Return the written evidence path."""
 
 
-def _display_argv(argv: Sequence[str]) -> str:
-    return redact_text(shlex.join(list(argv)))
+def format_init_summary(selection: InitSelection, mount: str) -> str:
+    """Render the selected interactive init configuration summary."""
+    return "\n".join(
+        [
+            "Selected init configuration:",
+            f"  template: {selection.template}",
+            f"  inference: {selection.inference_mode}",
+            f"  profiles: {', '.join(selection.profiles)}",
+            f"  connection: {selection.connection}",
+            f"  workspace mount: {mount}",
+        ]
+    )
+
+
+def format_template_detection(
+    matches: Sequence[TemplateMatch], top_matches: Sequence[TemplateMatch]
+) -> list[str]:
+    """Render template detection feedback lines for interactive init."""
+    if len(top_matches) == 1:
+        item = top_matches[0]
+        return [f"Detected template: {item.name} (matched: {', '.join(item.matched)})"]
+    if top_matches:
+        return [f"Multiple templates match this project: {describe_template_matches(top_matches)}"]
+    if not matches:
+        return ["No template detection pattern matched this project."]
+    return []
+
+
+def format_template_listing_line(
+    index: int,
+    entry: CatalogEntry,
+    *,
+    description: str = "",
+    detect_text: str = "",
+    error: str | None = None,
+) -> str:
+    """Render one numbered interactive template listing line."""
+    if error is not None:
+        return f"  {index}. {entry.name} [{entry.source}] [invalid: {error}]"
+    line = f"  {index}. {entry.name} [{entry.source}]"
+    if description:
+        line += f" {description}"
+    return line + detect_text
+
+
+def format_profile_listing_line(
+    index: int,
+    entry: CatalogEntry,
+    description: str,
+    tags: Sequence[str],
+) -> str:
+    """Render one numbered interactive profile listing line."""
+    tag_text = f" [{', '.join(tags)}]" if tags else ""
+    line = f"  {index}. {entry.name} [{entry.source}]{tag_text}"
+    if description:
+        line += f" {description}"
+    return line
 
 
 def format_scaffold(result: ScaffoldResult) -> str:
@@ -119,11 +181,6 @@ def format_template_list(rows: Sequence[TemplateListingRow]) -> str:
     return "\n".join(lines)
 
 
-def format_template_list_rows(rows: Sequence[TemplateListingRow]) -> str:
-    """Render template listing rows with provenance and detection metadata."""
-    return format_template_list(rows)
-
-
 def format_profile_list(rows: Sequence[ProfileListingRow]) -> str:
     """Render profile listing rows with provenance and descriptions."""
     lines = ["Profiles:"]
@@ -143,30 +200,9 @@ def format_profile_list(rows: Sequence[ProfileListingRow]) -> str:
     return "\n".join(lines)
 
 
-def format_profile_list_rows(rows: Sequence[ProfileListingRow]) -> str:
-    """Render profile listing rows with provenance and descriptions."""
-    return format_profile_list(rows)
-
-
 def format_setting_plan(changes: Sequence[SettingChange]) -> str:
     """Render a redacted host settings plan."""
-    lines: list[str] = []
-    if not changes:
-        return "No host settings changes."
-    for change in changes:
-        if change.effective_unchanged:
-            marker = "="
-            detail = "already effective"
-        else:
-            marker = "~"
-            detail = f"{change.current!r} -> {change.desired!r}"
-        lines.append(f"  {marker} {change.key}: {detail} (source: {change.source})")
-        if change.blocked_reason:
-            lines.append(f"      BLOCKED: {redact_text(change.blocked_reason)}")
-        if change.requires_restart and not change.effective_unchanged:
-            lines.append("      requires daemon restart after apply")
-        lines.append(f"      {_display_argv(change.argv)}")
-    return "\n".join(lines)
+    return domain_format_setting_plan(changes)
 
 
 def _format_policy_operation(operation: PolicyOperation) -> list[str]:
@@ -174,7 +210,7 @@ def _format_policy_operation(operation: PolicyOperation) -> list[str]:
         summary = f"  + {operation.rule.display()}  ({operation.reason})"
     else:
         summary = f"  - revoke {operation.native_rule_id}  ({redact_text(operation.reason)})"
-    return [summary, f"      {_display_argv(operation.argv)}"]
+    return [summary, f"      {display_argv(operation.argv)}"]
 
 
 def _policy_operation_lines(plan: PolicyPlan) -> list[str]:
@@ -274,7 +310,7 @@ def format_bootstrap_plan(plan: BootstrapPlan) -> str:
         lines.extend(f"    [{recipe.user}] " + " ".join(recipe.argv) for recipe in plan.recipes)
     if plan.commands:
         lines.append("  Native commands:")
-        lines.extend("    " + _display_argv(command) for command in plan.commands)
+        lines.extend("    " + display_argv(command) for command in plan.commands)
     return "\n".join(lines)
 
 
@@ -808,6 +844,148 @@ def format_report(report: VerifyReport) -> str:
     return "\n".join(lines)
 
 
+class BackupCompletionView(Protocol):
+    """Minimal backup result shape needed by backup completion output formatting."""
+
+    @property
+    def backup_id(self) -> str:
+        """Return the completed backup identifier."""
+
+    @property
+    def directory(self) -> object:
+        """Return the completed backup directory."""
+
+    @property
+    def archive_sha256(self) -> str | None:
+        """Return the archive digest, or None for host-skipped backups."""
+
+    @property
+    def session_ids(self) -> Sequence[str]:
+        """Return exported session identifiers."""
+
+
+def format_backup_completion(result: BackupCompletionView) -> str:
+    """Render the backup completion summary block with its leading blank line."""
+    lines = [
+        "",
+        f"Backup complete: {result.backup_id}",
+        f"Directory: {result.directory}",
+    ]
+    if result.archive_sha256:
+        lines.append(f"Archive sha256: {result.archive_sha256}")
+    else:
+        lines.append("Archive: not created (host-owned workspace source skipped)")
+    lines.append(f"Sessions exported: {len(result.session_ids)}")
+    lines.append("Restore status: not-run. A checksum is not a tested recovery.")
+    return "\n".join(lines)
+
+
+def format_guardrail_warning(finding: GuardrailFinding) -> str:
+    """Render one guardrail finding as an unindented warning line."""
+    return f"WARNING: {finding.display()}"
+
+
+def format_guardrail_warnings(findings: Sequence[GuardrailFinding]) -> list[str]:
+    """Render guardrail findings as warning lines in order."""
+    return [format_guardrail_warning(finding) for finding in findings]
+
+
+class ProvisionResultView(Protocol):
+    """Minimal provision result shape needed by result output formatting."""
+
+    @property
+    def sandbox_id(self) -> str:
+        """Return the provisioned sandbox identifier."""
+
+    @property
+    def warnings(self) -> Sequence[GuardrailFinding]:
+        """Return accepted warnings in display order."""
+
+    @property
+    def inherited_rule_ids(self) -> Sequence[str]:
+        """Return observed inherited/kit policy rule identifiers."""
+
+
+class ReconcileResultView(Protocol):
+    """Minimal reconcile result shape needed by result output formatting."""
+
+    @property
+    def warnings(self) -> Sequence[GuardrailFinding]:
+        """Return accepted warnings in display order."""
+
+    @property
+    def inherited_rule_ids(self) -> Sequence[str]:
+        """Return observed inherited/kit policy rule identifiers."""
+
+
+def _inherited_rule_line(rule_ids: Sequence[str]) -> str:
+    return "Inherited/kit policy rules observed (not owned): " + ", ".join(rule_ids)
+
+
+def format_provision_result(project_name: str, result: ProvisionResultView) -> str:
+    """Render the provision completion block with warnings and inherited policy."""
+    lines = ["", f"Provisioned {project_name} ({result.sandbox_id})."]
+    lines.extend(format_guardrail_warnings(result.warnings))
+    if result.inherited_rule_ids:
+        lines.append(_inherited_rule_line(result.inherited_rule_ids))
+    lines.append("Live GUI and functional acceptance remain operator-run steps.")
+    return "\n".join(lines)
+
+
+def format_reconcile_result(project_name: str, result: ReconcileResultView) -> str:
+    """Render the reconcile completion block with warnings and inherited policy."""
+    lines = ["", f"Reconciled supported mutable changes for {project_name}."]
+    lines.extend(format_guardrail_warnings(result.warnings))
+    if result.inherited_rule_ids:
+        lines.append(_inherited_rule_line(result.inherited_rule_ids))
+    return "\n".join(lines)
+
+
+class RemovalResultView(Protocol):
+    """Minimal removal result shape needed by removal output formatting."""
+
+    @property
+    def project(self) -> str:
+        """Return the removed project name."""
+
+
+def format_remove_result(result: RemovalResultView) -> str:
+    """Render the post-removal confirmation block."""
+    return f"\nRemoved {result.project}. Backups and audit evidence were retained."
+
+
+class RestoreResultView(Protocol):
+    """Minimal restore result shape needed by restore output formatting."""
+
+    @property
+    def backup_id(self) -> str:
+        """Return the restored backup identifier."""
+
+    @property
+    def target_name(self) -> str:
+        """Return the restored target project name."""
+
+    @property
+    def sandbox_id(self) -> str:
+        """Return the created target sandbox identifier."""
+
+
+def format_restore_result(result: RestoreResultView) -> str:
+    """Render the restore completion block."""
+    return "\n".join(
+        [
+            "",
+            f"Restored {result.backup_id} into {result.target_name} ({result.sandbox_id}).",
+            "Restore is not verified until tests, hashes and application checks pass.",
+        ]
+    )
+
+
+def format_evidence_line(path: str | Path) -> str:
+    """Render the verification evidence path line."""
+    return f"Evidence: {path}"
+
+
 class ConnectPlanView(Protocol):
     """Project connection fields needed to render summary and desktop guidance."""
 
@@ -850,14 +1028,14 @@ class ManagedServicePlanView(Protocol):
 
 def format_connect_identity_warning(finding: GuardrailFinding) -> str:
     """Render one inspected identity warning line for the connect command."""
-    return f"WARNING: {finding.display()}"
+    return format_guardrail_warning(finding)
 
 
 def format_connect_identity_warnings(
     findings: Sequence[GuardrailFinding],
 ) -> list[str]:
     """Render inspected identity warning lines in inspection order."""
-    return [format_connect_identity_warning(finding) for finding in findings]
+    return format_guardrail_warnings(findings)
 
 
 def format_connect_summary(plan: ConnectPlanView) -> list[str]:
@@ -924,7 +1102,7 @@ def format_discover_evidence_lines(
     for record in records:
         status = record.get("returncode", record.get("status", "?"))
         argv = cast(Sequence[str], record["argv"])
-        lines.append(f"  {status!s:>3}  {_display_argv(argv)}")
+        lines.append(f"  {status!s:>3}  {display_argv(argv)}")
     lines.extend(
         [
             "",

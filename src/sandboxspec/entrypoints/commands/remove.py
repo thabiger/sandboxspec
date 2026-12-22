@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import run_cli, settings_bound
+from sandboxspec.entrypoints.cli import (
+    add_confirm_hash_argument,
+    add_project_argument,
+    build_command_parser,
+    run_cli,
+    settings_bound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,16 +22,16 @@ logger = logging.getLogger(__name__)
 def main(argv: Sequence[str] | None = None) -> int:
     """Confirm and execute backup-gated project removal."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="remove.py")
-    parser.add_argument("--project", default=app.project_from_environment())
+    parser = build_command_parser("remove.py")
+    add_project_argument(parser, default=app.project_from_environment())
     parser.add_argument("--acknowledge-unverified", action="store_true")
-    parser.add_argument("--confirm-hash")
+    add_confirm_hash_argument(parser)
     args = parser.parse_args(argv)
     context = app.project_context(args.project)
     service = bootstrap.build_remove_project_service(context)
     inspection = service.inspect(context)
-    for finding in inspection.warnings:
-        print(f"WARNING: {finding.display()}")
+    for line in presentation.format_guardrail_warnings(inspection.warnings):
+        print(line)
     data = service.plan(
         context,
         inspection,
@@ -46,7 +51,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result.project,
         result.sandbox_id,
     )
-    print(f"\nRemoved {result.project}. Backups and audit evidence were retained.")
+    print(presentation.format_remove_result(result))
     return 0
 
 

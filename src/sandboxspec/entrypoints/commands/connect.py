@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.domain.plan import digest_for
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import run_cli, settings_bound
+from sandboxspec.entrypoints.cli import (
+    add_project_argument,
+    build_command_parser,
+    run_cli,
+    settings_bound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -18,8 +22,8 @@ logger = logging.getLogger(__name__)
 def main(argv: Sequence[str] | None = None) -> int:
     """Print or prepare the selected OpenCode connection strategy."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="connect.py")
-    parser.add_argument("--project", default=app.project_from_environment())
+    parser = build_command_parser("connect.py")
+    add_project_argument(parser, default=app.project_from_environment())
     parser.add_argument("--managed-service", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)

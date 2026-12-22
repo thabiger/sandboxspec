@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shlex
 import shutil
 import subprocess
 import time
@@ -17,14 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sandboxspec.domain.errors import CapabilityError, RuntimeFailure, SecurityBlock
-from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.secrets import display_argv, redact_text
 
 logger = logging.getLogger(__name__)
-
-
-def display_argv(argv: Sequence[str]) -> str:
-    """Return a redacted, shell-quoted rendering for human review only."""
-    return redact_text(shlex.join(list(argv)))
 
 
 @dataclass(frozen=True)

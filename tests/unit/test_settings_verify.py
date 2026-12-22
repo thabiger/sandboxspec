@@ -278,10 +278,13 @@ def test_host_baseline_setting_plan_formatting_matches_presentation() -> None:
             "      sbx settings set blocked 2",
         ]
     )
-    rendered = host_baseline._format_setting_plan(changes)
+    rendered = domain_settings.format_setting_plan(changes)
     assert rendered == expected
+    assert host_baseline.format_setting_plan is domain_settings.format_setting_plan
+    assert not hasattr(host_baseline, "_format_setting_plan")
     assert rendered == presentation.format_setting_plan(changes)
-    assert host_baseline._format_setting_plan([]) == "No host settings changes."
+    assert domain_settings.format_setting_plan([]) == "No host settings changes."
+    assert presentation.format_setting_plan([]) == "No host settings changes."
 
 
 class _Lock:

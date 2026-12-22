@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 from sandboxspec import bootstrap
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import run_cli, settings_bound
+from sandboxspec.entrypoints.cli import build_command_parser, run_cli, settings_bound
 from sandboxspec.services.discover_capabilities import (
     COMMANDS,
     DiscoverCapabilitiesService,
@@ -41,7 +40,7 @@ def discover(runner: CommandRunner, *, state: StateRepository | None = None) -> 
 def main(argv: Sequence[str] | None = None) -> int:
     """Write discovery evidence without mutating native state."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="discover.py")
+    parser = build_command_parser("discover.py")
     parser.parse_args(argv)
     state = app.build_state()
     service = bootstrap.build_discover_capabilities_service(

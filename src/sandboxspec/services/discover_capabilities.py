@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import json
 import logging
-import shlex
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 from sandboxspec.domain.errors import CapabilityError, ConfigError
-from sandboxspec.domain.secrets import redact_text
+from sandboxspec.domain.secrets import display_argv, redact_text
 from sandboxspec.services.ports import (
     CapabilityProbeGateway,
     Clock,
@@ -47,10 +46,6 @@ COMMANDS: tuple[tuple[str, ...], ...] = (
 _REDACTED_JSON_KEYS = frozenset({"value", "secret", "placeholder", "password", "token"})
 _STDOUT_LIMIT = 20000
 _STDERR_LIMIT = 5000
-
-
-def _display_argv(argv: Sequence[str]) -> str:
-    return redact_text(shlex.join(list(argv)))
 
 
 def _redact_mapping(value: Mapping[object, object]) -> dict[object, object]:
@@ -129,7 +124,7 @@ class DiscoverCapabilitiesService:
         except CapabilityError as exc:
             logger.info(
                 "capability probe unavailable: argv=%s error=%s",
-                _display_argv(argv),
+                display_argv(argv),
                 redact_text(str(exc)),
             )
             return {"argv": list(argv), "status": "unavailable", "error": str(exc)}

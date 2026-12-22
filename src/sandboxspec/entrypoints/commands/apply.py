@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
-from sandboxspec.entrypoints.cli import run_cli, settings_bound
+from sandboxspec.entrypoints.cli import (
+    add_confirm_hash_argument,
+    add_project_argument,
+    build_command_parser,
+    run_cli,
+    settings_bound,
+)
 from sandboxspec.entrypoints.commands import host, reconcile
 
 logger = logging.getLogger(__name__)
@@ -17,12 +22,12 @@ logger = logging.getLogger(__name__)
 def main(argv: Sequence[str] | None = None) -> int:
     """Apply the reviewed host or project plan."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="apply.py")
-    parser.add_argument("--project", default=app.project_from_environment())
+    parser = build_command_parser("apply.py")
+    add_project_argument(parser, default=app.project_from_environment())
     parser.add_argument(
         "--host", action="store_true", help="apply the host baseline even inside a project"
     )
-    parser.add_argument("--confirm-hash")
+    add_confirm_hash_argument(parser)
     args = parser.parse_args(argv)
     if not args.host:
         workspace = app.discover_workspace_project()

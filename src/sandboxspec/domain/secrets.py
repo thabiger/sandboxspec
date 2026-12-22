@@ -8,6 +8,8 @@ conservative and never returns matched values.
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 _REDACTED = "<redacted>"
@@ -79,6 +81,11 @@ def redact_text(value: str) -> str:
             else pattern.sub(_REDACTED, text)
         )
     return text
+
+
+def display_argv(argv: Sequence[str]) -> str:
+    """Return a redacted, shell-quoted rendering for human review only."""
+    return redact_text(shlex.join(list(argv)))
 
 
 def contains_secret_shape(text: str) -> bool:

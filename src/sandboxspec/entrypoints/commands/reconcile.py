@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.domain.errors import ConflictError
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import run_cli, settings_bound
+from sandboxspec.entrypoints.cli import (
+    add_confirm_hash_argument,
+    add_project_argument,
+    build_command_parser,
+    run_cli,
+    settings_bound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,14 +41,7 @@ def main_apply(project_name: str | None = None, *, confirm_hash: str | None = No
         )
     result = service.reconcile(context)
     logger.info("reconcile command completed: project=%s sandbox_id=%s", name, result.sandbox_id)
-    print(f"\nReconciled supported mutable changes for {name}.")
-    for finding in result.warnings:
-        print(f"WARNING: {finding.display()}")
-    if result.inherited_rule_ids:
-        print(
-            "Inherited/kit policy rules observed (not owned): "
-            + ", ".join(result.inherited_rule_ids)
-        )
+    print(presentation.format_reconcile_result(name, result))
     return 0
 
 
@@ -51,9 +49,9 @@ def main_apply(project_name: str | None = None, *, confirm_hash: str | None = No
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse reconciliation arguments and dispatch."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="reconcile.py")
-    parser.add_argument("--project", default=app.project_from_environment())
-    parser.add_argument("--confirm-hash")
+    parser = build_command_parser("reconcile.py")
+    add_project_argument(parser, default=app.project_from_environment())
+    add_confirm_hash_argument(parser)
     args = parser.parse_args(argv)
     return main_apply(args.project, confirm_hash=args.confirm_hash)
 

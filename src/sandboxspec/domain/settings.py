@@ -22,6 +22,7 @@ from sandboxspec.domain.errors import (
     ConflictError,
     SecurityBlock,
 )
+from sandboxspec.domain.secrets import display_argv, redact_text
 
 TRUE_TEXT = "true"
 FALSE_TEXT = "false"
@@ -108,6 +109,33 @@ class AssertionViolation:
     actual: Any
     source: str
     reason: str
+
+
+def _format_change_header(change: SettingChange) -> str:
+    if change.effective_unchanged:
+        return f"  = {change.key}: already effective (source: {change.source})"
+    return f"  ~ {change.key}: {change.current!r} -> {change.desired!r} (source: {change.source})"
+
+
+def _format_change_details(change: SettingChange) -> list[str]:
+    lines: list[str] = []
+    if change.blocked_reason:
+        lines.append(f"      BLOCKED: {redact_text(change.blocked_reason)}")
+    if change.requires_restart and not change.effective_unchanged:
+        lines.append("      requires daemon restart after apply")
+    lines.append(f"      {display_argv(change.argv)}")
+    return lines
+
+
+def format_setting_plan(changes: Sequence[SettingChange]) -> str:
+    """Render a redacted host settings plan with stable line order."""
+    if not changes:
+        return "No host settings changes."
+    lines: list[str] = []
+    for change in changes:
+        lines.append(_format_change_header(change))
+        lines.extend(_format_change_details(change))
+    return "\n".join(lines)
 
 
 def platform_keys(platform: PlatformSpec) -> list[str]:

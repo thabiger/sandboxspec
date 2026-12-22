@@ -8,7 +8,6 @@ non-converging changes before recording private evidence and journal entries.
 from __future__ import annotations
 
 import logging
-import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,12 +15,12 @@ from pathlib import Path
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.plan import Plan
-from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.settings import (
     ApplyResult,
     SettingChange,
     SettingMeta,
     actionable_changes,
+    format_setting_plan,
     plan_settings,
     platform_keys,
     verify_apply_convergence,
@@ -73,10 +72,6 @@ class HostBaselineApplyResult:
         return not self.post_issues
 
 
-def _display_argv(argv: Sequence[str]) -> str:
-    return redact_text(shlex.join(list(argv)))
-
-
 def apply_settings_with_gateway(
     gateway: NativeSettingsGateway,
     changes: Sequence[SettingChange],
@@ -126,35 +121,6 @@ def apply_settings_with_gateway(
     return result
 
 
-def _format_change_header(change: SettingChange) -> str:
-    if change.effective_unchanged:
-        return f"  = {change.key}: already effective (source: {change.source})"
-    return f"  ~ {change.key}: {change.current!r} -> {change.desired!r} (source: {change.source})"
-
-
-def _format_change_details(change: SettingChange) -> list[str]:
-    lines: list[str] = []
-    if change.blocked_reason:
-        lines.append(f"      BLOCKED: {redact_text(change.blocked_reason)}")
-    if change.requires_restart and not change.effective_unchanged:
-        lines.append("      requires daemon restart after apply")
-    lines.append(f"      {_display_argv(change.argv)}")
-    return lines
-
-
-def _format_change(change: SettingChange) -> list[str]:
-    return [_format_change_header(change), *_format_change_details(change)]
-
-
-def _format_setting_plan(changes: Sequence[SettingChange]) -> str:
-    if not changes:
-        return "No host settings changes."
-    lines: list[str] = []
-    for change in changes:
-        lines.extend(_format_change(change))
-    return "\n".join(lines)
-
-
 class HostBaselineService:
     """Plan, check and apply the host-global Docker Sandboxes baseline."""
 
@@ -199,7 +165,7 @@ class HostBaselineService:
         issues = self._issues(platform_spec, metadata)
         platform_path = self._catalog.platform_config_path()
         platform_sha256 = self._catalog.file_sha256(platform_path)
-        setting_plan = _format_setting_plan(changes)
+        setting_plan = format_setting_plan(changes)
         lines = [
             f"Configuration: {platform_path} sha256={platform_sha256}",
             "Scope: host-global Docker Sandboxes settings",

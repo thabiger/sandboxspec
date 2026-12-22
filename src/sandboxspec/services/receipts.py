@@ -338,15 +338,6 @@ class ReceiptService:
         self._state.write_receipt(context.project.name, receipt)
         return receipt
 
-    def write_provisioned(
-        self,
-        context: ProjectContext,
-        *,
-        request: ProvisionReceiptRequest,
-    ) -> Receipt:
-        """Alias for :meth:`write_commissioned` kept for compatibility callers."""
-        return self.write_commissioned(context, request=request)
-
     def write_reconciled(
         self,
         context: ProjectContext,
@@ -390,15 +381,6 @@ class ReceiptService:
         self._state.write_receipt(context.project.name, receipt)
         return receipt
 
-    def update_last_backup(
-        self,
-        context: ProjectContext,
-        *,
-        update: BackupReceiptUpdate,
-    ) -> Receipt:
-        """Alias for :meth:`record_backup` kept for compatibility callers."""
-        return self.record_backup(context, update=update)
-
     def write_removed(self, context: ProjectContext, *, sandbox_id: str) -> Receipt:
         """Mark and persist the project receipt as removed."""
         receipt = self._builder.build_removed(
@@ -408,7 +390,3 @@ class ReceiptService:
         )
         self._state.write_receipt(context.project.name, receipt)
         return receipt
-
-    def mark_removed(self, context: ProjectContext, *, sandbox_id: str) -> Receipt:
-        """Alias for :meth:`write_removed` kept for compatibility callers."""
-        return self.write_removed(context, sandbox_id=sandbox_id)

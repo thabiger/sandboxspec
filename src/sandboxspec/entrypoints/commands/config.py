@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import argparse
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import run_cli, settings_bound
+from sandboxspec.entrypoints.cli import build_command_parser, run_cli, settings_bound
 
 
 @settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the ``sandboxspec config`` subcommands."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="sandboxspec config")
+    parser = build_command_parser("sandboxspec config")
     commands = parser.add_subparsers(dest="command", required=True)
     init_parser = commands.add_parser(
         "init", help="seed user host configuration files from the catalog"

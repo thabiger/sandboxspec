@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import ExitCode, run_cli, settings_bound
+from sandboxspec.entrypoints.cli import (
+    ExitCode,
+    add_project_argument,
+    build_command_parser,
+    run_cli,
+    settings_bound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,8 +22,8 @@ logger = logging.getLogger(__name__)
 def main(argv: Sequence[str] | None = None) -> int:
     """Run read-only project verification and write evidence."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="verify.py")
-    parser.add_argument("--project", default=app.project_from_environment())
+    parser = build_command_parser("verify.py")
+    add_project_argument(parser, default=app.project_from_environment())
     args = parser.parse_args(argv)
     context = app.project_context(args.project)
     service = bootstrap.build_verify_project_service(context)
@@ -34,7 +39,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "warnings": report.warnings,
         },
     )
-    print(f"Evidence: {path}")
+    print(presentation.format_evidence_line(path))
     logger.info(
         "verification evidence written: project=%s failed=%s path=%s",
         report.project,

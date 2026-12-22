@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-import argparse
 import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.entrypoints import presentation
-from sandboxspec.entrypoints.cli import ExitCode, run_cli, settings_bound
+from sandboxspec.entrypoints.cli import (
+    ExitCode,
+    add_confirm_hash_argument,
+    build_command_parser,
+    run_cli,
+    settings_bound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +22,7 @@ logger = logging.getLogger(__name__)
 def main_plan(argv: Sequence[str] | None = None) -> int:
     """Print the reviewed host baseline plan."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="platform.py plan")
+    parser = build_command_parser("platform.py plan")
     parser.parse_args(argv)
     service = bootstrap.build_host_baseline_service(app.settings, runner=app.runner)
     planned = service.plan()
@@ -38,7 +43,7 @@ def main_plan(argv: Sequence[str] | None = None) -> int:
 def main_check(argv: Sequence[str] | None = None) -> int:
     """Check the host baseline without mutation."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="platform.py check")
+    parser = build_command_parser("platform.py check")
     parser.parse_args(argv)
     service = bootstrap.build_host_baseline_service(app.settings, runner=app.runner)
     issues = service.check()
@@ -53,8 +58,8 @@ def main_check(argv: Sequence[str] | None = None) -> int:
 def main_apply(argv: Sequence[str] | None = None) -> int:
     """Apply the reviewed host baseline after confirmation."""
     app = bootstrap.current_app()
-    parser = argparse.ArgumentParser(prog="platform.py apply")
-    parser.add_argument("--confirm-hash")
+    parser = build_command_parser("platform.py apply")
+    add_confirm_hash_argument(parser)
     args = parser.parse_args(argv)
     service = bootstrap.build_host_baseline_service(app.settings, runner=app.runner)
     planned = service.plan()
@@ -84,9 +89,9 @@ def main_apply(argv: Sequence[str] | None = None) -> int:
 @settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch host platform plan, check or apply."""
-    parser = argparse.ArgumentParser(prog="platform.py")
+    parser = build_command_parser("platform.py")
     parser.add_argument("command", choices=["plan", "apply", "check"])
-    parser.add_argument("--confirm-hash")
+    add_confirm_hash_argument(parser)
     args = parser.parse_args(argv)
     if args.command == "plan":
         return main_plan([])
