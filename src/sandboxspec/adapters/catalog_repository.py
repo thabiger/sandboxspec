@@ -671,12 +671,8 @@ def _parse_project_inference(project: Mapping[str, object]) -> InferenceSpec:
 
 def _parse_project_secrets(project: Mapping[str, object]) -> SecretsSpec:
     block = values._mapping(project.get("secrets", {}), "project.secrets", allowed={"references"})
-    references = values._list(block.get("references", []), "project.secrets.references")
-    normalized = tuple(
-        values._str(reference, f"project.secrets.references[{index}]")
-        for index, reference in enumerate(references)
-    )
-    return SecretsSpec(references=normalized)
+    references = _parse_string_list(block.get("references", []), "project.secrets.references")
+    return SecretsSpec(references=references)
 
 
 def _parse_project_template(project: Mapping[str, object]) -> str:
@@ -691,12 +687,8 @@ def _parse_project_backup(project: Mapping[str, object]) -> ProjectBackupSpec:
         project.get("backup", {}), "project.backup", allowed={"sessions", "databases"}
     )
     sessions = values._bool(block.get("sessions", True), "project.backup.sessions")
-    databases = values._list(block.get("databases", []), "project.backup.databases")
-    normalized = tuple(
-        values._str(item, f"project.backup.databases[{index}]")
-        for index, item in enumerate(databases)
-    )
-    return ProjectBackupSpec(sessions=sessions, databases=normalized)
+    databases = _parse_string_list(block.get("databases", []), "project.backup.databases")
+    return ProjectBackupSpec(sessions=sessions, databases=databases)
 
 
 class CatalogRepository:
@@ -913,25 +905,40 @@ class CatalogRepository:
             )
         return candidate.stem, resolved
 
+    def _layer_candidates(self, layer: CatalogLayer, kind: str) -> list[tuple[str, Path]]:
+        directory = self._named_directory(layer, kind)
+        if directory is None:
+            return []
+        candidates: list[tuple[str, Path]] = []
+        for candidate in sorted(directory.iterdir(), key=lambda item: item.name):
+            found = self._named_candidate(layer, kind, candidate)
+            if found is not None:
+                candidates.append(found)
+        return candidates
+
+    @staticmethod
+    def _catalog_entry(
+        layer: CatalogLayer,
+        kind: str,
+        name: str,
+        resolved: Path,
+        previous: CatalogEntry | None,
+    ) -> CatalogEntry | None:
+        if layer.source == "project" and previous is not None:
+            return None
+        replaces = None if layer.source == "project" or previous is None else previous.source
+        return CatalogEntry(kind, name, resolved, layer.source, replaces)
+
     def _collect_named_layer(
         self,
         layer: CatalogLayer,
         kind: str,
         effective: dict[str, CatalogEntry],
     ) -> None:
-        directory = self._named_directory(layer, kind)
-        if directory is None:
-            return
-        for candidate in sorted(directory.iterdir(), key=lambda item: item.name):
-            found = self._named_candidate(layer, kind, candidate)
-            if found is None:
-                continue
-            name, resolved = found
-            previous = effective.get(name)
-            if layer.source == "project" and previous is not None:
-                continue
-            replaces = None if layer.source == "project" or previous is None else previous.source
-            effective[name] = CatalogEntry(kind, name, resolved, layer.source, replaces)
+        for name, resolved in self._layer_candidates(layer, kind):
+            entry = self._catalog_entry(layer, kind, name, resolved, effective.get(name))
+            if entry is not None:
+                effective[name] = entry
 
     def list_named(self, kind: str, project_root: str | Path | None = None) -> list[CatalogEntry]:
         """List effective named profiles or templates with layer provenance."""

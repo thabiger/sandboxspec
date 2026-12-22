@@ -38,16 +38,21 @@ class _StrictSafeLoader(yaml.SafeLoader):
         super().flatten_mapping(node)
 
 
+def _construct_unique_key(loader: _StrictSafeLoader, key_node: yaml.Node) -> str:
+    if key_node.tag == "tag:yaml.org,2002:merge":
+        raise ConfigError("YAML merge keys (<<) are not allowed")
+    key = loader.construct_object(key_node, deep=True)
+    if not isinstance(key, str):
+        raise ConfigError("YAML mapping keys must be strings")
+    return key
+
+
 def _construct_unique_mapping(loader: _StrictSafeLoader, node: yaml.Node) -> dict[str, object]:
     if not isinstance(node, yaml.MappingNode):
         raise ConfigError("expected a YAML mapping")
     mapping: dict[str, object] = {}
     for key_node, value_node in node.value:
-        if key_node.tag == "tag:yaml.org,2002:merge":
-            raise ConfigError("YAML merge keys (<<) are not allowed")
-        key = loader.construct_object(key_node, deep=True)
-        if not isinstance(key, str):
-            raise ConfigError("YAML mapping keys must be strings")
+        key = _construct_unique_key(loader, key_node)
         if key in mapping:
             raise ConfigError(f"duplicate YAML key: {key!r}")
         mapping[key] = loader.construct_object(value_node, deep=True)
@@ -101,17 +106,21 @@ def _validate_tree_list(value: list[object], *, where: str, depth: int) -> None:
         _validate_tree(child, where=f"{where}[{index}]", depth=depth + 1)
 
 
+def _validate_tree_float(value: float, where: str) -> None:
+    if not math.isfinite(value):
+        raise ConfigError(f"non-finite number at {where}")
+
+
 def _validate_tree_scalar(value: object, where: str) -> None:
     if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ConfigError(f"non-finite number at {where}")
-    elif isinstance(value, (str, int, bool)) or value is None:
-        if isinstance(value, str):
-            _reject_control(value, where)
-    else:
-        raise ConfigError(
-            f"unsupported configuration value type at {where}: {type(value).__name__}"
-        )
+        _validate_tree_float(value, where)
+        return
+    if isinstance(value, str):
+        _reject_control(value, where)
+        return
+    if value is None or isinstance(value, (int, bool)):
+        return
+    raise ConfigError(f"unsupported configuration value type at {where}: {type(value).__name__}")
 
 
 def _validate_tree(value: object, *, where: str, depth: int = 0) -> None:
@@ -162,6 +171,37 @@ def load_json(path: str | Path, *, max_bytes: int = MAX_CONFIG_BYTES) -> object:
     return document
 
 
+def _validate_reference_text(reference: object) -> str:
+    if not isinstance(reference, str) or not reference:
+        raise ConfigError("configuration path must be a non-empty string")
+    _reject_control(reference, "path")
+    return reference
+
+
+def _validate_relative_candidate(reference: str) -> Path:
+    candidate = Path(reference)
+    if candidate.is_absolute():
+        raise ConfigError(f"configuration path must be relative to the repository: {reference}")
+    if any(part in {"..", ""} for part in candidate.parts):
+        raise ConfigError(f"configuration path may not contain '..': {reference}")
+    return candidate
+
+
+def _validate_reference_suffix(
+    candidate: Path, reference: str, allowed_suffixes: tuple[str, ...] | None
+) -> None:
+    if allowed_suffixes and candidate.suffix not in allowed_suffixes:
+        raise ConfigError(f"configuration path has an unsupported suffix: {reference}")
+
+
+def _resolve_contained_path(repo_root: str | Path, candidate: Path, reference: str) -> Path:
+    root = Path(repo_root).resolve()
+    resolved = (root / candidate).resolve(strict=False)
+    if not resolved.is_relative_to(root):
+        raise ConfigError(f"configuration path escapes the reviewed root: {reference}")
+    return resolved
+
+
 def resolve_repo_path(
     repo_root: str | Path,
     reference: str,
@@ -170,22 +210,12 @@ def resolve_repo_path(
     allowed_suffixes: tuple[str, ...] | None = None,
 ) -> Path:
     """Resolve a trusted repository-relative path without escapes."""
-    if not isinstance(reference, str) or not reference:
-        raise ConfigError("configuration path must be a non-empty string")
-    _reject_control(reference, "path")
-    candidate = Path(reference)
-    if candidate.is_absolute():
-        raise ConfigError(f"configuration path must be relative to the repository: {reference}")
-    if any(part in {"..", ""} for part in candidate.parts):
-        raise ConfigError(f"configuration path may not contain '..': {reference}")
-    if allowed_suffixes and candidate.suffix not in allowed_suffixes:
-        raise ConfigError(f"configuration path has an unsupported suffix: {reference}")
-    root = Path(repo_root).resolve()
-    resolved = (root / candidate).resolve(strict=False)
-    if not resolved.is_relative_to(root):
-        raise ConfigError(f"configuration path escapes the reviewed root: {reference}")
+    text = _validate_reference_text(reference)
+    candidate = _validate_relative_candidate(text)
+    _validate_reference_suffix(candidate, text, allowed_suffixes)
+    resolved = _resolve_contained_path(repo_root, candidate, text)
     if must_exist and not resolved.is_file():
-        raise ConfigError(f"configuration path does not exist: {reference}")
+        raise ConfigError(f"configuration path does not exist: {text}")
     return resolved
 
 

@@ -147,10 +147,14 @@ def _validate_native_limits(value: object, where: str, depth: int) -> None:
         raise ConfigError(f"null is not supported as a native setting value at {where}")
 
 
+def _validate_native_float(value: float, where: str) -> None:
+    if not math.isfinite(value):
+        raise ConfigError(f"non-finite number at {where}")
+
+
 def _validate_native_shape(value: object, where: str, depth: int) -> None:
     if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ConfigError(f"non-finite number at {where}")
+        _validate_native_float(value, where)
     elif isinstance(value, str):
         _reject_control(value, where)
     elif isinstance(value, list):
@@ -213,32 +217,57 @@ def workspace_manifest_path(project_root: str | Path) -> Path:
     return workspace_config_dir(project_root) / WORKSPACE_MANIFEST
 
 
-def _reject_destination_shape(text: str, where: str, *, allow_wildcards: bool) -> None:
+_IPV6_DESTINATION_RE = re.compile(r"\[[0-9a-fA-F:]+\](?::\d+)?")
+_IPV6_CIDR_RE = re.compile(r"\[[0-9a-fA-F:]+\](?:/\d{1,3})?")
+
+
+def _reject_destination_delimiters(text: str, where: str) -> None:
     if any(char.isspace() for char in text):
         raise ConfigError(f"{where} may not contain whitespace")
     if "://" in text or "@" in text:
         raise ConfigError(f"{where} must be a host[:port], not a URL or credential")
-    if "/" in text and not re.fullmatch(r"\[[0-9a-fA-F:]+\](?::\d+)?", text):
-        if re.fullmatch(r"\[[0-9a-fA-F:]+\](?:/\d{1,3})?", text):
-            raise ConfigError(f"{where} CIDR rules are not allowed for managed allow rules")
-        raise ConfigError(f"{where} must be an exact host or IP with an explicit port")
+
+
+def _reject_destination_path(text: str, where: str) -> None:
+    if "/" not in text or _IPV6_DESTINATION_RE.fullmatch(text):
+        return
+    if _IPV6_CIDR_RE.fullmatch(text):
+        raise ConfigError(f"{where} CIDR rules are not allowed for managed allow rules")
+    raise ConfigError(f"{where} must be an exact host or IP with an explicit port")
+
+
+def _reject_destination_wildcard(text: str, where: str, *, allow_wildcards: bool) -> None:
     if "*" in text and not allow_wildcards:
         raise ConfigError(f"{where} broad wildcard allow rules are forbidden")
 
 
+def _reject_destination_shape(text: str, where: str, *, allow_wildcards: bool) -> None:
+    _reject_destination_delimiters(text, where)
+    _reject_destination_path(text, where)
+    _reject_destination_wildcard(text, where, allow_wildcards=allow_wildcards)
+
+
+def _split_bracketed_destination(text: str, where: str) -> tuple[str, int | None]:
+    match = re.fullmatch(r"\[([0-9a-fA-F:]+)\](?::(\d+))?", text)
+    if not match:
+        raise ConfigError(f"{where} has an invalid IPv6 destination")
+    port_text = match.group(2)
+    return match.group(1), int(port_text) if port_text else None
+
+
+def _split_host_and_port(text: str, where: str) -> tuple[str, int | None]:
+    if ":" not in text:
+        return text, None
+    host_part, port_text = text.rsplit(":", 1)
+    if not port_text.isdigit():
+        raise ConfigError(f"{where} has an invalid port")
+    return host_part, int(port_text)
+
+
 def _split_destination_host_port(text: str, where: str) -> tuple[str, int | None]:
     if text.startswith("["):
-        match = re.fullmatch(r"\[([0-9a-fA-F:]+)\](?::(\d+))?", text)
-        if not match:
-            raise ConfigError(f"{where} has an invalid IPv6 destination")
-        port_text = match.group(2)
-        return match.group(1), int(port_text) if port_text else None
-    if ":" in text:
-        host_part, port_text = text.rsplit(":", 1)
-        if not port_text.isdigit():
-            raise ConfigError(f"{where} has an invalid port")
-        return host_part, int(port_text)
-    return text, None
+        return _split_bracketed_destination(text, where)
+    return _split_host_and_port(text, where)
 
 
 def _validate_destination(
@@ -254,6 +283,39 @@ def _validate_destination(
     if not allow_wildcards and port is None:
         raise ConfigError(f"{where} must include an explicit port")
     return host_part.lower().rstrip("."), port
+
+
+def _parse_endpoint_url(
+    endpoint: str, where: str, parse_url: Callable[[str], ParsedUrl]
+) -> ParsedUrl:
+    try:
+        return parse_url(endpoint)
+    except ValueError as exc:
+        raise ConfigError(f"{where} is not a valid URL: {exc}") from exc
+
+
+def _validate_endpoint_authority(parsed: ParsedUrl, where: str) -> None:
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ConfigError(f"{where} must be an absolute http(s) URL")
+    if parsed.username or parsed.password:
+        raise ConfigError(f"{where} must not embed credentials")
+
+
+def _endpoint_port(parsed: ParsedUrl, where: str) -> int:
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ConfigError(f"{where} has an invalid port: {exc}") from exc
+    if port is not None:
+        return port
+    return 443 if parsed.scheme == "https" else 80
+
+
+def _endpoint_host(parsed: ParsedUrl) -> str:
+    host = cast("str", parsed.hostname)
+    if ":" in host:
+        return f"[{host}]"
+    return host
 
 
 def normalize_inference_endpoint(
@@ -279,24 +341,10 @@ def normalize_inference_endpoint(
         ConfigError: The endpoint is not an absolute credential-free http(s) URL.
     """
     endpoint = _str(value, where)
-    try:
-        parsed = parse_url(endpoint)
-    except ValueError as exc:
-        raise ConfigError(f"{where} is not a valid URL: {exc}") from exc
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ConfigError(f"{where} must be an absolute http(s) URL")
-    if parsed.username or parsed.password:
-        raise ConfigError(f"{where} must not embed credentials")
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise ConfigError(f"{where} has an invalid port: {exc}") from exc
-    if port is None:
-        port = 443 if parsed.scheme == "https" else 80
-    host = parsed.hostname
-    if ":" in host:
-        host = f"[{host}]"
-    return endpoint, f"{host}:{port}"
+    parsed = _parse_endpoint_url(endpoint, where, parse_url)
+    _validate_endpoint_authority(parsed, where)
+    port = _endpoint_port(parsed, where)
+    return endpoint, f"{_endpoint_host(parsed)}:{port}"
 
 
 def inference_endpoint_destination(
@@ -315,14 +363,10 @@ def _validate_destination_template(value: object, where: str, *, allow_wildcards
     if not names:
         _validate_destination(text, where, allow_wildcards=allow_wildcards)
         return
-    if any(char.isspace() for char in text):
-        raise ConfigError(f"{where} may not contain whitespace")
-    if "://" in text or "@" in text:
-        raise ConfigError(f"{where} must be a host[:port], not a URL or credential")
+    _reject_destination_delimiters(text, where)
     if "/" in text:
         raise ConfigError(f"{where} may not contain a path or CIDR when using variables")
-    if "*" in text and not allow_wildcards:
-        raise ConfigError(f"{where} broad wildcard allow rules are forbidden")
+    _reject_destination_wildcard(text, where, allow_wildcards=allow_wildcards)
 
 
 def _add_rule_reason(result: dict[str, object], rule: dict[str, object], where: str) -> None:

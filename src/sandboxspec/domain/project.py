@@ -151,6 +151,35 @@ class WorkspaceGitSpec:
         return {"mode": self.mode, "branch": self.branch, "remote": self.remote}
 
 
+def _host_workspace_directory(directory: object) -> str:
+    text = values._str(directory, "project.workspace.directory")
+    path = Path(text)
+    if not path.is_absolute():
+        raise ConfigError(f"project.workspace.directory must be an absolute host path: {text!r}")
+    if path.resolve() in {Path("/"), Path.home().resolve()}:
+        raise ConfigError(
+            "project.workspace.mount: host may not mount the filesystem root or home directory"
+        )
+    return text
+
+
+def _guest_workspace_directory(directory: object) -> str:
+    text = values.validate_guest_path(directory, "project.workspace.directory")
+    if not text.startswith("/home/agent/"):
+        raise ConfigError("project.workspace.directory must be beneath /home/agent")
+    return text
+
+
+def _validated_workspace_directory(mount: str, directory: object, git: WorkspaceGitSpec) -> str:
+    if mount == "host":
+        text = _host_workspace_directory(directory)
+        _validate_git_mode(git.mode, {"existing"})
+        return text
+    text = _guest_workspace_directory(directory)
+    _validate_git_mode(git.mode, {"init", "clone", "empty"})
+    return text
+
+
 @dataclass(frozen=True)
 class WorkspaceContract:
     """Validated mountless or host-mounted workspace contract."""
@@ -163,24 +192,7 @@ class WorkspaceContract:
         mount = values._enum(self.mount, "project.workspace.mount", {"none", "host"})
         if not isinstance(self.git, WorkspaceGitSpec):
             raise ConfigError("project.workspace.git must be a mapping")
-        if mount == "host":
-            directory = values._str(self.directory, "project.workspace.directory")
-            path = Path(directory)
-            if not path.is_absolute():
-                raise ConfigError(
-                    f"project.workspace.directory must be an absolute host path: {directory!r}"
-                )
-            if path.resolve() in {Path("/"), Path.home().resolve()}:
-                raise ConfigError(
-                    "project.workspace.mount: host may not mount the filesystem root or "
-                    "home directory"
-                )
-            _validate_git_mode(self.git.mode, {"existing"})
-        else:
-            directory = values.validate_guest_path(self.directory, "project.workspace.directory")
-            if not directory.startswith("/home/agent/"):
-                raise ConfigError("project.workspace.directory must be beneath /home/agent")
-            _validate_git_mode(self.git.mode, {"init", "clone", "empty"})
+        directory = _validated_workspace_directory(mount, self.directory, self.git)
         object.__setattr__(self, "mount", mount)
         object.__setattr__(self, "directory", directory)
 
@@ -627,20 +639,45 @@ def _optional_sequence(data: Mapping[str, object], key: str) -> tuple[object, ..
     return cast("tuple[object, ...]", value)
 
 
-def _validate_receipt_header(receipt: Receipt) -> None:
-    schema = receipt.schema_version
+def _validate_receipt_schema(schema: object) -> None:
     if isinstance(schema, bool) or not isinstance(schema, int) or schema != RECEIPT_SCHEMA:
         raise ConfigError("receipt.schema_version must be 1")
-    if not isinstance(receipt.project, str):
+
+
+def _validate_receipt_project_field(project: object) -> None:
+    if not isinstance(project, str):
         raise ConfigError("receipt.project must be a string")
-    if receipt.project:
-        validate_receipt_project(receipt.project)
+    if project:
+        validate_receipt_project(project)
+
+
+def _validate_receipt_optional_text(value: object, name: str) -> None:
+    if value is not None and not isinstance(value, str):
+        raise ConfigError(f"receipt.{name} must be a string")
+
+
+def _validate_receipt_header(receipt: Receipt) -> None:
+    _validate_receipt_schema(receipt.schema_version)
+    _validate_receipt_project_field(receipt.project)
     if not isinstance(receipt.status, str):
         raise ConfigError("receipt.status must be a string")
-    if receipt.updated_at is not None and not isinstance(receipt.updated_at, str):
-        raise ConfigError("receipt.updated_at must be a string")
-    if receipt.removed_at is not None and not isinstance(receipt.removed_at, str):
-        raise ConfigError("receipt.removed_at must be a string")
+    _validate_receipt_optional_text(receipt.updated_at, "updated_at")
+    _validate_receipt_optional_text(receipt.removed_at, "removed_at")
+
+
+def _receipt_field_included(name: str, value: object, present: frozenset[str] | None) -> bool:
+    if present is None:
+        return value is not None
+    return name in present or value != _RECEIPT_DEFAULTS[name]
+
+
+def _receipt_known_fields(receipt: Receipt, present: frozenset[str] | None) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for name in _RECEIPT_FIELD_ORDER:
+        value = getattr(receipt, name)
+        if _receipt_field_included(name, value, present):
+            result[name] = thaw_json(value)
+    return result
 
 
 @dataclass(frozen=True, eq=False)
@@ -742,16 +779,7 @@ class Receipt(Mapping[str, object]):
 
     def to_dict(self) -> dict[str, object]:
         """Return the legacy plain JSON mapping with canonical field order."""
-        result: dict[str, object] = {}
-        present = self._present_fields
-        for name in _RECEIPT_FIELD_ORDER:
-            value = getattr(self, name)
-            if present is None:
-                include = value is not None
-            else:
-                include = name in present or value != _RECEIPT_DEFAULTS[name]
-            if include:
-                result[name] = thaw_json(value)
+        result = _receipt_known_fields(self, self._present_fields)
         for key, child in self.extra.items():
             result[key] = thaw_json(child)
         return result

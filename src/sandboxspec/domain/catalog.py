@@ -269,6 +269,26 @@ class PlatformSpec:
         }
 
 
+_PROFILE_RULE_OPTIONAL_FIELDS = ("reason", "protocol", "method", "path")
+
+
+def _rule_query_value(query: object, *, raw: bool) -> object:
+    if raw and not isinstance(query, Mapping):
+        return query
+    return dict(cast("Mapping[str, str]", query))
+
+
+def _profile_rule_mapping(rule: ProfileRuleSpec, *, raw_query: bool) -> dict[str, object]:
+    result: dict[str, object] = {"destination": rule.destination}
+    for name in _PROFILE_RULE_OPTIONAL_FIELDS:
+        value = getattr(rule, name)
+        if value is not None:
+            result[name] = value
+    if rule.query is not None:
+        result["query"] = _rule_query_value(rule.query, raw=raw_query)
+    return result
+
+
 @dataclass(frozen=True)
 class ProfileRuleSpec:
     """One validated network rule declared by a profile."""
@@ -282,18 +302,7 @@ class ProfileRuleSpec:
     query: Mapping[str, str] | None = None
 
     def _raw_mapping(self) -> dict[str, object]:
-        raw: dict[str, object] = {"destination": self.destination}
-        if self.reason is not None:
-            raw["reason"] = self.reason
-        if self.protocol is not None:
-            raw["protocol"] = self.protocol
-        if self.method is not None:
-            raw["method"] = self.method
-        if self.path is not None:
-            raw["path"] = self.path
-        if self.query is not None:
-            raw["query"] = dict(self.query) if isinstance(self.query, Mapping) else self.query
-        return raw
+        return _profile_rule_mapping(self, raw_query=True)
 
     def __post_init__(self) -> None:
         if self.decision not in {"allow", "deny"}:
@@ -318,18 +327,7 @@ class ProfileRuleSpec:
 
     def to_dict(self) -> dict[str, object]:
         """Return the legacy normalized rule mapping without the decision."""
-        result: dict[str, object] = {"destination": self.destination}
-        if self.reason is not None:
-            result["reason"] = self.reason
-        if self.protocol is not None:
-            result["protocol"] = self.protocol
-        if self.method is not None:
-            result["method"] = self.method
-        if self.path is not None:
-            result["path"] = self.path
-        if self.query is not None:
-            result["query"] = dict(self.query)
-        return result
+        return _profile_rule_mapping(self, raw_query=False)
 
 
 def _optional_str(value: object) -> str | None:
@@ -482,6 +480,25 @@ class TemplateRecipeSpec:
         return {"argv": list(self.argv), "user": self.user, "reason": self.reason}
 
 
+def _validate_template_extends(extends: Sequence[str]) -> tuple[str, ...]:
+    return tuple(
+        values._str(item, f"template.extends[{index}]") for index, item in enumerate(extends)
+    )
+
+
+def _validate_template_recommended(profiles: Sequence[str]) -> tuple[str, ...]:
+    return tuple(
+        values._str(item, f"template.recommended_profiles[{index}]")
+        for index, item in enumerate(profiles)
+    )
+
+
+def _require_template_items(items: Sequence[object], expected: type[object], message: str) -> None:
+    for item in items:
+        if not isinstance(item, expected):
+            raise ConfigError(message)
+
+
 @dataclass(frozen=True)
 class TemplateSpec:
     """Validated guest template manifest."""
@@ -499,22 +516,16 @@ class TemplateSpec:
         if self.schema_version != 1:
             raise ConfigError("template schema_version must be 1")
         description = values._str(self.description, "template.description", allow_empty=True)
-        extends = tuple(
-            values._str(item, f"template.extends[{index}]")
-            for index, item in enumerate(self.extends)
-        )
+        extends = _validate_template_extends(self.extends)
         if not isinstance(self.packages, TemplatePackagesSpec):
             raise ConfigError("template.packages must be validated package declarations")
-        for check in self.checks:
-            if not isinstance(check, TemplateCheckSpec):
-                raise ConfigError("template.checks must contain validated checks")
-        for recipe in self.recipes:
-            if not isinstance(recipe, TemplateRecipeSpec):
-                raise ConfigError("template.recipes must contain validated recipes")
-        recommended = tuple(
-            values._str(item, f"template.recommended_profiles[{index}]")
-            for index, item in enumerate(self.recommended_profiles)
+        _require_template_items(
+            self.checks, TemplateCheckSpec, "template.checks must contain validated checks"
         )
+        _require_template_items(
+            self.recipes, TemplateRecipeSpec, "template.recipes must contain validated recipes"
+        )
+        recommended = _validate_template_recommended(self.recommended_profiles)
         if self.detect is not None and not isinstance(self.detect, TemplateDetectSpec):
             raise ConfigError("template.detect must be a validated detection block")
         object.__setattr__(self, "description", description)
@@ -593,6 +604,15 @@ class SecretCatalogEntry:
         }
 
 
+def _validate_secret_catalog_entry(name: object, entry: object) -> tuple[str, SecretCatalogEntry]:
+    key = values._str(name, "secrets.catalog key")
+    if not values.PROFILE_NAME_RE.fullmatch(key):
+        raise ConfigError(f"invalid secret catalog name: {key!r}")
+    if not isinstance(entry, SecretCatalogEntry):
+        raise ConfigError(f"secrets.catalog.{key} must be a validated secret catalog entry")
+    return key, entry
+
+
 @dataclass(frozen=True)
 class SecretCatalog:
     """Validated secret catalog metadata indexed by secret name."""
@@ -605,14 +625,9 @@ class SecretCatalog:
             raise ConfigError("secrets.schema_version must be 1")
         if not isinstance(self.entries, Mapping):
             raise ConfigError("secrets.catalog must be a mapping")
-        normalized: dict[str, SecretCatalogEntry] = {}
-        for name, entry in self.entries.items():
-            key = values._str(name, "secrets.catalog key")
-            if not values.PROFILE_NAME_RE.fullmatch(key):
-                raise ConfigError(f"invalid secret catalog name: {key!r}")
-            if not isinstance(entry, SecretCatalogEntry):
-                raise ConfigError(f"secrets.catalog.{key} must be a validated secret catalog entry")
-            normalized[key] = entry
+        normalized = dict(
+            _validate_secret_catalog_entry(name, entry) for name, entry in self.entries.items()
+        )
         object.__setattr__(self, "entries", MappingProxyType(normalized))
 
     @property
