@@ -177,20 +177,15 @@ forbidden_modules = [
     "subprocess",
     "socket",
     "http",
-    # import-linter only permits top-level external forbidden modules; this also covers urllib.request.
+    # import-linter only resolves external imports to top-level packages, so this
+    # forbids all of urllib (including urllib.request); pure URL parsing lives in
+    # sandboxspec.domain.urls instead.
     "urllib",
     "tarfile",
     "fcntl",
     "tempfile",
     "shutil",
     "os",
-]
-# The project manifest model uses only the pure stdlib URL parser; all other
-# domain and service code remains free of urllib and I/O modules. import-linter
-# resolves external imports to the top-level package, so the narrow AST test in
-# test_project_spec restricts this source edge to ``urllib.parse`` only.
-ignore_imports = [
-    "sandboxspec.domain.project -> urllib",
 ]
 
 [[tool.importlinter.contracts]]

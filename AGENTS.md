@@ -199,11 +199,18 @@ domain-language `Protocol` ports, `services/` holds use cases, `adapters/`
 implements ports through native processes/files/state, and `entrypoints/` stays
 thin (parse, invoke one use case, format and map errors).
 
+The enforced `import-linter` contracts in `pyproject.toml` match these boundaries
+without `ignore_imports` exemptions: the layer direction is
+`entrypoints -> bootstrap -> adapters -> services -> domain`; `domain/` and `services/`
+forbid config/bootstrap/adapters/entrypoints and framework/I/O modules including all
+`urllib` (pure URL parsing lives in `domain/urls.py`); entrypoints never import
+adapters or config directly; and only `bootstrap.py` imports `config.py` directly.
+
 Use these boundaries when placing new code:
 
 - `src/sandboxspec/config.py` — immutable `AppSettings` snapshot, settings scope and UTC helpers.
 - `src/sandboxspec/bootstrap.py` — composition root; builds adapters, ports, services and the per-invocation `App`.
-- `src/sandboxspec/domain/` — pure models and rules: errors, catalog, values, variables,
+- `src/sandboxspec/domain/` — pure models and rules: errors, catalog, values, variables, URL parsing,
   guardrails, plans, project specs, settings metadata, network policy, environment, templates,
   OpenCode matching, verification, backups, secrets and security invariants.
 - `src/sandboxspec/services/ports.py` — `Protocol` ports and clock alias in domain language.

@@ -1205,9 +1205,9 @@ def test_domain_project_is_pure_and_catalog_adapter_has_no_config_import() -> No
     forbidden_external = {
         module for module in external_imports if module.split(".", 1)[0] in forbidden_roots
     }
-    assert forbidden_external
-    assert all(module.startswith("urllib.parse") for module in forbidden_external)
-    assert "urllib.parse" in forbidden_external
+    assert forbidden_external == set()
+    assert "sandboxspec.domain.urls" in domain_imports
+    assert not any(module.startswith("urllib") for module in domain_imports)
 
     adapter_imports = _module_imports(_DOMAIN_ROOT / "adapters/catalog_repository.py")
     assert "sandboxspec.adapters.config_files" in adapter_imports

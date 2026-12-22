@@ -61,14 +61,25 @@ holds use cases and ports and depends only on `domain/` and other services;
 `bootstrap.py` is the composition root; `config.py` is only the immutable
 settings snapshot.
 
+The enforced `import-linter` contracts in `pyproject.toml` mirror these
+boundaries with no `ignore_imports` exemptions:
+
+- the layer direction is `entrypoints -> bootstrap -> adapters -> services -> domain`;
+- `domain/` and `services/` may not import config, bootstrap, adapters,
+  entrypoints or framework/I/O modules (`yaml`, `subprocess`, `socket`, `http`,
+  `urllib`, `tarfile`, `fcntl`, `tempfile`, `shutil`, `os`); pure URL parsing for
+  domain validation lives in `src/sandboxspec/domain/urls.py`;
+- entrypoints call services and bootstrap, never adapters or config directly, and
+  only `bootstrap.py` directly imports `config.py`.
+
 - `src/sandboxspec/config.py` — immutable environment-derived `AppSettings` snapshot,
   settings scope binding and UTC timestamp helpers.
 - `src/sandboxspec/bootstrap.py` — composition root: builds adapters, ports and services from
   one settings snapshot and binds the per-invocation `App` context.
 - `src/sandboxspec/domain/` — pure models and rules: errors, catalog, values, variables,
-  guardrails, plan and confirmation digests, project specs, settings metadata, network policy
-  composition, environment findings, templates, OpenCode matching, verification, backup rules,
-  secrets redaction and security invariants.
+  pure URL parsing, guardrails, plan and confirmation digests, project specs, settings metadata,
+  network policy composition, environment findings, templates, OpenCode matching, verification,
+  backup rules, secrets redaction and security invariants.
 - `src/sandboxspec/services/ports.py` — domain-language `Protocol` ports owned by services.
 - `src/sandboxspec/services/` — use cases: project context and commissioning, plan/provision,
   reconcile, verify, connect, backup/restore/remove, policy reconciliation, host baseline,

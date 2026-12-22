@@ -1,8 +1,8 @@
 """Frozen project manifest specs, workspace contracts and manifest invariants.
 
 Constructors re-validate structural invariants with the existing configuration
-error messages. File loading, path containment and URL parsing happen at the
-adapter boundary; models use the stdlib URL parser directly for validation.
+error messages. File loading and path containment happen at the adapter
+boundary; models validate URLs with the pure domain URL parser.
 """
 
 from __future__ import annotations
@@ -13,12 +13,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
-from urllib.parse import urlparse
 
 from sandboxspec.domain import values, variables
 from sandboxspec.domain.catalog import ProfileRuleSpec
 from sandboxspec.domain.errors import ConfigError
 from sandboxspec.domain.guardrails import validate_mode
+from sandboxspec.domain.urls import parse_url
 
 _BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]+")
 
@@ -39,7 +39,7 @@ def _validate_remote(value: object) -> str | None:
     if value is None:
         return None
     remote = values._str(value, "project.workspace.git.remote")
-    parsed = urlparse(remote)
+    parsed = parse_url(remote)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ConfigError("project.workspace.git.remote must be an HTTPS URL")
     if parsed.username or parsed.password:
@@ -56,7 +56,7 @@ def inference_endpoint_destination(
     where: str = "inference endpoint",
 ) -> str:
     """Return the exact ``host:port`` destination for a local inference endpoint."""
-    return values.inference_endpoint_destination(endpoint, where, parse_url=urlparse)
+    return values.inference_endpoint_destination(endpoint, where, parse_url=parse_url)
 
 
 def normalize_inference_endpoint(
@@ -67,7 +67,7 @@ def normalize_inference_endpoint(
     return values.normalize_inference_endpoint(
         endpoint,
         where,
-        parse_url=urlparse,
+        parse_url=parse_url,
     )
 
 
@@ -340,7 +340,7 @@ class LocalInferenceSpec:
             values.normalize_inference_endpoint(
                 endpoint,
                 "project.inference.local.endpoint",
-                parse_url=urlparse,
+                parse_url=parse_url,
             )
         model_id = (
             None

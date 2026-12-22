@@ -471,7 +471,8 @@ def test_ports_and_state_adapter_purity() -> None:
     domain_imports = _imports(root / "domain/project.py")
     assert "sandboxspec.config" not in domain_imports
     assert "sandboxspec.adapters" not in domain_imports
-    assert "urllib.parse" in domain_imports
+    assert "sandboxspec.domain.urls" in domain_imports
+    assert not any(module.startswith("urllib") for module in domain_imports)
 
     legacy_importers: list[str] = []
     adapter_consumers: list[str] = []
