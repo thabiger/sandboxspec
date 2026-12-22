@@ -150,7 +150,7 @@ ban-relative-imports = "all"
 "src/sandboxspec/opencode.py" = ["PLR0913"]
 "src/sandboxspec/project.py" = ["PLR0913"]
 "src/sandboxspec/policy.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]
-"src/sandboxspec/recovery.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "S108", "TRY301"]
+"src/sandboxspec/recovery.py" = ["PLR0913"]
 "src/sandboxspec/adapters/native_runner.py" = ["PLR0913", "S603"]
 "src/sandboxspec/scaffold.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "T201"]
 "src/sandboxspec/security.py" = ["C901", "PLR0912"]
@@ -199,7 +199,7 @@ ignore_imports = [
   "sandboxspec.adapters.config_files -> yaml",
   "sandboxspec.adapters.native_runner -> subprocess",
   "sandboxspec.cli -> sandboxspec.config",
-  "sandboxspec.commands.backup -> sandboxspec.recovery",
+  "sandboxspec.commands.backup -> sandboxspec.bootstrap",
   "sandboxspec.commands.config -> sandboxspec.config",
   "sandboxspec.commands.init -> sandboxspec.scaffold",
   "sandboxspec.commands.platform -> sandboxspec.bootstrap",

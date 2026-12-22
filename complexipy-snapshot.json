@@ -20,24 +20,6 @@
     ]
   },
   {
-    "path": "src/sandboxspec/recovery.py",
-    "file_name": "recovery.py",
-    "functions": [
-      {
-        "name": "validate_backup",
-        "complexity": 14
-      },
-      {
-        "name": "create_backup",
-        "complexity": 16
-      },
-      {
-        "name": "validate_archive",
-        "complexity": 17
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/scaffold.py",
     "file_name": "scaffold.py",
     "functions": [

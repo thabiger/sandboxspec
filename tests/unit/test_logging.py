@@ -151,7 +151,9 @@ def test_handled_failure_log_redacts_secret_and_keeps_stdout(
     capsys.readouterr()
     plan = recovery.plan_backup(FakeRunner(_inspect_handler), state=state, project=project_data)
     assert plan.project == "demo-api"
-    records = [record for record in caplog.records if record.name == "sandboxspec.recovery"]
+    records = [
+        record for record in caplog.records if record.name == "sandboxspec.services.backup_project"
+    ]
     warning = next(record for record in records if record.levelno == logging.WARNING)
     message = warning.getMessage()
     assert "demo-api" in message

@@ -508,3 +508,48 @@ class BackupIndexRepository(Protocol):
 
     def latest(self, project: str) -> BackupIndexEntry | None:
         """Return the newest complete entry for a project, or None."""
+
+
+@runtime_checkable
+class BackupArchiveGateway(DiskSpaceProbe, Protocol):
+    """Backup archive validation, hashing, staging, manifest and index gateway."""
+
+    def validate_archive(self, path: str | Path, *, max_uncompressed_gib: int) -> Sequence[object]:
+        """Validate an archive for traversal, links, special files, duplicates and size."""
+
+    def sha256(self, path: str | Path) -> str:
+        """Return the SHA-256 digest of a file path."""
+
+    def file_size(self, path: str | Path) -> int:
+        """Return the byte size of a file path."""
+
+    def path_exists(self, path: str | Path) -> bool:
+        """Return whether a filesystem path exists."""
+
+    def create_staging(self, staging: Path) -> None:
+        """Create a private backup staging directory."""
+
+    def write_manifest(self, staging: Path, manifest: Mapping[str, object]) -> None:
+        """Atomically write a manifest JSON file into staging."""
+
+    def publish_staging(self, staging: Path, final: Path) -> None:
+        """Move a completed staging directory into its final backup directory."""
+
+    def discard_staging(self, staging: Path) -> None:
+        """Remove a staging directory after a failed backup."""
+
+    def load_manifest(self, backup_dir: str | Path) -> dict[str, Any]:
+        """Load and schema-check a backup manifest."""
+
+    def validate_backup(
+        self, backup_dir: str | Path, *, max_uncompressed_gib: int
+    ) -> dict[str, Any]:
+        """Validate a backup manifest, archive checksum and archive members."""
+
+    def latest_backup_for_project(
+        self, state: StateRepository, project: str
+    ) -> BackupIndexEntry | None:
+        """Return the newest complete backup index entry for a project."""
+
+    def record_backup_index(self, state: StateRepository, entry: BackupIndexEntry) -> None:
+        """Record a completed backup entry in the private backup index."""

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from sandboxspec import config
+from sandboxspec.adapters.archive_store import ArchiveStore
 from sandboxspec.adapters.catalog_repository import CatalogRepository
 from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.disk_space import FilesystemDiskSpace
@@ -28,6 +29,7 @@ from sandboxspec.domain.errors import AppError
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.security import SecurityIssue, check_platform_assertions
 from sandboxspec.domain.settings import SettingMeta
+from sandboxspec.services.backup_project import BackupProjectPorts, BackupProjectService
 from sandboxspec.services.host_baseline import HostBaselineService
 from sandboxspec.services.ports import (
     HostBaselineIssue,
@@ -241,6 +243,30 @@ def build_project_commissioning_ports(context: ProjectContext) -> ProjectCommiss
         hasher=ConfigFileHasher(),
         disk=FilesystemDiskSpace(),
     )
+
+
+def build_backup_project_ports(context: ProjectContext) -> BackupProjectPorts:
+    """Build native, guest, archive, catalog, hashing and state ports for backups."""
+    runner = context.runner
+    return BackupProjectPorts(
+        environment=SbxEnvironmentGateway(runner),
+        guest=SbxGuestGateway(runner),
+        runner=runner,
+        archive=ArchiveStore(),
+        state=context.state,
+        resolver=CatalogRepository(context.root, settings=config.current_settings()),
+        hasher=ConfigFileHasher(),
+    )
+
+
+def build_backup_project_service(
+    context: ProjectContext,
+    *,
+    ports: BackupProjectPorts | None = None,
+) -> BackupProjectService:
+    """Build the project backup use case from one loaded project context."""
+    resolved = ports if ports is not None else build_backup_project_ports(context)
+    return BackupProjectService(resolved)
 
 
 def build_provision_project_service(

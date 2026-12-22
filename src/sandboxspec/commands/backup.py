@@ -6,9 +6,10 @@ import argparse
 import logging
 from collections.abc import Sequence
 
-from sandboxspec import cli, recovery
+from sandboxspec import bootstrap, cli
 from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.domain import plan as plan_model
+from sandboxspec.entrypoints import presentation
 from sandboxspec.services.receipts import BackupReceiptUpdate, ReceiptService
 
 logger = logging.getLogger(__name__)
@@ -23,28 +24,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     context = cli.project_context(args.project)
     name = context.project.name
-    plan = recovery.plan_backup(context.runner, state=context.state, project=context.project)
+    service = bootstrap.build_backup_project_service(context)
+    plan = service.plan(context.project)
     logger.info("prepared backup plan: project=%s", name)
-    staging_lines = (
-        [
-            "Native staging command:",
-            "  workspace source not archived (host-owned); no guest tar or sbx cp source copy",
-            "  native OpenCode session exports (if available)",
-            "  host-generated manifest and category metadata (no source archive)",
-        ]
-        if context.project.workspace.mount == "host"
-        else [
-            "Native staging command:",
-            "  guest tar (read-only workspace) -> sbx cp -> host staging",
-            "  native OpenCode session exports (if available)",
-            "  host-generated manifest, SHA-256 hashes and archive safety validation",
-        ]
-    )
-    plan_lines = [
-        recovery.format_backup_plan(plan),
-        "",
-        *staging_lines,
-    ]
+    plan_lines = presentation.build_backup_plan_lines(plan)
     reviewed = plan_model.Plan.build(
         "Backup plan",
         plan_lines,
@@ -60,15 +43,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         prompt="Create this backup now?",
         typed_value=name,
     )
-    result = recovery.create_backup(
-        context.runner,
-        state=context.state,
-        project=context.project,
-        files=context.files,
-        platform=context.platform,
+    result = service.create(
+        context.project,
+        context.files,
+        context.platform,
         repo_root=context.root,
         project_root=context.project_root,
-        confirmed=True,
     )
     ReceiptService(context.state, ConfigFileHasher()).record_backup(
         context,

@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
+from sandboxspec.domain.backup import BackupPlan
 from sandboxspec.domain.environment import NativeEnvFile, SandboxInfo, declared_kits
 from sandboxspec.domain.errors import Cancelled
 from sandboxspec.domain.guardrails import GuardrailFinding
@@ -572,6 +573,47 @@ def format_host_apply_output(result: HostApplyResultView) -> str:
     else:
         lines.append("Host baseline assertions passed.")
     return "\n".join(lines)
+
+
+def format_backup_plan(plan: BackupPlan) -> str:
+    """Render a human-readable backup plan without the volatile ID."""
+    lines = [
+        "Backup plan (backup ID is generated at apply time)",
+        f"  Project: {plan.project}",
+        f"  Sandbox: {plan.sandbox.name} ({plan.sandbox.id}), state {plan.sandbox.state}",
+        f"  Workspace: {plan.workspace}",
+        (
+            "  Workspace mount: host (source not archived; host owns source)"
+            if plan.workspace_mount == "host"
+            else "  Workspace mount: mountless"
+        ),
+        f"  Categories: {', '.join(plan.categories)}",
+        f"  Sessions: {plan.session_count}",
+    ]
+    lines.extend(f"  WARNING: {redact_text(warning)}" for warning in plan.warnings)
+    return "\n".join(lines)
+
+
+def format_backup_staging_lines(plan: BackupPlan) -> list[str]:
+    """Render the reviewed native staging steps for a backup plan."""
+    if plan.workspace_mount == "host":
+        return [
+            "Native staging command:",
+            "  workspace source not archived (host-owned); no guest tar or sbx cp source copy",
+            "  native OpenCode session exports (if available)",
+            "  host-generated manifest and category metadata (no source archive)",
+        ]
+    return [
+        "Native staging command:",
+        "  guest tar (read-only workspace) -> sbx cp -> host staging",
+        "  native OpenCode session exports (if available)",
+        "  host-generated manifest, SHA-256 hashes and archive safety validation",
+    ]
+
+
+def build_backup_plan_lines(plan: BackupPlan) -> list[str]:
+    """Build the exact reviewed backup plan body lines for digest binding."""
+    return [format_backup_plan(plan), "", *format_backup_staging_lines(plan)]
 
 
 def format_report(report: VerifyReport) -> str:

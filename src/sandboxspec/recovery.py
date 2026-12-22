@@ -1,100 +1,46 @@
-"""Backup manifests, safe archive validation and restore helpers."""
+"""Compatibility shim for backup plans, safe archive validation and restore helpers.
+
+Backup plan, manifest and category rules live in
+:mod:`sandboxspec.domain.backup`; archive validation, hashing, staging and
+manifest persistence live in :mod:`sandboxspec.adapters.archive_store`; plan
+creation lives in :mod:`sandboxspec.services.backup_project`; plan rendering
+lives in :mod:`sandboxspec.entrypoints.presentation`.
+"""
 
 from __future__ import annotations
 
-import hashlib
-import json
-import logging
-import shutil
 import tarfile
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from sandboxspec import config
-from sandboxspec.adapters import catalog_repository, config_files
+from sandboxspec.adapters.archive_store import ArchiveStore
+from sandboxspec.adapters.catalog_repository import CatalogRepository
+from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
-from sandboxspec.adapters.state_store import (
-    BackupIndex,
-    atomic_write_json,
-    format_backup_timestamp,
-    validate_backup_id,
+from sandboxspec.domain.backup import (
+    BACKUP_SCHEMA,
+    EXCLUDES,
+    MIN_STAGING_FREE_GIB,
+    BackupPlan,
+    BackupResult,
+    backup_id_for,
 )
 from sandboxspec.domain.catalog import PlatformSpec
-from sandboxspec.domain.environment import (
-    NativeEnvFile,
-    SandboxInfo,
-    assert_workspace_contract,
-)
-from sandboxspec.domain.errors import AppError, BackupError, ConflictError, SecurityBlock
+from sandboxspec.domain.environment import NativeEnvFile
+from sandboxspec.domain.errors import SecurityBlock
 from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec
-from sandboxspec.domain.secrets import redact_text
+from sandboxspec.entrypoints.presentation import format_backup_plan
+from sandboxspec.services.backup_project import BackupProjectPorts, BackupProjectService
 from sandboxspec.services.ports import Clock, CommandRunner, StateRepository
-
-BACKUP_SCHEMA = 1
-MIN_STAGING_FREE_GIB = 2
-logger = logging.getLogger(__name__)
-EXCLUDES = (
-    ".env",
-    ".env.*",
-    ".venv",
-    "venv",
-    "__pycache__",
-    "node_modules",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".mypy_cache",
-    ".git/hooks",
-    "*.pem",
-    "*.key",
-    ".ssh",
-    ".aws",
-    ".config/gh",
-    ".npmrc",
-    ".pypirc",
-)
-
-
-@dataclass
-class BackupPlan:
-    """Reviewed information for one project backup."""
-
-    backup_id: str
-    project: str
-    sandbox: SandboxInfo
-    workspace: str
-    categories: list[str]
-    session_count: int
-    archive_estimate: str
-    warnings: list[str] = field(default_factory=list)
-    workspace_mount: str = "none"
-
-
-@dataclass
-class BackupResult:
-    """Completed backup directory and manifest metadata."""
-
-    backup_id: str
-    directory: Path
-    manifest: dict[str, Any]
-    archive_sha256: str | None
-    session_ids: list[str]
 
 
 def new_backup_id(project: str, *, clock: Clock | None = None) -> str:
     """Generate a lowercase timestamped backup ID from an injected UTC clock."""
     resolved = clock if clock is not None else config.current_settings().clock
-    stamp = format_backup_timestamp(resolved())
-    value = f"{project}-{stamp}"
-    validate_backup_id(value)
-    return value
-
-
-def _disk_free_gib(path: Path) -> float:
-    usage = shutil.disk_usage(path)
-    return usage.free / (1024**3)
+    return backup_id_for(project, resolved())
 
 
 def plan_backup(
@@ -104,133 +50,15 @@ def plan_backup(
     project: ProjectSpec,
     backup_id: str | None = None,
 ) -> BackupPlan:
-    """Inspect a project and build a read-only backup plan."""
-    info = SbxEnvironmentGateway(runner).inspect_sandbox(project.name)
-    mode = project.security.mode
-    findings = assert_workspace_contract(info, project.workspace, mode=mode)
-    host_mounted = project.workspace.mount == "host"
-    sessions = 0
-    warnings: list[str] = [finding.display() for finding in findings]
-    if project.backup.sessions:
-        try:
-            sessions = len(
-                SbxGuestGateway(runner).list_sessions(project.name, project.workspace.directory)
-            )
-        except AppError as exc:
-            logger.warning(
-                "session listing failed: project=%s error=%s",
-                project.name,
-                redact_text(str(exc)),
-            )
-            warnings.append(f"session listing failed: {exc}")
-    free = _disk_free_gib(state.root)
-    if free < MIN_STAGING_FREE_GIB:
-        raise BackupError(f"insufficient free space for staging: {free:.1f} GiB")
-    return BackupPlan(
-        backup_id=backup_id or new_backup_id(project.name, clock=state.clock),
-        project=project.name,
-        sandbox=info,
-        workspace=project.workspace.directory,
-        categories=["sessions", "configuration"]
-        if host_mounted
-        else ["source", "git", "sessions", "configuration"],
-        session_count=sessions,
-        archive_estimate=(
-            "source not archived (host-owned workspace; host backup is authoritative)"
-            if host_mounted
-            else "bounded by workspace size and backup.max_archive_gib"
-        ),
-        warnings=warnings,
-        workspace_mount="host" if host_mounted else "none",
+    """Inspect a project and build a read-only backup plan through the service."""
+    ports = BackupProjectPorts(
+        environment=SbxEnvironmentGateway(runner),
+        guest=SbxGuestGateway(runner),
+        runner=runner,
+        archive=ArchiveStore(),
+        state=state,
     )
-
-
-def format_backup_plan(plan: BackupPlan) -> str:
-    """Render a human-readable backup plan without the volatile ID."""
-    lines = [
-        "Backup plan (backup ID is generated at apply time)",
-        f"  Project: {plan.project}",
-        f"  Sandbox: {plan.sandbox.name} ({plan.sandbox.id}), state {plan.sandbox.state}",
-        f"  Workspace: {plan.workspace}",
-        (
-            "  Workspace mount: host (source not archived; host owns source)"
-            if plan.workspace_mount == "host"
-            else "  Workspace mount: mountless"
-        ),
-        f"  Categories: {', '.join(plan.categories)}",
-        f"  Sessions: {plan.session_count}",
-    ]
-    lines.extend(f"  WARNING: {redact_text(warning)}" for warning in plan.warnings)
-    return "\n".join(lines)
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _validate_tar_member_name(name: str) -> None:
-    if name in {".", "./"}:
-        return
-    path = Path(name)
-    if name.startswith(("/", "..")) or "/../" in name or name == "..":
-        raise BackupError(f"archive entry escapes the workspace: {name!r}")
-    if any(part == ".." for part in path.parts):
-        raise BackupError(f"archive entry contains ..: {name!r}")
-    if any(part == "" for part in path.parts):
-        raise BackupError(f"archive entry has an empty component: {name!r}")
-
-
-def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tarfile.TarInfo]:
-    """Validate a tar archive for traversal, links, special files and size.
-
-    The host-side check is independent of guest claims. It rejects absolute
-    paths, ``..`` components, escaping symlink/hardlink targets, special files,
-    duplicate paths and archives above the uncompressed size limit.
-
-    Args:
-        path: Archive to inspect.
-        max_uncompressed_gib: Maximum allowed uncompressed size in GiB.
-
-    Returns:
-        Validated tar members.
-
-    Raises:
-        BackupError: The archive is missing, malformed or unsafe.
-    """
-    archive = Path(path)
-    if not archive.is_file():
-        raise BackupError(f"backup archive is missing: {archive}")
-    max_bytes = max_uncompressed_gib * 1024**3
-    total = 0
-    seen: set[str] = set()
-    members: list[tarfile.TarInfo] = []
-    try:
-        with tarfile.open(archive, "r:gz") as handle:
-            for member in handle:
-                _validate_tar_member_name(member.name)
-                normalized = str(Path(member.name))
-                if normalized in seen:
-                    raise BackupError(f"archive contains a duplicate path: {member.name!r}")
-                seen.add(normalized)
-                if member.isdev() or member.isfifo():
-                    raise BackupError(f"archive contains a special file: {member.name!r}")
-                if member.issym() or member.islnk():
-                    target = member.linkname
-                    if target.startswith("/") or ".." in Path(target).parts:
-                        raise BackupError(
-                            f"archive link escapes the workspace: {member.name!r} -> {target!r}"
-                        )
-                total += max(0, member.size)
-                if total > max_bytes:
-                    raise BackupError("archive exceeds the uncompressed size limit")
-                members.append(member)
-    except tarfile.TarError as exc:
-        raise BackupError(f"invalid tar archive: {exc}") from exc
-    return members
+    return BackupProjectService(ports).plan(project, backup_id=backup_id)
 
 
 def create_backup(
@@ -244,237 +72,59 @@ def create_backup(
     confirmed: bool,
     project_root: str | Path | None = None,
 ) -> BackupResult:
-    """Create a manifest-backed backup of source, Git state and sessions.
-
-    For mountless projects the workspace is archived inside the guest with
-    reviewed exclusions, copied to private host staging, and validated for
-    traversal, special files, link escapes, duplicates and size before the
-    manifest is finalized. For host-mounted projects the source is host-owned:
-    no source archive is created, Git/source categories are skipped, and the
-    manifest records ``workspace_backup: host-skipped`` with a null archive.
-    Session export failures are reported; a backup is not marked complete by
-    assumption.
-
-    Args:
-        runner: Trusted native command runner.
-        state: Private runtime state store.
-        project: Validated project composition.
-        files: Loaded native environment layers.
-        platform: Platform backup limits.
-        repo_root: Catalog root for configuration hashing.
-        confirmed: Caller approved the backup plan.
-        project_root: Project root when configuration is project-owned.
-
-    Returns:
-        Completed backup ID, directory, manifest and archive hash (``None``
-        when source archiving is skipped for a host-mounted workspace).
-
-    Raises:
-        BackupError: Archive, copy or manifest validation failed.
-        SecurityBlock: Confirmation is missing.
-    """
+    """Create a backup through the service after explicit confirmation."""
     if not confirmed:
         raise SecurityBlock("explicit confirmation is required before creating a backup")
-    plan = plan_backup(runner, state=state, project=project)
-    host_mounted = project.workspace.mount == "host"
-    gateway = SbxGuestGateway(runner)
-    backup_id = plan.backup_id
-    logger.info(
-        "creating backup: backup_id=%s project=%s",
-        backup_id,
-        project.name,
+    ports = BackupProjectPorts(
+        environment=SbxEnvironmentGateway(runner),
+        guest=SbxGuestGateway(runner),
+        runner=runner,
+        archive=ArchiveStore(),
+        state=state,
+        resolver=CatalogRepository(Path(repo_root), settings=config.current_settings()),
+        hasher=ConfigFileHasher(),
     )
-    final_dir = state.path("backups", backup_id)
-    staging = state.path("backups", f".{backup_id}.tmp")
-    if final_dir.exists() or staging.exists():
-        raise ConflictError(f"backup staging/final directory already exists: {backup_id}")
-    staging.mkdir(parents=True, mode=0o700)
-    try:
-        archive_sha256: str | None = None
-        archive_bytes: int | None = None
-        archive_members: int | None = None
-        if not host_mounted:
-            guest_archive = f"/tmp/sandboxspec-{backup_id}.tar.gz"
-            gateway.archive_workspace(
-                project.name, project.workspace.directory, guest_archive, EXCLUDES
-            )
-            archive = staging / "backup.tar.gz"
-            copy = runner.run(
-                ["sbx", "cp", f"{project.name}:{guest_archive}", str(archive)],
-                check=False,
-            )
-            if copy.returncode != 0:
-                raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
-            gateway.run(project.name, ["rm", "-f", guest_archive])
-            members = validate_archive(
-                archive, max_uncompressed_gib=int(platform.backup.max_archive_gib)
-            )
-            archive_sha256 = _sha256(archive)
-            archive_bytes = archive.stat().st_size
-            archive_members = len(members)
-        session_ids: list[str] = []
-        session_dir = staging / "sessions"
-        if project.backup.sessions:
-            session_ids = gateway.export_sessions(
-                project.name,
-                project.workspace.directory,
-                session_dir,
-            )
-        git_state = (
-            None if host_mounted else gateway.git_state(project.name, project.workspace.directory)
-        )
-        root = Path(repo_root)
-        if project_root is not None:
-            project_file = catalog_repository.workspace_manifest_path(project_root)
-        else:
-            project_file = root / "projects" / f"{project.name}.yaml"
-        repository = catalog_repository.CatalogRepository(root, settings=config.current_settings())
-        opencode_hashes = {
-            reference: config_files.file_sha256(
-                repository.resolve_reference(reference, project_root=project_root)
-            )
-            for reference in project.opencode.files
-        }
-        notes = [
-            "Hashes prove integrity of captured bytes, not trustworthiness of guest content.",
-        ]
-        if host_mounted:
-            notes.append(
-                "Workspace source is host-owned and was not archived; host backup and VCS "
-                "are authoritative."
-            )
-        else:
-            notes.append(
-                "Credentials, caches and common secret files are excluded; this is not a "
-                "lossless archive."
-            )
-        manifest = {
-            "schema_version": BACKUP_SCHEMA,
-            "backup_id": backup_id,
-            "project": project.name,
-            "sandbox_name": plan.sandbox.name,
-            "sandbox_id": plan.sandbox.id,
-            "workspace": project.workspace.directory,
-            "workspace_backup": "host-skipped" if host_mounted else "guest-archive",
-            "created_at": state.now(),
-            "tool_versions": {},
-            "configuration_hashes": {
-                **{env.reference: env.sha256 for env in files},
-                "project": config_files.file_sha256(project_file),
-                "opencode": opencode_hashes,
-            },
-            "git": git_state,
-            "categories_included": plan.categories,
-            "categories_excluded": list(EXCLUDES),
-            "archive": (
-                None
-                if host_mounted
-                else {
-                    "path": "backup.tar.gz",
-                    "sha256": archive_sha256,
-                    "compressed_bytes": archive_bytes,
-                    "members": archive_members,
-                }
-            ),
-            "sessions": {
-                "count": len(session_ids),
-                "ids": session_ids,
-                "path": "sessions" if session_ids else None,
-            },
-            "complete": True,
-            "restore_test_status": "not-run",
-            "verified_at": None,
-            "notes": notes,
-        }
-        atomic_write_json(staging / "manifest.json", manifest)
-        staging.replace(final_dir)
-        index = BackupIndex(state)
-        index.add(
-            BackupIndexEntry(
-                backup_id=backup_id,
-                project=project.name,
-                path=str(final_dir),
-                created_at=str(manifest["created_at"]),
-                complete=True,
-                restore_test_status="not-run",
-            )
-        )
-        state.journal("backup.created", {"project": project.name, "backup_id": backup_id})
-        logger.info(
-            "created backup: backup_id=%s project=%s sessions=%d",
-            backup_id,
-            project.name,
-            len(session_ids),
-        )
-        return BackupResult(
-            backup_id=backup_id,
-            directory=final_dir,
-            manifest=manifest,
-            archive_sha256=archive_sha256,
-            session_ids=session_ids,
-        )
-    except Exception as exc:
-        logger.info(
-            "backup failed: backup_id=%s project=%s error=%s",
-            backup_id,
-            project.name,
-            redact_text(str(exc)),
-        )
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    return BackupProjectService(ports).create(
+        project,
+        files,
+        platform,
+        repo_root=repo_root,
+        project_root=project_root,
+    )
+
+
+def validate_archive(path: str | Path, *, max_uncompressed_gib: int) -> list[tarfile.TarInfo]:
+    """Validate a tar archive for traversal, links, special files and size."""
+    return ArchiveStore().validate_archive(path, max_uncompressed_gib=max_uncompressed_gib)
 
 
 def load_manifest(backup_dir: str | Path) -> dict[str, Any]:
     """Load and schema-check a backup manifest."""
-    path = Path(backup_dir) / "manifest.json"
-    if not path.is_file():
-        raise BackupError(f"backup manifest is missing: {path}")
-    try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise BackupError(f"backup manifest is invalid JSON: {exc}") from exc
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != BACKUP_SCHEMA:
-        raise BackupError("unsupported or malformed backup manifest")
-    return manifest
+    return ArchiveStore().load_manifest(backup_dir)
 
 
 def validate_backup(backup_dir: str | Path, *, max_uncompressed_gib: int) -> dict[str, Any]:
-    """Validate a backup manifest, archive hash and archive members.
-
-    Host-skipped backups have no source archive: the manifest must record
-    ``workspace_backup: host-skipped``, a null archive and no source/Git
-    categories. Mountless backups still require a present archive matching its
-    recorded SHA-256 and archive safety rules.
-    """
-    directory = Path(backup_dir)
-    manifest = load_manifest(directory)
-    workspace_backup = manifest.get("workspace_backup", "guest-archive")
-    if workspace_backup == "host-skipped":
-        if manifest.get("archive") is not None:
-            raise BackupError("host-skipped backup manifest must not declare an archive")
-        categories = manifest.get("categories_included", [])
-        if not isinstance(categories, list) or {"source", "git"} & set(categories):
-            raise BackupError("host-skipped backup must not include source or git categories")
-        if manifest.get("complete") is not True:
-            raise BackupError("backup is not marked complete")
-        return manifest
-    if workspace_backup != "guest-archive":
-        raise BackupError(f"unsupported backup workspace mode: {workspace_backup!r}")
-    archive_record = manifest.get("archive")
-    if not isinstance(archive_record, dict):
-        raise BackupError("backup archive metadata is missing")
-    archive = directory / str(archive_record.get("path", "backup.tar.gz"))
-    if not archive.is_file():
-        raise BackupError("backup archive is missing")
-    expected = archive_record.get("sha256")
-    if not isinstance(expected, str) or _sha256(archive) != expected:
-        raise BackupError("backup archive checksum does not match the manifest")
-    validate_archive(archive, max_uncompressed_gib=max_uncompressed_gib)
-    if manifest.get("complete") is not True:
-        raise BackupError("backup is not marked complete")
-    return manifest
+    """Validate a backup manifest, archive hash and archive members."""
+    return ArchiveStore().validate_backup(backup_dir, max_uncompressed_gib=max_uncompressed_gib)
 
 
 def latest_backup_for_project(state: StateRepository, project: str) -> BackupIndexEntry | None:
     """Return the newest complete backup index entry."""
-    return BackupIndex(state).latest(project)
+    return ArchiveStore().latest_backup_for_project(state, project)
+
+
+__all__ = [
+    "BACKUP_SCHEMA",
+    "EXCLUDES",
+    "MIN_STAGING_FREE_GIB",
+    "BackupPlan",
+    "BackupResult",
+    "create_backup",
+    "format_backup_plan",
+    "latest_backup_for_project",
+    "load_manifest",
+    "new_backup_id",
+    "plan_backup",
+    "validate_archive",
+    "validate_backup",
+]
