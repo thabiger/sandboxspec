@@ -808,6 +808,113 @@ def format_report(report: VerifyReport) -> str:
     return "\n".join(lines)
 
 
+class ConnectPlanView(Protocol):
+    """Project connection fields needed to render summary and desktop guidance."""
+
+    @property
+    def name(self) -> str:
+        """Return the project and sandbox name."""
+
+    @property
+    def sandbox(self) -> SandboxInfo:
+        """Return the inspected sandbox identity and state."""
+
+    @property
+    def workspace_directory(self) -> str:
+        """Return the canonical workspace directory shown to the user."""
+
+    @property
+    def workspace_mount(self) -> str:
+        """Return the project workspace mount kind."""
+
+
+class ManagedServicePlanView(Protocol):
+    """Managed guest service plan fields needed to render the command preview."""
+
+    @property
+    def sandbox(self) -> str:
+        """Return the sandbox name the managed service is configured on."""
+
+    @property
+    def guest_port(self) -> int:
+        """Return the guest loopback service port."""
+
+    @property
+    def host_port(self) -> int:
+        """Return the Mac loopback forwarding port."""
+
+    @property
+    def commands(self) -> Sequence[Sequence[str]]:
+        """Return the reviewed guest service setup command argv vectors."""
+
+
+def format_connect_identity_warning(finding: GuardrailFinding) -> str:
+    """Render one inspected identity warning line for the connect command."""
+    return f"WARNING: {finding.display()}"
+
+
+def format_connect_identity_warnings(
+    findings: Sequence[GuardrailFinding],
+) -> list[str]:
+    """Render inspected identity warning lines in inspection order."""
+    return [format_connect_identity_warning(finding) for finding in findings]
+
+
+def format_connect_summary(plan: ConnectPlanView) -> list[str]:
+    """Render the sandbox identity, workspace and optional host mount summary."""
+    sandbox = plan.sandbox
+    lines = [
+        f"Sandbox {sandbox.name} ({sandbox.id}) is {sandbox.state}.",
+        f"Canonical workspace: {plan.workspace_directory}",
+    ]
+    if plan.workspace_mount == "host":
+        lines.append("Workspace mount: host (guest edits affect the host project directory).")
+    return lines
+
+
+def format_managed_service_preview(plan: ManagedServicePlanView) -> list[str]:
+    """Render the managed service preview commands without changing any state."""
+    lines = ["Managed service plan (no changes made):"]
+    lines.extend(f"  {' '.join(command)}" for command in plan.commands)
+    lines.extend(
+        [
+            "  # then forward from the Mac:",
+            (
+                "  ssh -N -o ForwardAgent=no -o ExitOnForwardFailure=yes "
+                f"-L 127.0.0.1:{plan.host_port}:127.0.0.1:{plan.guest_port} "
+                f"{plan.sandbox}.sbx"
+            ),
+        ]
+    )
+    return lines
+
+
+def format_connect_desktop_strategy() -> str:
+    """Render the desktop SSH strategy announcement line."""
+    return "Native desktop SSH strategy selected. No tunnel or service was started."
+
+
+def format_connect_desktop_warnings(issues: Sequence[str]) -> list[str]:
+    """Render indented desktop SSH inspection warnings."""
+    return [f"  WARNING: {issue}" for issue in issues]
+
+
+def format_connect_desktop_guidance(plan: ConnectPlanView) -> list[str]:
+    """Render OpenCode Desktop, VS Code and terminal connection guidance."""
+    return [
+        "OpenCode Desktop: add/select the remote SSH host and open the canonical workspace above.",
+        "VS Code:",
+        f"  code --remote ssh-remote+{plan.name}.sbx {plan.workspace_directory}",
+        "Terminal:",
+        f"  ssh -o ForwardAgent=no {plan.name}.sbx",
+    ]
+
+
+def format_connect_managed_apply_guidance() -> str:
+    """Render the post-apply pairing guidance for the managed service strategy."""
+    return "Do not use `opencode pair --remote`; pair locally only if Desktop SSH is not selected."
+
+
 def print_plan(title: str, body: str, *, digest: str | None = None) -> None:
     """Print a redacted plan body and optional confirmation digest."""
     sys.stdout.write(format_plan(title, body, digest=digest) + "\n")

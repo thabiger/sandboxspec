@@ -1334,7 +1334,9 @@ def test_adapters_and_entry_helpers_accept_runner_and_state_ports() -> None:
         text = (_ROOT / "adapters" / name).read_text(encoding="utf-8")
         assert "CommandRunner" in text
         assert "from sandboxspec.adapters.native_runner import Runner" not in text
-    assert "CommandRunner" in (_ROOT / "commands" / "connect.py").read_text(encoding="utf-8")
+    assert "CommandRunner" in (_ROOT / "bootstrap.py").read_text(encoding="utf-8")
+    assert "CommandRunner" in (_ROOT / "adapters" / "ssh_config.py").read_text(encoding="utf-8")
+    assert "CommandRunner" not in (_ROOT / "commands" / "connect.py").read_text(encoding="utf-8")
     assert "StateRepository" in (_ROOT / "services" / "verify_project.py").read_text(
         encoding="utf-8"
     )

@@ -23,6 +23,7 @@ from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_secrets import SbxSecretGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.adapters.ssh_config import SshConfigAdapter
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.adapters.workspace_files import WorkspaceFiles
 from sandboxspec.domain.catalog import PlatformSpec
@@ -31,6 +32,10 @@ from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.security import SecurityIssue, check_platform_assertions
 from sandboxspec.domain.settings import SettingMeta
 from sandboxspec.services.backup_project import BackupProjectPorts, BackupProjectService
+from sandboxspec.services.connect_project import (
+    ConnectProjectPorts,
+    ConnectProjectService,
+)
 from sandboxspec.services.host_baseline import HostBaselineService
 from sandboxspec.services.ports import (
     CommandRunner,
@@ -375,6 +380,27 @@ def build_verify_project_service(
     """Build the read-only project verification use case from a loaded project context."""
     resolved = ports if ports is not None else build_verification_ports(context)
     return VerifyProjectService(resolved)
+
+
+def build_connect_project_ports(context: ProjectContext) -> ConnectProjectPorts:
+    """Build native environment, settings, guest and SSH ports for connection."""
+    runner = context.runner
+    return ConnectProjectPorts(
+        environment=SbxEnvironmentGateway(runner),
+        settings=SbxSettingsGateway(runner),
+        guest=SbxGuestGateway(runner),
+        ssh=SshConfigAdapter(runner),
+    )
+
+
+def build_connect_project_service(
+    context: ProjectContext,
+    *,
+    ports: ConnectProjectPorts | None = None,
+) -> ConnectProjectService:
+    """Build the project connection use case from one loaded project context."""
+    resolved = ports if ports is not None else build_connect_project_ports(context)
+    return ConnectProjectService(resolved)
 
 
 def build_remove_project_ports(context: ProjectContext) -> RemoveProjectPorts:

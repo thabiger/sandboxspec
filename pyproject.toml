@@ -136,7 +136,7 @@ ban-relative-imports = "all"
 "src/sandboxspec/cli.py" = ["T201"]
 "src/sandboxspec/commands/backup.py" = ["T201"]
 "src/sandboxspec/commands/config.py" = ["T201"]
-"src/sandboxspec/commands/connect.py" = ["PLR0915", "T201"]
+"src/sandboxspec/commands/connect.py" = ["T201"]
 "src/sandboxspec/commands/discover.py" = ["ANN401", "T201"]
 "src/sandboxspec/commands/platform.py" = ["T201"]
 "src/sandboxspec/commands/provision.py" = ["T201"]
@@ -202,6 +202,7 @@ ignore_imports = [
   "sandboxspec.cli -> sandboxspec.config",
   "sandboxspec.commands.backup -> sandboxspec.bootstrap",
   "sandboxspec.commands.config -> sandboxspec.config",
+  "sandboxspec.commands.connect -> sandboxspec.bootstrap",
   "sandboxspec.entrypoints.commands.init -> sandboxspec.bootstrap",
   "sandboxspec.entrypoints.tui -> sandboxspec.bootstrap",
   "sandboxspec.commands.platform -> sandboxspec.bootstrap",
@@ -227,16 +228,9 @@ forbidden_modules = [
   "sandboxspec.tui", "sandboxspec.runner", "sandboxspec.state", "yaml", "subprocess",
 ]
 ignore_imports = [
-  # config.py's compatibility wrappers reach the file adapter through
-  # the catalog adapter, which owns yaml loading while the baseline contracts migrate.
+  # Legacy shims still reach yaml/subprocess through these adapter modules.
   "sandboxspec.adapters.config_files -> yaml",
   "sandboxspec.adapters.native_runner -> subprocess",
-  "sandboxspec.config -> sandboxspec.adapters.catalog_repository",
-  "sandboxspec.guest -> sandboxspec.config",
-  "sandboxspec.opencode -> sandboxspec.config",
-  "sandboxspec.policy -> sandboxspec.config",
-  "sandboxspec.project -> sandboxspec.config",
-  "sandboxspec.recovery -> sandboxspec.config",
 ]
 
 [[tool.importlinter.contracts]]

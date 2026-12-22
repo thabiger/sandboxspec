@@ -253,7 +253,9 @@ def test_production_consumers_no_longer_import_guest_shim() -> None:
         "scaffold.py",
         "commands/connect.py",
         "commands/restore.py",
+        "services/connect_project.py",
         "services/restore_project.py",
+        "adapters/ssh_config.py",
     ]
     for relative in consumers:
         imports = _imports(_ROOT / relative)

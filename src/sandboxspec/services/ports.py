@@ -10,6 +10,7 @@ from __future__ import annotations
 import builtins
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, override, runtime_checkable
@@ -187,6 +188,24 @@ class CommandRunner(_CommandRunnerBase, Protocol):
 
 
 NativeRunner = CommandRunner
+
+
+@dataclass(frozen=True)
+class SshConfigSnapshot:
+    """Parsed result of resolving one sandbox SSH configuration with ``ssh -G``."""
+
+    # Native `ssh -G` exit status; nonzero records a failed inspection.
+    returncode: int
+    # Resolved lowercase first-wins SSH option values.
+    values: Mapping[str, str]
+
+
+@runtime_checkable
+class SshConfigGateway(Protocol):
+    """Read-only ``ssh -G`` resolved-configuration inspection gateway."""
+
+    def inspect(self, sandbox_name: str) -> SshConfigSnapshot:
+        """Resolve one sandbox SSH configuration and return parsed option values."""
 
 
 @runtime_checkable
