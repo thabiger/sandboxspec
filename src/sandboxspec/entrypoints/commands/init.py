@@ -498,10 +498,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="inference composition mode (default: local)",
     )
     parser.add_argument(
-        "--endpoint",
+        "--llm-endpoint",
         help=(
             "project local inference endpoint URL or ${VAR} reference "
-            "(default: local Ollama endpoint)"
+            "(default: ${LLM_ENDPOINT}, seeded in the project sbxenv)"
         ),
     )
     parser.add_argument(
@@ -577,7 +577,7 @@ def _scaffold_interactive(
             ),
             profiles=selection.profiles,
             inference_mode=selection.inference_mode,
-            local_endpoint=args.endpoint,
+            local_endpoint=args.llm_endpoint,
         )
     )
 
@@ -602,7 +602,7 @@ def _scaffold_from_args(
             extra_profiles=args.profile,
             excluded_profiles=args.without_profile,
             inference_mode=inference_mode,
-            local_endpoint=args.endpoint,
+            local_endpoint=args.llm_endpoint,
         )
     )
 

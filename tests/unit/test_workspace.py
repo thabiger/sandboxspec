@@ -72,7 +72,7 @@ def test_scaffold_and_project_owned_plan(  # noqa: PLR0915  contract test
     assert "python" in created.profiles
     assert "local-only" in created.profiles
     assert created.inference_mode == "local-only"
-    assert created.local_endpoint == scaffold_domain.DEFAULT_LOCAL_ENDPOINT
+    assert created.local_endpoint == scaffold_domain.DEFAULT_LLM_ENDPOINT_TEMPLATE
     assert created.manifest.is_file()
     assert created.environment_file.is_file()
 
@@ -88,7 +88,7 @@ def test_scaffold_and_project_owned_plan(  # noqa: PLR0915  contract test
     )
     assert loaded.inference.mode == "local-only"
     assert loaded.inference.local is not None
-    assert loaded.inference.local.endpoint == scaffold_domain.DEFAULT_LOCAL_ENDPOINT
+    assert loaded.inference.local.endpoint == scaffold_domain.DEFAULT_LLM_ENDPOINT_TEMPLATE
 
     files = load_composition(repo_root, loaded, project_root=project_dir)
     assert len(files) == 3
@@ -234,7 +234,7 @@ def test_project_local_opencode_fragment_and_reference_rules(
     )
     loaded = repository(repo_root).project(None, project_root=project_dir)
     assert loaded.inference.local is not None
-    endpoint = loaded.inference.local.endpoint
+    endpoint = scaffold_domain.DEFAULT_LOCAL_ENDPOINT
     composed = compose_opencode_config(
         repo_root,
         loaded.opencode.files,

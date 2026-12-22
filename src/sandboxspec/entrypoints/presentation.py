@@ -157,6 +157,14 @@ def format_scaffold(result: ScaffoldResult) -> str:
         "  sandboxspec plan       # review the provisioning plan",
         "  sandboxspec provision  # after reviewing the plan and confirming",
     ]
+    if result.unseeded_variables:
+        lines.extend(
+            [
+                "",
+                "Before running plan, define these variables in "
+                f"{result.environment_file}: {', '.join(result.unseeded_variables)}",
+            ]
+        )
     return "\n".join(lines)
 
 

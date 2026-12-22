@@ -301,6 +301,12 @@ catalog:
   `SANDBOXSPEC_LOCAL_DESTINATION` = exact `host:port`) drive `local-llm`, local
   OpenCode baseURL validation, S11 hosted-target rejection and plan/receipt
   hashes.
+- Scaffolding defaults to `inference.local.endpoint: "${LLM_ENDPOINT}"` and
+  seeds `env.LLM_ENDPOINT: http://127.0.0.1:11434/v1` in the generated project
+  sbxenv layer. `--llm-endpoint` accepts a literal URL or `${NAME}` reference;
+  literals and non-default references are not seeded, and unseeded references
+  are reported after creation. Hosted mode without `--llm-endpoint` writes no
+  local block and no env seed.
 - Variable interpolation contract: `${NAME}` only (`^[A-Z][A-Z0-9_]*$`),
   single-pass, no expressions/nesting/defaults; sources are the ordered project
   `sbxenv` `env:` layers (later wins; reserved built-in names rejected in env;

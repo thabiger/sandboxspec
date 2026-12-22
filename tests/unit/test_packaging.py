@@ -94,7 +94,8 @@ def test_config_init_seeds_platform_only(repo_root: Path, tmp_path: Path) -> Non
     created = scaffold_project(project_dir, catalog_root=repo_root)
     loaded = repository(repo_root).project(None, project_root=project_dir)
     assert loaded.inference.local is not None
-    endpoint = loaded.inference.local.endpoint
+    assert loaded.inference.local.endpoint == scaffold_domain.DEFAULT_LLM_ENDPOINT_TEMPLATE
+    endpoint = scaffold_domain.DEFAULT_LOCAL_ENDPOINT
     composed = compose_opencode_config(
         repo_root,
         loaded.opencode.files,
@@ -103,10 +104,7 @@ def test_config_init_seeds_platform_only(repo_root: Path, tmp_path: Path) -> Non
         project_root=project_dir,
         variables={variables.LOCAL_ENDPOINT_VAR: endpoint},
     )
-    assert (
-        composed["providers"]["local"]["settings"]["baseURL"]
-        == scaffold_domain.DEFAULT_LOCAL_ENDPOINT
-    )
+    assert composed["providers"]["local"]["settings"]["baseURL"] == endpoint
     assert created.manifest.name == "sandbox.yaml"
 
     with pytest.raises(ConflictError, match="already exists"):

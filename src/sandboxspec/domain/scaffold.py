@@ -8,8 +8,8 @@ catalog resolution and file writes live in services and adapters.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sandboxspec.domain import values, variables
@@ -22,6 +22,8 @@ from sandboxspec.domain.project import normalize_inference_endpoint
 
 LOCAL_DEFAULT_PROFILES = ("local-llm", "local-only")
 DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1"
+DEFAULT_LLM_ENDPOINT_VAR = "LLM_ENDPOINT"
+DEFAULT_LLM_ENDPOINT_TEMPLATE = f"${{{DEFAULT_LLM_ENDPOINT_VAR}}}"
 
 _ENDPOINT_WHERE = "project.inference.local.endpoint"
 
@@ -39,6 +41,8 @@ class ScaffoldResult:
     workspace_mount: str = "none"
     inference_mode: str = "local-only"
     local_endpoint: str | None = None
+    # Referenced endpoint variables that init could not seed into the new sbxenv layer.
+    unseeded_variables: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -150,10 +154,12 @@ class StarterEnvironmentRequest:
     Args:
         name: Validated project and sandbox name written into the layer.
         workspace_mount: Mountless default or explicit host workspace contract.
+        environment: Optional sbxenv ``env:`` entries seeded for the project.
     """
 
     name: str
     workspace_mount: WorkspaceMountMode = WorkspaceMountMode.NONE
+    environment: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -257,6 +263,8 @@ def starter_environment(request: StarterEnvironmentRequest) -> dict[str, object]
     }
     if request.workspace_mount is WorkspaceMountMode.HOST:
         data["workspace"] = ".."
+    if request.environment:
+        data["env"] = dict(request.environment)
     return data
 
 
@@ -350,10 +358,38 @@ def _validate_local_endpoint(endpoint: str) -> None:
         normalize_inference_endpoint(endpoint, _ENDPOINT_WHERE)
 
 
+def starter_endpoint_value(local_endpoint: str | None, inference_mode: str) -> str | None:
+    """Return the manifest endpoint value written for a starter project."""
+    if local_endpoint is not None:
+        return local_endpoint
+    if inference_mode == "local-only":
+        return DEFAULT_LLM_ENDPOINT_TEMPLATE
+    return None
+
+
+def starter_environment_variables(
+    local_endpoint: str | None, inference_mode: str
+) -> dict[str, str]:
+    """Return sbxenv ``env:`` entries seeded for the starter endpoint."""
+    if starter_endpoint_value(local_endpoint, inference_mode) == DEFAULT_LLM_ENDPOINT_TEMPLATE:
+        return {DEFAULT_LLM_ENDPOINT_VAR: DEFAULT_LOCAL_ENDPOINT}
+    return {}
+
+
+def unseeded_endpoint_variables(local_endpoint: str | None, inference_mode: str) -> tuple[str, ...]:
+    """Return referenced endpoint variables that init did not seed."""
+    endpoint = starter_endpoint_value(local_endpoint, inference_mode)
+    if endpoint is None or "${" not in endpoint:
+        return ()
+    seeded = starter_environment_variables(local_endpoint, inference_mode)
+    names = variables.validate_template(endpoint, _ENDPOINT_WHERE)
+    return tuple(name for name in names if name not in seeded)
+
+
 def _local_inference_block(
     local_endpoint: str | None,
 ) -> tuple[dict[str, object], list[str]]:
-    endpoint = local_endpoint if local_endpoint is not None else DEFAULT_LOCAL_ENDPOINT
+    endpoint = local_endpoint if local_endpoint is not None else DEFAULT_LLM_ENDPOINT_TEMPLATE
     _validate_local_endpoint(endpoint)
     block: dict[str, object] = {
         "mode": "local-only",
@@ -382,7 +418,7 @@ def build_inference_block(
     """Build the manifest inference block and ordered OpenCode file references."""
     validate_inference_mode(inference_mode)
     if inference_mode == "hosted" and "local-llm" in profiles and local_endpoint is None:
-        raise ConfigError("profile 'local-llm' requires --endpoint in hosted mode")
+        raise ConfigError("profile 'local-llm' requires --llm-endpoint in hosted mode")
     if inference_mode == "local-only":
         return _local_inference_block(local_endpoint)
     return _hosted_inference_block(local_endpoint)

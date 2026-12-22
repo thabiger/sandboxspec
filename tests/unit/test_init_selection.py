@@ -15,6 +15,7 @@ from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import Cancelled, ConfigError, ConflictError
 from sandboxspec.domain.operations import WorkspaceMountMode
 from sandboxspec.domain.scaffold import (
+    DEFAULT_LLM_ENDPOINT_TEMPLATE,
     DEFAULT_LOCAL_ENDPOINT,
     InitSelection,
     ScaffoldResult,
@@ -779,7 +780,7 @@ def test_init_parser_defaults_and_append_flags() -> None:
         "profile": [],
         "without_profile": [],
         "inference": "local",
-        "endpoint": None,
+        "llm_endpoint": None,
         "list_templates": False,
         "list_profiles": False,
         "interactive": False,
@@ -804,7 +805,7 @@ def test_init_parser_defaults_and_append_flags() -> None:
             "local-llm",
             "--inference",
             "hosted",
-            "--endpoint",
+            "--llm-endpoint",
             "http://127.0.0.1:8080/v1",
             "--list-templates",
             "--list-profiles",
@@ -872,7 +873,7 @@ def test_init_main_noninteractive_forwards_flags(
                 "vscode",
                 "--inference",
                 "hosted",
-                "--endpoint",
+                "--llm-endpoint",
                 "http://127.0.0.1:8080/v1",
                 "--connection",
                 "managed-server",
@@ -933,7 +934,7 @@ def test_init_main_interactive_forwards_selection_and_requires_tty(
                 "--interactive",
                 "--inference",
                 "hosted",
-                "--endpoint",
+                "--llm-endpoint",
                 "http://127.0.0.1:8080/v1",
             ]
         )
@@ -1013,7 +1014,7 @@ class _RecordingCatalog:
             workspace=SimpleNamespace(mount="none"),
             inference=SimpleNamespace(
                 mode="local-only",
-                local=SimpleNamespace(endpoint=DEFAULT_LOCAL_ENDPOINT),
+                local=SimpleNamespace(endpoint=DEFAULT_LLM_ENDPOINT_TEMPLATE),
             ),
         )
         self.layer_exists = True
@@ -1191,7 +1192,7 @@ def test_scaffold_project_staged_call_order_and_result(tmp_path: Path) -> None:
         environment_file=files.root / ".sandbox/demo.sbxenv.yaml",
         workspace_mount="none",
         inference_mode="local-only",
-        local_endpoint=DEFAULT_LOCAL_ENDPOINT,
+        local_endpoint=DEFAULT_LLM_ENDPOINT_TEMPLATE,
     )
     written_args, written_kwargs = files.written[0]
     assert written_args == (
@@ -1203,6 +1204,7 @@ def test_scaffold_project_staged_call_order_and_result(tmp_path: Path) -> None:
         "schemaVersion": "1",
         "name": "demo",
         "agent": "opencode",
+        "env": {"LLM_ENDPOINT": DEFAULT_LOCAL_ENDPOINT},
     }
     manifest_data = written_kwargs["manifest_data"]
     assert isinstance(manifest_data, dict)
@@ -1349,7 +1351,7 @@ def test_scaffold_project_manifest_validation_precedes_environment_conflict(
                 inference_mode="hosted",
             )
         )
-    assert str(excinfo.value) == "profile 'local-llm' requires --endpoint in hosted mode"
+    assert str(excinfo.value) == "profile 'local-llm' requires --llm-endpoint in hosted mode"
     assert "files.workspace_config_dir" not in events
     assert "files.write_scaffold_files" not in events
 
@@ -1451,7 +1453,7 @@ def test_inference_block_helpers_preserve_local_and_hosted_shapes() -> None:
     assert local_block == {
         "mode": "local-only",
         "allow_hosted_data_transfer": False,
-        "local": {"endpoint": DEFAULT_LOCAL_ENDPOINT, "model_id": None},
+        "local": {"endpoint": DEFAULT_LLM_ENDPOINT_TEMPLATE, "model_id": None},
     }
     assert list(local_block["local"]) == ["endpoint", "model_id"]
     assert local_files == [
@@ -1461,7 +1463,10 @@ def test_inference_block_helpers_preserve_local_and_hosted_shapes() -> None:
     llm_default, _ = scaffold_domain.build_inference_block(
         ["local-llm"], inference_mode="local-only"
     )
-    assert llm_default["local"] == {"endpoint": DEFAULT_LOCAL_ENDPOINT, "model_id": None}
+    assert llm_default["local"] == {
+        "endpoint": DEFAULT_LLM_ENDPOINT_TEMPLATE,
+        "model_id": None,
+    }
     explicit_block, _ = scaffold_domain.build_inference_block(
         ["local-llm"],
         inference_mode="local-only",
@@ -1472,10 +1477,10 @@ def test_inference_block_helpers_preserve_local_and_hosted_shapes() -> None:
         "model_id": None,
     }
     templated_block, _ = scaffold_domain.build_inference_block(
-        [], inference_mode="local-only", local_endpoint="${OLLAMA_ENDPOINT}"
+        [], inference_mode="local-only", local_endpoint="${LLM_ENDPOINT}"
     )
     assert templated_block["local"] == {
-        "endpoint": "${OLLAMA_ENDPOINT}",
+        "endpoint": "${LLM_ENDPOINT}",
         "model_id": None,
     }
     hosted_block, hosted_files = scaffold_domain.build_inference_block(
@@ -1502,7 +1507,7 @@ def test_inference_block_helpers_preserve_validation_errors() -> None:
     assert str(excinfo.value) == "inference mode must be local-only or hosted"
     with pytest.raises(ConfigError) as excinfo:
         scaffold_domain.build_inference_block(["local-llm"], inference_mode="hosted")
-    assert str(excinfo.value) == "profile 'local-llm' requires --endpoint in hosted mode"
+    assert str(excinfo.value) == "profile 'local-llm' requires --llm-endpoint in hosted mode"
     with pytest.raises(ConfigError, match="must be an absolute http"):
         scaffold_domain.build_inference_block(
             [], inference_mode="local-only", local_endpoint="not-a-url"

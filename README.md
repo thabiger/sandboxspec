@@ -52,9 +52,9 @@ sandboxspec host check         # verify mandatory baseline assertions
 Project lifecycle (from the project directory):
 
 ```bash
-sandboxspec init                     # local inference default at http://127.0.0.1:11434/v1
+sandboxspec init                     # local inference via ${LLM_ENDPOINT} seeded in the project sbxenv
 sandboxspec init --inference hosted  # external/hosted provider composition
-sandboxspec init --endpoint '${OLLAMA_ENDPOINT}'  # resolve endpoint from project sbxenv env
+sandboxspec init --llm-endpoint 'http://127.0.0.1:11435/v1'  # literal URL or '${CUSTOM_ENDPOINT}'
 sandboxspec init --list-templates    # show shipped/user/project templates and detection markers
 sandboxspec init --interactive       # arrow-key picker for template, inference, profiles, connection and workspace
 
@@ -77,10 +77,11 @@ Project-owned sandbox configuration lives beside the project source and referenc
 the tool's shipped catalog. The project repository owns `.sandbox/sandbox.yaml`,
 its native environment layer and optional project-local profiles, templates and
 OpenCode fragments. Inference mode and local endpoint are project settings;
-`local-llm` / `local-only` are local defaults, not mandatory locks. Endpoint and
-profile destinations may use strict `${NAME}` references resolved from the
-project `sbxenv` `env:` layers. Legacy `projects/<name>.yaml` compositions remain
-available with `--project` / `PROJECT=`.
+`local-llm` / `local-only` are local defaults, not mandatory locks. Default
+scaffolding writes `${LLM_ENDPOINT}` and seeds `LLM_ENDPOINT` in the project
+sbxenv `env:` layer; endpoint and profile destinations may use strict `${NAME}`
+references resolved from those `env:` layers. Legacy `projects/<name>.yaml`
+compositions remain available with `--project` / `PROJECT=`.
 
 User host overrides and a user catalog overlay live outside the package under
 `~/.config/sandboxspec/` (override with `SANDBOXSPEC_CONFIG`; also XDG-aware).

@@ -174,6 +174,43 @@ def test_domain_scaffold_starter_profiles_and_validation() -> None:
         "agent": "opencode",
         "workspace": "..",
     }
+    assert scaffold_domain.starter_environment(
+        StarterEnvironmentRequest(
+            name="demo",
+            environment={
+                scaffold_domain.DEFAULT_LLM_ENDPOINT_VAR: scaffold_domain.DEFAULT_LOCAL_ENDPOINT
+            },
+        )
+    ) == {
+        "schemaVersion": "1",
+        "name": "demo",
+        "agent": "opencode",
+        "env": {"LLM_ENDPOINT": scaffold_domain.DEFAULT_LOCAL_ENDPOINT},
+    }
+    assert scaffold_domain.starter_environment_variables(None, "local-only") == {
+        scaffold_domain.DEFAULT_LLM_ENDPOINT_VAR: scaffold_domain.DEFAULT_LOCAL_ENDPOINT
+    }
+    assert scaffold_domain.starter_environment_variables(None, "hosted") == {}
+    assert scaffold_domain.starter_environment_variables(
+        scaffold_domain.DEFAULT_LLM_ENDPOINT_TEMPLATE, "local-only"
+    ) == {scaffold_domain.DEFAULT_LLM_ENDPOINT_VAR: scaffold_domain.DEFAULT_LOCAL_ENDPOINT}
+    assert (
+        scaffold_domain.starter_environment_variables("http://192.0.2.10:8080/v1", "local-only")
+        == {}
+    )
+    assert scaffold_domain.unseeded_endpoint_variables(None, "local-only") == ()
+    assert scaffold_domain.unseeded_endpoint_variables("${CUSTOM_ENDPOINT}", "local-only") == (
+        "CUSTOM_ENDPOINT",
+    )
+    assert (
+        scaffold_domain.unseeded_endpoint_variables(
+            scaffold_domain.DEFAULT_LLM_ENDPOINT_TEMPLATE, "local-only"
+        )
+        == ()
+    )
+    assert (
+        scaffold_domain.unseeded_endpoint_variables("http://127.0.0.1:11434/v1", "local-only") == ()
+    )
     with pytest.raises(ConfigError, match="inference mode must be local-only or hosted"):
         scaffold_domain.validate_inference_mode("cloud")
     with pytest.raises(ConfigError, match="connection must be desktop-ssh or managed-server"):
@@ -266,7 +303,10 @@ def test_domain_scaffold_manifest_rules_exact_shape() -> None:
     assert manifest["inference"] == {
         "mode": "local-only",
         "allow_hosted_data_transfer": False,
-        "local": {"endpoint": scaffold_domain.DEFAULT_LOCAL_ENDPOINT, "model_id": None},
+        "local": {
+            "endpoint": scaffold_domain.DEFAULT_LLM_ENDPOINT_TEMPLATE,
+            "model_id": None,
+        },
     }
     assert manifest["secrets"] == {"references": []}
     assert manifest["backup"] == {"sessions": True, "databases": []}
@@ -290,7 +330,7 @@ def test_domain_scaffold_manifest_rules_exact_shape() -> None:
     assert hosted["environment"] == {
         "files": ["catalog:environments/base.sbxenv.yaml", "demo.sbxenv.yaml"]
     }
-    with pytest.raises(ConfigError, match="profile 'local-llm' requires --endpoint"):
+    with pytest.raises(ConfigError, match="profile 'local-llm' requires --llm-endpoint"):
         scaffold_domain.build_inference_block(
             ["local-llm"], inference_mode="hosted", local_endpoint=None
         )
@@ -644,7 +684,7 @@ def test_scaffold_service_starter_manifest(tmp_path: Path) -> None:
         "files": ["catalog:environments/base.sbxenv.yaml", "demo.sbxenv.yaml"]
     }
     assert [call for call in catalog.calls if call[0] == "reference"] == []
-    with pytest.raises(ConfigError, match="requires --endpoint"):
+    with pytest.raises(ConfigError, match="requires --llm-endpoint"):
         service.starter_manifest(
             StarterManifestRequest(
                 name="demo",
@@ -675,6 +715,7 @@ def test_scaffold_service_scaffold_success(tmp_path: Path) -> None:
         "schemaVersion": "1",
         "name": "demo",
         "agent": "opencode",
+        "env": {scaffold_domain.DEFAULT_LLM_ENDPOINT_VAR: scaffold_domain.DEFAULT_LOCAL_ENDPOINT},
     }
     assert fake_files.written[0][3]["template"] == "python"
 
@@ -762,7 +803,7 @@ def test_entrypoint_init_help_and_scaffold_output(
         "--profile",
         "--without-profile",
         "--inference",
-        "--endpoint",
+        "--llm-endpoint",
         "--list-templates",
         "--list-profiles",
         "--interactive",

@@ -805,7 +805,7 @@ def test_scaffold_request_profiles_inference_and_error_order(
         )
     inference_root = tmp_path / "inference"
     inference_root.mkdir()
-    with pytest.raises(ConfigError, match="requires --endpoint"):
+    with pytest.raises(ConfigError, match="requires --llm-endpoint"):
         service.scaffold_project(
             ScaffoldProjectRequest(
                 project_root=inference_root,

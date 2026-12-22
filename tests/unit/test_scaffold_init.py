@@ -10,7 +10,10 @@ import yaml
 
 from sandboxspec import bootstrap, config
 from sandboxspec.domain.errors import Cancelled, ConfigError
-from sandboxspec.domain.scaffold import DEFAULT_LOCAL_ENDPOINT
+from sandboxspec.domain.scaffold import (
+    DEFAULT_LLM_ENDPOINT_TEMPLATE,
+    DEFAULT_LOCAL_ENDPOINT,
+)
 from sandboxspec.entrypoints import tui as entrypoint_tui
 from sandboxspec.entrypoints.cli import ExitCode
 from sandboxspec.entrypoints.cli import main as app_main
@@ -178,8 +181,12 @@ def test_cli_profile_flags_and_default_profiles(
     assert loaded.inference.to_dict() == {
         "mode": "local-only",
         "allow_hosted_data_transfer": False,
-        "local": {"endpoint": DEFAULT_LOCAL_ENDPOINT, "model_id": None},
+        "local": {"endpoint": DEFAULT_LLM_ENDPOINT_TEMPLATE, "model_id": None},
     }
+    env_layer = yaml.safe_load(
+        (project_dir / ".sandbox/flag-project.sbxenv.yaml").read_text(encoding="utf-8")
+    )
+    assert env_layer["env"] == {"LLM_ENDPOINT": DEFAULT_LOCAL_ENDPOINT}
     capsys.readouterr()
 
     other = _project(tmp_path, name="default-profile-project")
@@ -209,16 +216,55 @@ def test_cli_profile_flags_and_default_profiles(
         "local": None,
     }
     assert loaded_hosted.opencode.files == ("catalog:opencode/base.json",)
+    hosted_env = yaml.safe_load(
+        (hosted / ".sandbox/hosted-project.sbxenv.yaml").read_text(encoding="utf-8")
+    )
+    assert "env" not in hosted_env
 
+
+def test_init_endpoint_variable_seeding_and_unseeded_reference(
+    repo_root: Path, tmp_path: Path
+) -> None:
     templated = _project(tmp_path, name="templated-endpoint")
-    scaffold_project(
+    templated_created = scaffold_project(
         templated,
         catalog_root=repo_root,
-        local_endpoint="${OLLAMA_ENDPOINT}",
+        local_endpoint="${LLM_ENDPOINT}",
     )
+    assert templated_created.unseeded_variables == ()
     templated_project = repository(repo_root).project(None, project_root=templated)
     assert templated_project.inference.local is not None
-    assert templated_project.inference.local.endpoint == "${OLLAMA_ENDPOINT}"
+    assert templated_project.inference.local.endpoint == "${LLM_ENDPOINT}"
+    templated_env = yaml.safe_load(
+        (templated / ".sandbox/templated-endpoint.sbxenv.yaml").read_text(encoding="utf-8")
+    )
+    assert templated_env["env"] == {"LLM_ENDPOINT": DEFAULT_LOCAL_ENDPOINT}
+
+    custom = _project(tmp_path, name="custom-endpoint")
+    custom_created = scaffold_project(
+        custom,
+        catalog_root=repo_root,
+        local_endpoint="${CUSTOM_ENDPOINT}",
+    )
+    assert custom_created.unseeded_variables == ("CUSTOM_ENDPOINT",)
+    custom_project = repository(repo_root).project(None, project_root=custom)
+    assert custom_project.inference.local is not None
+    assert custom_project.inference.local.endpoint == "${CUSTOM_ENDPOINT}"
+    custom_env = yaml.safe_load(
+        (custom / ".sandbox/custom-endpoint.sbxenv.yaml").read_text(encoding="utf-8")
+    )
+    assert "env" not in custom_env
+
+
+def test_init_custom_endpoint_variable_prints_define_hint(
+    repo_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _project(tmp_path, name="custom-var-cli")
+    assert init_command.main(["--dir", str(project), "--llm-endpoint", "${CUSTOM_ENDPOINT}"]) == 0
+    output = capsys.readouterr().out
+    assert "  inference: local-only (${CUSTOM_ENDPOINT})" in output
+    assert "Before running plan, define these variables in " in output
+    assert f"{project.resolve() / '.sandbox/custom-var-cli.sbxenv.yaml'}: CUSTOM_ENDPOINT" in output
 
 
 def test_list_commands_include_user_entries_and_create_nothing(

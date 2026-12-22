@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 from sandboxspec import app, cli, config, scaffold
 from sandboxspec.commands import apply as apply_command
@@ -342,7 +343,7 @@ def test_init_list_scaffold_and_failure_contract(
     )
     assert "  template: python" in captured.out
     assert "  profiles: base, os-packages, opencode, vscode, python, local-llm, local-only" in captured.out
-    assert "  inference: local-only (http://127.0.0.1:11434/v1)" in captured.out
+    assert "  inference: local-only (${LLM_ENDPOINT})" in captured.out
     assert "  workspace mount: none" in captured.out
     assert f"  created: {manifest}" in captured.out
     assert f"  created: {resolved / '.sandbox/init-demo.sbxenv.yaml'}" in captured.out
@@ -350,7 +351,11 @@ def test_init_list_scaffold_and_failure_contract(
     assert "  sandboxspec plan       # review the provisioning plan" in captured.out
     assert "  sandboxspec provision  # after reviewing the plan and confirming" in captured.out
     assert manifest.is_file()
-    assert (resolved / ".sandbox/init-demo.sbxenv.yaml").is_file()
+    env_file = resolved / ".sandbox/init-demo.sbxenv.yaml"
+    assert env_file.is_file()
+    assert yaml.safe_load(env_file.read_text(encoding="utf-8"))["env"] == {
+        "LLM_ENDPOINT": "http://127.0.0.1:11434/v1"
+    }
 
     direct_project = tmp_path / "direct-init"
     direct_project.mkdir()

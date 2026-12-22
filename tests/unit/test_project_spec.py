@@ -902,7 +902,7 @@ def test_project_manifest_optional_defaults_host_mount_and_placeholders(
     minimal["workspace"] = {"mount": "host", "git": {"mode": "existing"}}
     minimal["inference"] = {
         "mode": "local-only",
-        "local": {"endpoint": "${OLLAMA_ENDPOINT}"},
+        "local": {"endpoint": "${LLM_ENDPOINT}"},
     }
     project_dir = _project_root(tmp_path, minimal)
 
@@ -911,7 +911,7 @@ def test_project_manifest_optional_defaults_host_mount_and_placeholders(
     assert loaded.workspace.directory == str(project_dir.resolve())
     assert loaded.workspace.git.mode == "existing"
     assert loaded.inference.local is not None
-    assert loaded.inference.local.endpoint == "${OLLAMA_ENDPOINT}"
+    assert loaded.inference.local.endpoint == "${LLM_ENDPOINT}"
     assert loaded.inference.local.model_id is None
     assert loaded.secrets.references == ()
     assert loaded.backup.sessions is True

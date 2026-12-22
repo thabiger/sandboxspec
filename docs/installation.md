@@ -58,13 +58,14 @@ defaults to `~/.local/state/sandboxspec` and can be overridden with
 `SANDBOXSPEC_STATE`.
 
 Local inference is a project setting. `sandboxspec init` defaults to a local
-endpoint at `http://127.0.0.1:11434/v1` (Ollama's OpenAI-compatible API) and
-writes it into `.sandbox/sandbox.yaml`. Override with
-`sandboxspec init --endpoint <url>` or use a project sbxenv variable such as
-`--endpoint '${OLLAMA_ENDPOINT}'` with `OLLAMA_ENDPOINT` defined in the project
-`.sbxenv.yaml` `env:` layer. Inside the guest, `localhost`/`127.0.0.1` is the
-guest loopback, not the macOS host; point the endpoint at an address reachable
-from the guest when Ollama runs on the host.
+endpoint variable: it writes `inference.local.endpoint: "${LLM_ENDPOINT}"` into
+`.sandbox/sandbox.yaml` and seeds `LLM_ENDPOINT: http://127.0.0.1:11434/v1`
+(Ollama's OpenAI-compatible API) in the project `.sandbox/<name>.sbxenv.yaml`
+`env:` layer. Override with `sandboxspec init --llm-endpoint <url-or-${VAR}>`;
+a literal URL is written without seeding env, and a custom `${VAR}` reference
+must be defined in the project sbxenv before `plan`. Inside the guest,
+`localhost`/`127.0.0.1` is the guest loopback, not the macOS host; point the
+endpoint at an address reachable from the guest when Ollama runs on the host.
 
 ## Quick start
 

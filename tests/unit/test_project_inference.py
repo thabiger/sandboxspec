@@ -11,6 +11,7 @@ from sandboxspec.adapters.catalog_repository import workspace_manifest_path
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.scaffold import DEFAULT_LOCAL_ENDPOINT
 from tests.fake_runner import FakeRunner, result
 from tests.support import (
     load_project_context,
@@ -39,7 +40,7 @@ def _scaffolded_project(
     tmp_path: Path,
     *,
     name: str = "var-project",
-    endpoint: str = "${OLLAMA_ENDPOINT}",
+    endpoint: str = "${LLM_ENDPOINT}",
     inference_mode: str = "local-only",
 ) -> Path:
     directory = tmp_path / name
@@ -74,7 +75,7 @@ def _context(repo_root: Path, project_dir: Path, tmp_path: Path):
 def test_project_endpoint_resolved_from_sbxenv_env(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _scaffolded_project(repo_root, tmp_path)
     endpoint = "http://127.0.0.1:11435/v1"
-    _set_env(project_dir, "var-project", {"OLLAMA_ENDPOINT": endpoint})
+    _set_env(project_dir, "var-project", {"LLM_ENDPOINT": endpoint})
 
     context = _context(repo_root, project_dir, tmp_path)
     assert context.local_endpoint == endpoint
@@ -84,29 +85,56 @@ def test_project_endpoint_resolved_from_sbxenv_env(repo_root: Path, tmp_path: Pa
     assert any(rule.destination == "127.0.0.1:11435" for rule in context.composed.allows)
     assert context.security_issues == []
     resolution = context.variable_resolutions["project.inference.local.endpoint"]
-    assert resolution.template == "${OLLAMA_ENDPOINT}"
+    assert resolution.template == "${LLM_ENDPOINT}"
     assert resolution.resolved == endpoint
 
     plan = provision_plan(context)
-    assert "template: ${OLLAMA_ENDPOINT}" in plan.body
+    assert "template: ${LLM_ENDPOINT}" in plan.body
     assert endpoint in plan.body
     assert "Resolved sbxenv variables:" in plan.body
 
 
+def test_default_scaffold_seeds_endpoint_variable_and_plans(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    project_dir = tmp_path / "seeded-var"
+    project_dir.mkdir()
+    (project_dir / "pyproject.toml").write_text(
+        "[project]\nname = 'seeded-var'\n", encoding="utf-8"
+    )
+    created = scaffold_project(project_dir, catalog_root=repo_root)
+    assert created.local_endpoint == "${LLM_ENDPOINT}"
+    assert created.unseeded_variables == ()
+    env_path = project_dir / ".sandbox/seeded-var.sbxenv.yaml"
+    env_data = yaml.safe_load(env_path.read_text(encoding="utf-8"))
+    assert env_data["env"] == {"LLM_ENDPOINT": DEFAULT_LOCAL_ENDPOINT}
+
+    context = _context(repo_root, project_dir, tmp_path)
+    assert context.local_endpoint == DEFAULT_LOCAL_ENDPOINT
+    resolution = context.variable_resolutions["project.inference.local.endpoint"]
+    assert resolution.template == "${LLM_ENDPOINT}"
+    assert resolution.resolved == DEFAULT_LOCAL_ENDPOINT
+    plan = provision_plan(context)
+    assert "template: ${LLM_ENDPOINT}" in plan.body
+    assert DEFAULT_LOCAL_ENDPOINT in plan.body
+
+
 def test_undefined_endpoint_variable_fails_closed(repo_root: Path, tmp_path: Path) -> None:
-    project_dir = _scaffolded_project(repo_root, tmp_path, name="missing-var")
-    with pytest.raises(ConfigError, match="undefined variable: OLLAMA_ENDPOINT"):
+    project_dir = _scaffolded_project(
+        repo_root, tmp_path, name="missing-var", endpoint="${MISSING_ENDPOINT}"
+    )
+    with pytest.raises(ConfigError, match="undefined variable: MISSING_ENDPOINT"):
         _context(repo_root, project_dir, tmp_path)
 
 
 def test_sbxenv_variable_change_changes_plan_and_hashes(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _scaffolded_project(repo_root, tmp_path, name="drift-project")
-    _set_env(project_dir, "drift-project", {"OLLAMA_ENDPOINT": "http://127.0.0.1:11435/v1"})
+    _set_env(project_dir, "drift-project", {"LLM_ENDPOINT": "http://127.0.0.1:11435/v1"})
     first = _context(repo_root, project_dir, tmp_path)
     first_plan = provision_plan(first)
     first_hashes = project_config_hashes(first)
 
-    _set_env(project_dir, "drift-project", {"OLLAMA_ENDPOINT": "http://127.0.0.1:11436/v1"})
+    _set_env(project_dir, "drift-project", {"LLM_ENDPOINT": "http://127.0.0.1:11436/v1"})
     second = _context(repo_root, project_dir, tmp_path)
     second_plan = provision_plan(second)
     second_hashes = project_config_hashes(second)
@@ -141,7 +169,7 @@ def test_profile_destination_variable_resolution_and_invalidation(
     _set_env(
         project_dir,
         "profile-vars",
-        {"OLLAMA_ENDPOINT": "http://127.0.0.1:11434/v1", "EXTRA_HOST": "extra.example.com"},
+        {"LLM_ENDPOINT": "http://127.0.0.1:11434/v1", "EXTRA_HOST": "extra.example.com"},
     )
     context = _context(repo_root, project_dir, tmp_path)
     assert any(rule.destination == "extra.example.com:443" for rule in context.composed.allows)
@@ -155,7 +183,7 @@ def test_profile_destination_variable_resolution_and_invalidation(
     _set_env(
         project_dir,
         "profile-vars",
-        {"OLLAMA_ENDPOINT": "http://127.0.0.1:11434/v1", "EXTRA_HOST": "*"},
+        {"LLM_ENDPOINT": "http://127.0.0.1:11434/v1", "EXTRA_HOST": "*"},
     )
     with pytest.raises(ConfigError, match="wildcard"):
         _context(repo_root, project_dir, tmp_path)
@@ -163,7 +191,7 @@ def test_profile_destination_variable_resolution_and_invalidation(
     _set_env(
         project_dir,
         "profile-vars",
-        {"OLLAMA_ENDPOINT": "http://127.0.0.1:11434/v1", "EXTRA_HOST": "bad host"},
+        {"LLM_ENDPOINT": "http://127.0.0.1:11434/v1", "EXTRA_HOST": "bad host"},
     )
     with pytest.raises(ConfigError, match="whitespace"):
         _context(repo_root, project_dir, tmp_path)
@@ -200,7 +228,7 @@ def test_local_endpoint_supports_hosted_path_but_security_blocks_hosted_target(
     tmp_path: Path,
 ) -> None:
     project_dir = _scaffolded_project(repo_root, tmp_path, name="hosted-target")
-    _set_env(project_dir, "hosted-target", {"OLLAMA_ENDPOINT": "https://api.openai.com/v1"})
+    _set_env(project_dir, "hosted-target", {"LLM_ENDPOINT": "https://api.openai.com/v1"})
     context = _context(repo_root, project_dir, tmp_path)
     assert any(
         issue.code == "S11"
@@ -215,7 +243,7 @@ def test_reserved_env_name_rejected_during_context_load(repo_root: Path, tmp_pat
         project_dir,
         "reserved-var",
         {
-            "OLLAMA_ENDPOINT": "http://127.0.0.1:11434/v1",
+            "LLM_ENDPOINT": "http://127.0.0.1:11434/v1",
             variables.LOCAL_ENDPOINT_VAR: "http://evil.example:1/v1",
         },
     )

@@ -37,6 +37,8 @@ from sandboxspec.domain.scaffold import (
     select_template_match,
     sort_template_matches,
     starter_environment,
+    starter_environment_variables,
+    unseeded_endpoint_variables,
     validate_connection,
     validate_inference_mode,
     validate_profile_selection,
@@ -557,7 +559,13 @@ class ScaffoldProjectService:
             StarterEnvironmentRequest(
                 name=project_name,
                 workspace_mount=request.workspace_mount,
+                environment=starter_environment_variables(
+                    request.local_endpoint, request.inference_mode
+                ),
             )
+        )
+        unseeded_variables = unseeded_endpoint_variables(
+            request.local_endpoint, request.inference_mode
         )
         loaded = self._write_and_load_project(
             root,
@@ -569,7 +577,13 @@ class ScaffoldProjectService:
                 manifest_data=manifest,
             ),
         )
-        return _scaffold_result(root, manifest_path, environment_path, loaded)
+        return _scaffold_result(
+            root,
+            manifest_path,
+            environment_path,
+            loaded,
+            unseeded_variables=unseeded_variables,
+        )
 
 
 def _scaffold_result(
@@ -577,6 +591,8 @@ def _scaffold_result(
     manifest_path: Path,
     environment_path: Path,
     loaded: ProjectSpec,
+    *,
+    unseeded_variables: tuple[str, ...] = (),
 ) -> ScaffoldResult:
     return ScaffoldResult(
         project_root=root,
@@ -590,4 +606,5 @@ def _scaffold_result(
         local_endpoint=(
             loaded.inference.local.endpoint if loaded.inference.local is not None else None
         ),
+        unseeded_variables=unseeded_variables,
     )

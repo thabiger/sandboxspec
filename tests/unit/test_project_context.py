@@ -910,7 +910,7 @@ def _variable_project(repo_root: Path) -> Any:
     assert local is not None
     inference = dataclasses.replace(
         base.inference,
-        local=dataclasses.replace(local, endpoint="${OLLAMA_ENDPOINT}"),
+        local=dataclasses.replace(local, endpoint="${LLM_ENDPOINT}"),
     )
     network = dataclasses.replace(base.network, profiles=("base",))
     return dataclasses.replace(base, template="base", network=network, inference=inference)
@@ -920,7 +920,7 @@ def _env_file(tmp_path: Path, endpoint: str = "http://127.0.0.1:11500/v1") -> li
     file = NativeEnvFile(
         reference="demo.sbxenv.yaml",
         path=tmp_path / "demo.sbxenv.yaml",
-        data={"env": {"OLLAMA_ENDPOINT": endpoint}},
+        data={"env": {"LLM_ENDPOINT": endpoint}},
         sha256="a" * 64,
         warnings=(_warning(),),
     )
@@ -981,12 +981,12 @@ def test_context_service_call_order_local_variables_and_typed_fields(
     assert context.local_endpoint == "http://127.0.0.1:11500/v1"
     assert context.project.inference.local is not None
     assert context.project.inference.local.endpoint == context.local_endpoint
-    assert context.variables["OLLAMA_ENDPOINT"] == "http://127.0.0.1:11500/v1"
+    assert context.variables["LLM_ENDPOINT"] == "http://127.0.0.1:11500/v1"
     assert context.variables["SANDBOXSPEC_LOCAL_ENDPOINT"] == context.local_endpoint
     assert context.variables["SANDBOXSPEC_LOCAL_DESTINATION"] == "127.0.0.1:11500"
     resolution = context.variable_resolutions["project.inference.local.endpoint"]
-    assert resolution.template == "${OLLAMA_ENDPOINT}"
-    assert resolution.names == ("OLLAMA_ENDPOINT",)
+    assert resolution.template == "${LLM_ENDPOINT}"
+    assert resolution.names == ("LLM_ENDPOINT",)
     assert context.files == files
     assert context.warnings == [_warning()]
     assert context.security_issues == []

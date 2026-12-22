@@ -280,7 +280,7 @@ Initialise from the catalog blueprint:
 ```bash
 sandboxspec init --dir /path/to/project [--name NAME] [--template python] [--connection desktop-ssh]
 sandboxspec init --inference local|hosted
-sandboxspec init --endpoint 'http://127.0.0.1:11434/v1'   # or '${OLLAMA_ENDPOINT}'
+sandboxspec init --llm-endpoint 'http://127.0.0.1:11435/v1'   # or '${CUSTOM_ENDPOINT}'
 sandboxspec init --profile git --without-profile vscode
 sandboxspec init --list-templates
 sandboxspec init --list-profiles
@@ -290,14 +290,20 @@ sandboxspec init --interactive
 `init` auto-detects a template from the merged catalog using template `detect`
 metadata (`python`, `golang` and `base` fallback ship by default; user and
 project-local templates can declare their own). Inference defaults to local
-(`inference.mode: local-only`) with local endpoint `http://127.0.0.1:11434/v1`
-and the `local-llm` / `local-only` profiles preselected. Those profiles are
-defaults, not mandatory locks: `--without-profile local-llm` omits the local
-route, while `--without-profile local-only` requires `--inference hosted`.
-`--inference hosted` produces a hosted composition (`allow_hosted_data_transfer:
-true`, OpenCode `base.json` only, no local endpoint required) for external
-providers; add your provider JSON and reviewed network profile afterward.
-`init` never overwrites an existing manifest.
+(`inference.mode: local-only`) with `inference.local.endpoint: "${LLM_ENDPOINT}"`
+and the `local-llm` / `local-only` profiles preselected; the generated project
+sbxenv layer seeds `env.LLM_ENDPOINT: http://127.0.0.1:11434/v1` (Ollama's
+OpenAI-compatible API). Override with `--llm-endpoint <url-or-${VAR}>`: a
+literal URL is written as-is without seeding env, `'${LLM_ENDPOINT}'` keeps the
+default seed, and a custom `'${CUSTOM_VAR}'` reference is written without a
+value and reported so it can be defined in the project sbxenv before `plan`.
+Those profiles are defaults, not mandatory locks: `--without-profile local-llm`
+omits the local route, while `--without-profile local-only` requires
+`--inference hosted`. `--inference hosted` produces a hosted composition
+(`allow_hosted_data_transfer: true`, OpenCode `base.json` only, no local
+endpoint or env seed required) for external providers; add your provider JSON
+and reviewed network profile afterward. `init` never overwrites an existing
+manifest.
 
 `--interactive` is opt-in and requires a TTY: it opens arrow-key pickers
 (`↑`/`↓` or `j`/`k` move, `space` toggles profiles, `enter` confirms, `q`/`esc`
@@ -316,15 +322,18 @@ inference:
   mode: local-only          # local-only | hosted | hosted-go (legacy)
   allow_hosted_data_transfer: false
   local:
-    endpoint: "${OLLAMA_ENDPOINT}"   # literal URL or strict ${NAME}
+    endpoint: "${LLM_ENDPOINT}"   # literal URL or strict ${NAME}
     model_id: null
 ```
 
 ```yaml
 # .sandbox/<name>.sbxenv.yaml
 env:
-  OLLAMA_ENDPOINT: http://127.0.0.1:11434/v1
+  LLM_ENDPOINT: http://127.0.0.1:11434/v1
 ```
+
+Default `init` creates exactly this reference and seed value in the project
+sbxenv layer.
 
 - Variables come only from the project's ordered `sbxenv` `env:` layers (later
   layers override earlier keys; host process environment is never read).

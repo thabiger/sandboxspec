@@ -14,7 +14,10 @@ import yaml
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import ConfigError, ConflictError, RuntimeFailure
-from sandboxspec.domain.scaffold import DEFAULT_LOCAL_ENDPOINT
+from sandboxspec.domain.scaffold import (
+    DEFAULT_LLM_ENDPOINT_TEMPLATE,
+    DEFAULT_LOCAL_ENDPOINT,
+)
 from sandboxspec.services.project_context import project_path, project_source
 from tests.fake_runner import (
     FakeRunner,
@@ -234,10 +237,10 @@ def test_load_context_resolves_project_variables_and_inputs(
     (project_dir / "pyproject.toml").write_text(
         "[project]\nname = 'variable-project'\n", encoding="utf-8"
     )
-    scaffold_project(project_dir, catalog_root=repo_root, local_endpoint="${OLLAMA_ENDPOINT}")
+    scaffold_project(project_dir, catalog_root=repo_root, local_endpoint="${LLM_ENDPOINT}")
     env_path = project_dir / ".sandbox/variable-project.sbxenv.yaml"
     data = yaml.safe_load(env_path.read_text(encoding="utf-8"))
-    data["env"] = {"OLLAMA_ENDPOINT": "http://127.0.0.1:11435/v1"}
+    data["env"] = {"LLM_ENDPOINT": "http://127.0.0.1:11435/v1"}
     env_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     state = StateStore(tmp_path / "state")
@@ -255,7 +258,7 @@ def test_load_context_resolves_project_variables_and_inputs(
     assert context.project.inference.local.endpoint == context.local_endpoint
     assert context.variables[variables.LOCAL_ENDPOINT_VAR] == context.local_endpoint
     resolution = context.variable_resolutions["project.inference.local.endpoint"]
-    assert resolution.template == "${OLLAMA_ENDPOINT}"
+    assert resolution.template == "${LLM_ENDPOINT}"
     assert any(rule.destination == "127.0.0.1:11435" for rule in context.composed.allows)
     assert (
         context.opencode_config["providers"]["local"]["settings"]["baseURL"]
@@ -594,7 +597,8 @@ def test_scaffold_project_writes_manifest_and_environment_then_refuses_overwrite
     )
     assert created.workspace_mount == "none"
     assert created.inference_mode == "local-only"
-    assert created.local_endpoint == DEFAULT_LOCAL_ENDPOINT
+    assert created.local_endpoint == DEFAULT_LLM_ENDPOINT_TEMPLATE
+    assert created.unseeded_variables == ()
     assert created.manifest == project_dir / ".sandbox/sandbox.yaml"
     assert created.environment_file == project_dir / ".sandbox/scaffold-demo.sbxenv.yaml"
     manifest = yaml.safe_load(created.manifest.read_text(encoding="utf-8"))
@@ -607,9 +611,14 @@ def test_scaffold_project_writes_manifest_and_environment_then_refuses_overwrite
         "directory": "/home/agent/workspace/scaffold-demo",
         "git": {"mode": "init", "branch": "main"},
     }
-    assert manifest["inference"]["local"]["endpoint"] == DEFAULT_LOCAL_ENDPOINT
+    assert manifest["inference"]["local"]["endpoint"] == DEFAULT_LLM_ENDPOINT_TEMPLATE
     env_layer = yaml.safe_load(created.environment_file.read_text(encoding="utf-8"))
-    assert env_layer == {"schemaVersion": "1", "name": "scaffold-demo", "agent": "opencode"}
+    assert env_layer == {
+        "schemaVersion": "1",
+        "name": "scaffold-demo",
+        "agent": "opencode",
+        "env": {"LLM_ENDPOINT": DEFAULT_LOCAL_ENDPOINT},
+    }
 
     with pytest.raises(ConflictError, match="workspace is already initialized"):
         scaffold_project(project_dir, catalog_root=repo_root)
@@ -625,7 +634,7 @@ def test_scaffold_project_writes_manifest_and_environment_then_refuses_overwrite
         ({"profiles": ["base"]}, "requires the 'local-only' profile"),
         (
             {"profiles": ["base", "local-only", "local-llm"], "inference_mode": "hosted"},
-            "requires --endpoint",
+            "requires --llm-endpoint",
         ),
     ],
 )
