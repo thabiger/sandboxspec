@@ -10,33 +10,21 @@
     ]
   },
   {
-    "path": "src/sandboxspec/scaffold.py",
-    "file_name": "scaffold.py",
+    "path": "src/sandboxspec/entrypoints/commands/init.py",
+    "file_name": "init.py",
     "functions": [
       {
         "name": "main",
-        "complexity": 13
-      },
-      {
-        "name": "scaffold_project",
-        "complexity": 17
-      },
-      {
-        "name": "starter_profiles",
-        "complexity": 18
-      },
-      {
-        "name": "starter_manifest",
-        "complexity": 22
+        "complexity": 11
       },
       {
         "name": "_interactive_selection",
-        "complexity": 100
+        "complexity": 98
       }
     ]
   },
   {
-    "path": "src/sandboxspec/tui.py",
+    "path": "src/sandboxspec/entrypoints/tui.py",
     "file_name": "tui.py",
     "functions": [
       {
@@ -54,6 +42,16 @@
       {
         "name": "_read_key",
         "complexity": 25
+      }
+    ]
+  },
+  {
+    "path": "src/sandboxspec/services/scaffold_project.py",
+    "file_name": "scaffold_project.py",
+    "functions": [
+      {
+        "name": "ScaffoldProjectService::scaffold_project",
+        "complexity": 17
       }
     ]
   }

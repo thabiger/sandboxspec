@@ -24,6 +24,7 @@ from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_secrets import SbxSecretGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.adapters.workspace_files import WorkspaceFiles
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import AppError
 from sandboxspec.domain.secrets import redact_text
@@ -53,6 +54,10 @@ from sandboxspec.services.remove_project import (
 from sandboxspec.services.restore_project import (
     RestoreProjectPorts,
     RestoreProjectService,
+)
+from sandboxspec.services.scaffold_project import (
+    ScaffoldProjectPorts,
+    ScaffoldProjectService,
 )
 from sandboxspec.services.verify_project import VerificationPorts, VerifyProjectService
 
@@ -408,4 +413,22 @@ def build_restore_project_service(
             runner_factory=resolved_factory,
             commissioning_ports_for=build_project_commissioning_ports,
         )
+    )
+
+
+def build_workspace_files() -> WorkspaceFiles:
+    """Create the workspace file adapter for project paths and scaffold I/O."""
+    return WorkspaceFiles()
+
+
+def build_scaffold_project_service(
+    catalog_root: str | Path | None = None,
+) -> ScaffoldProjectService:
+    """Build the project scaffold use case from explicit or active settings."""
+    settings = config.current_settings()
+    root = Path(catalog_root) if catalog_root is not None else settings.catalog_root()
+    repository = CatalogRepository(root, settings=settings)
+    return ScaffoldProjectService(
+        ScaffoldProjectPorts(catalog=repository, files=build_workspace_files()),
+        catalog_root=root,
     )

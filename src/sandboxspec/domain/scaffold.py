@@ -1,0 +1,323 @@
+"""Pure scaffold rules: detection models, starter profiles and manifest shape.
+
+Safety note: these rules validate project names, profile selections, inference
+endpoints and the reviewed project-owned manifest shape without performing I/O;
+catalog resolution and file writes live in services and adapters.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from sandboxspec.domain import values, variables
+from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.project import normalize_inference_endpoint
+
+LOCAL_DEFAULT_PROFILES = ("local-llm", "local-only")
+DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:11434/v1"
+
+_ENDPOINT_WHERE = "project.inference.local.endpoint"
+
+
+@dataclass(frozen=True)
+class ScaffoldResult:
+    """Files created by project-owned sandbox scaffolding."""
+
+    project_root: Path
+    project_name: str
+    template: str
+    profiles: tuple[str, ...]
+    manifest: Path
+    environment_file: Path
+    workspace_mount: str = "none"
+    inference_mode: str = "local-only"
+    local_endpoint: str | None = None
+
+
+@dataclass(frozen=True)
+class TemplateMatch:
+    """A template whose detection patterns matched the project."""
+
+    name: str
+    source: str
+    priority: int
+    matched: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class InitSelection:
+    """Selections gathered by the interactive init helper."""
+
+    template: str
+    profiles: tuple[str, ...]
+    connection: str
+    host_workspace: bool
+    inference_mode: str = "local-only"
+
+
+@dataclass(frozen=True)
+class TemplateListingRow:
+    """One formatted template listing row without presentation text."""
+
+    name: str
+    source: str
+    replaces: str | None
+    description: str = ""
+    detect_text: str = ""
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class ProfileListingRow:
+    """One formatted profile listing row without presentation text."""
+
+    name: str
+    source: str
+    replaces: str | None
+    description: str = ""
+    error: str | None = None
+    default_for_local_inference: bool = False
+
+
+def derive_project_name(directory: str | Path) -> str:
+    """Derive a valid project name from a directory name."""
+    raw = Path(directory).resolve().name.lower()
+    name = re.sub(r"[^a-z0-9-]+", "-", raw)
+    name = re.sub(r"-{2,}", "-", name).strip("-")
+    if not name:
+        raise ConfigError("cannot derive a project name from this directory; pass --name")
+    try:
+        return values.validate_project_name(name[:48].strip("-"))
+    except ConfigError as exc:
+        raise ConfigError(f"cannot derive a valid project name from {raw!r}; pass --name") from exc
+
+
+def sort_template_matches(matches: Sequence[TemplateMatch]) -> list[TemplateMatch]:
+    """Return template matches sorted by descending priority then template name."""
+    return sorted(matches, key=lambda item: (-item.priority, item.name))
+
+
+def top_template_matches(matches: Sequence[TemplateMatch]) -> list[TemplateMatch]:
+    """Return the template matches sharing the highest priority."""
+    if not matches:
+        return []
+    top_priority = matches[0].priority
+    return [item for item in matches if item.priority == top_priority]
+
+
+def describe_template_matches(matches: Sequence[TemplateMatch]) -> str:
+    """Return the comma-separated matched template names and patterns summary."""
+    return ", ".join(f"{item.name} ({', '.join(item.matched)})" for item in matches)
+
+
+def select_template_match(matches: Sequence[TemplateMatch]) -> str:
+    """Return the unique highest-priority template name or raise on a tie."""
+    top = top_template_matches(matches)
+    if len(top) == 1:
+        return top[0].name
+    described = describe_template_matches(top)
+    raise ConfigError(
+        f"multiple templates match this project: {described}; pass --template NAME or "
+        "use --interactive"
+    )
+
+
+def validate_connection(connection: str) -> str:
+    """Validate the OpenCode connection strategy selected for init."""
+    if connection not in {"desktop-ssh", "managed-server"}:
+        raise ConfigError("connection must be desktop-ssh or managed-server")
+    return connection
+
+
+def validate_inference_mode(inference_mode: str) -> str:
+    """Validate the inference composition mode selected for init."""
+    if inference_mode not in {"local-only", "hosted"}:
+        raise ConfigError("inference mode must be local-only or hosted")
+    return inference_mode
+
+
+def starter_environment(name: str, *, host_workspace: bool = False) -> dict[str, object]:
+    """Return the schema-1 native environment layer data for a scaffolded project."""
+    data: dict[str, object] = {"schemaVersion": "1", "name": name, "agent": "opencode"}
+    if host_workspace:
+        data["workspace"] = ".."
+    return data
+
+
+def _apply_excluded_profiles(
+    profiles: list[str],
+    excluded_profiles: Sequence[str],
+    template_name: str,
+) -> list[str]:
+    result = list(profiles)
+    for name in excluded_profiles:
+        if name not in result and name not in LOCAL_DEFAULT_PROFILES:
+            raise ConfigError(f"profile {name!r} is not recommended by template {template_name!r}")
+        result = [item for item in result if item != name]
+    return result
+
+
+def _apply_extra_profiles(profiles: list[str], extra_profiles: Sequence[str]) -> list[str]:
+    result = list(profiles)
+    for name in extra_profiles:
+        if name not in result:
+            result.append(name)
+    return result
+
+
+def _apply_local_defaults(profiles: list[str], excluded: set[str]) -> list[str]:
+    result = list(profiles)
+    for name in LOCAL_DEFAULT_PROFILES:
+        if name not in excluded and name not in result:
+            result.append(name)
+    return result
+
+
+def _require_local_only_profile(profiles: Sequence[str], inference_mode: str) -> None:
+    if inference_mode == "local-only" and "local-only" not in profiles:
+        raise ConfigError(
+            "local-only inference requires the 'local-only' profile; "
+            "use --inference hosted for external providers"
+        )
+
+
+def derive_starter_profiles(
+    recommended_profiles: Sequence[str],
+    *,
+    template_name: str,
+    extra_profiles: Sequence[str] = (),
+    excluded_profiles: Sequence[str] = (),
+    inference_mode: str = "local-only",
+) -> list[str]:
+    """Build the reviewed starter profile set for a template and inference mode."""
+    validate_inference_mode(inference_mode)
+    excluded = set(excluded_profiles)
+    profiles = _apply_excluded_profiles(
+        list(recommended_profiles), excluded_profiles, template_name
+    )
+    profiles = _apply_extra_profiles(profiles, extra_profiles)
+    if inference_mode == "local-only":
+        profiles = _apply_local_defaults(profiles, excluded)
+    _require_local_only_profile(profiles, inference_mode)
+    return profiles
+
+
+def validate_profile_selection(
+    profiles: Sequence[str],
+    *,
+    inference_mode: str = "local-only",
+) -> list[str]:
+    """Validate and deduplicate an explicit starter profile selection."""
+    validate_inference_mode(inference_mode)
+    ordered = list(dict.fromkeys(profiles))
+    if not ordered:
+        raise ConfigError("starter profile selection may not be empty")
+    _require_local_only_profile(ordered, inference_mode)
+    return ordered
+
+
+def _validate_local_endpoint(endpoint: str) -> None:
+    if "${" in endpoint:
+        variables.validate_template(endpoint, _ENDPOINT_WHERE)
+    else:
+        normalize_inference_endpoint(endpoint, _ENDPOINT_WHERE)
+
+
+def build_inference_block(
+    profiles: Sequence[str],
+    *,
+    inference_mode: str = "local-only",
+    local_endpoint: str | None = None,
+) -> tuple[dict[str, object], list[str]]:
+    """Build the manifest inference block and ordered OpenCode file references."""
+    validate_inference_mode(inference_mode)
+    if inference_mode == "hosted" and "local-llm" in profiles and local_endpoint is None:
+        raise ConfigError("profile 'local-llm' requires --endpoint in hosted mode")
+    if inference_mode == "local-only":
+        endpoint = local_endpoint if local_endpoint is not None else DEFAULT_LOCAL_ENDPOINT
+        _validate_local_endpoint(endpoint)
+        block: dict[str, object] = {
+            "mode": "local-only",
+            "allow_hosted_data_transfer": False,
+            "local": {"endpoint": endpoint, "model_id": None},
+        }
+        return block, ["catalog:opencode/base.json", "catalog:opencode/local.json"]
+    block = {"mode": "hosted", "allow_hosted_data_transfer": True}
+    if local_endpoint is not None:
+        _validate_local_endpoint(local_endpoint)
+        block["local"] = {"endpoint": local_endpoint, "model_id": None}
+    return block, ["catalog:opencode/base.json"]
+
+
+def build_workspace_block(*, name: str, host_workspace: bool = False) -> dict[str, object]:
+    """Build the manifest workspace block for host or mountless layout."""
+    if host_workspace:
+        return {"mount": "host", "git": {"mode": "existing"}}
+    return {
+        "directory": f"/home/agent/workspace/{name}",
+        "git": {"mode": "init", "branch": "main"},
+    }
+
+
+def build_environment_files(
+    *,
+    name: str,
+    template: str,
+    template_layer_exists: bool = False,
+) -> list[str]:
+    """Build ordered environment layer references for a scaffolded project."""
+    files = ["catalog:environments/base.sbxenv.yaml"]
+    if template != "base" and template_layer_exists:
+        files.append(f"catalog:environments/{template}.sbxenv.yaml")
+    files.append(f"{name}.sbxenv.yaml")
+    return files
+
+
+def build_starter_manifest(
+    *,
+    name: str,
+    template: str,
+    profiles: Sequence[str],
+    connection: str = "desktop-ssh",
+    host_workspace: bool = False,
+    inference_mode: str = "local-only",
+    local_endpoint: str | None = None,
+    template_layer_exists: bool = False,
+) -> dict[str, object]:
+    """Build the project-owned composition manifest for a starter."""
+    validate_connection(connection)
+    validate_inference_mode(inference_mode)
+    inference_block, opencode_files = build_inference_block(
+        profiles,
+        inference_mode=inference_mode,
+        local_endpoint=local_endpoint,
+    )
+    return {
+        "schema_version": 1,
+        "name": name,
+        "environment": {
+            "files": build_environment_files(
+                name=name,
+                template=template,
+                template_layer_exists=template_layer_exists,
+            )
+        },
+        "template": template,
+        "network": {
+            "profiles": list(profiles),
+            "additional_profiles": [],
+            "allow": [],
+            "deny": [],
+        },
+        "workspace": build_workspace_block(name=name, host_workspace=host_workspace),
+        "opencode": {
+            "files": opencode_files,
+            "connection": connection,
+        },
+        "inference": inference_block,
+        "secrets": {"references": []},
+        "backup": {"sessions": True, "databases": []},
+    }

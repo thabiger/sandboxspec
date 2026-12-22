@@ -14,7 +14,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, override, runtime_checkable
 
-from sandboxspec.domain.catalog import PlatformSpec, ProfileSpec, SecretCatalog
+from sandboxspec.domain.catalog import (
+    CatalogEntry,
+    PlatformSpec,
+    ProfileSpec,
+    SecretCatalog,
+    TemplateSpec,
+)
 from sandboxspec.domain.environment import GuardrailFinding, NativeEnvFile, SandboxInfo
 from sandboxspec.domain.network import NativeRule, PolicyCheck, PolicyOperation
 from sandboxspec.domain.project import (
@@ -33,6 +39,84 @@ from sandboxspec.domain.templates import (
 )
 
 Clock = Callable[[], datetime]
+
+
+@runtime_checkable
+class WorkspaceFilesGateway(Protocol):
+    """Project path resolution, detection glob matching and scaffold file writes."""
+
+    def resolve_project_root(self, directory: str | Path) -> Path:
+        """Resolve a project directory argument to an absolute path."""
+
+    def is_directory(self, path: str | Path) -> bool:
+        """Return whether a path is an existing directory."""
+
+    def is_unsafe_host_workspace_root(self, root: str | Path) -> bool:
+        """Return whether a host workspace root mounts filesystem root or home."""
+
+    def path_exists(self, path: str | Path) -> bool:
+        """Return whether a filesystem path exists."""
+
+    def workspace_config_dir(self, project_root: str | Path) -> Path:
+        """Return the project-owned sandbox configuration directory."""
+
+    def workspace_manifest_path(self, project_root: str | Path) -> Path:
+        """Return the project-owned workspace manifest path."""
+
+    def match_patterns(self, project_root: str | Path, patterns: Sequence[str]) -> tuple[str, ...]:
+        """Return detection patterns matched by files under the project root."""
+
+    def write_scaffold_files(
+        self,
+        config_dir: str | Path,
+        manifest_path: str | Path,
+        environment_path: str | Path,
+        *,
+        environment_data: Mapping[str, object],
+        manifest_data: Mapping[str, object],
+    ) -> builtins.list[Path]:
+        """Write reviewed scaffold documents exclusively and return created paths."""
+
+    def remove_created(self, paths: Sequence[str | Path]) -> None:
+        """Remove previously created scaffold files in reverse order."""
+
+
+@runtime_checkable
+class ScaffoldCatalog(Protocol):
+    """Catalog lookup, reference resolution and project validation for scaffolding."""
+
+    def list_named(
+        self, kind: str, project_root: str | Path | None = None
+    ) -> builtins.list[CatalogEntry]:
+        """List effective named templates or profiles with layer provenance."""
+
+    def template(self, reference: str, project_root: str | Path | None = None) -> TemplateSpec:
+        """Load and validate a template by name for an optional project root."""
+
+    def profile(self, reference: str, project_root: str | Path | None = None) -> ProfileSpec:
+        """Load and validate a profile by name for an optional project root."""
+
+    def resolve_named_config(
+        self,
+        kind: str,
+        name: str,
+        *,
+        project_root: str | Path | None = None,
+    ) -> Path:
+        """Resolve a named template or profile from catalog or project config."""
+
+    def catalog_reference_exists(
+        self,
+        relative: str,
+        *,
+        allowed_suffixes: tuple[str, ...] | None = None,
+    ) -> bool:
+        """Return whether a catalog-relative reference exists in catalog layers."""
+
+    def project(
+        self, name: str | None = None, project_root: str | Path | None = None
+    ) -> ProjectSpec:
+        """Load and validate a legacy or project-owned project composition."""
 
 
 @runtime_checkable

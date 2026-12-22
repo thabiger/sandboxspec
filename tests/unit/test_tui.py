@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import pytest
 
 from sandboxspec import tui
+from sandboxspec.entrypoints import tui as entrypoint_tui
 from sandboxspec.errors import Cancelled
 
 
@@ -18,7 +19,7 @@ def _keys(values: list[str]):
 
 
 def _patch_session(monkeypatch, values: list[str]) -> None:
-    monkeypatch.setattr(tui, "_raw_session", lambda: _keys(values))
+    monkeypatch.setattr(entrypoint_tui, "_raw_session", lambda: _keys(values))
 
 
 def test_select_one_navigates_wraps_and_returns_value(monkeypatch, capsys) -> None:

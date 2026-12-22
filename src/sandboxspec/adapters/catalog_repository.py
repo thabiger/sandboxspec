@@ -707,6 +707,11 @@ class CatalogRepository:
         self._repo_root = Path(repo_root)
         self._settings = settings
 
+    @property
+    def repo_root(self) -> Path:
+        """Return the catalog root bound to this repository."""
+        return self._repo_root
+
     def _catalog_layers(
         self,
         *,

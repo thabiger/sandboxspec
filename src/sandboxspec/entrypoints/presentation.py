@@ -25,6 +25,11 @@ from sandboxspec.domain.network import (
 )
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec, Receipt
+from sandboxspec.domain.scaffold import (
+    ProfileListingRow,
+    ScaffoldResult,
+    TemplateListingRow,
+)
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.security import SecurityIssue
 from sandboxspec.domain.settings import SettingChange
@@ -71,6 +76,76 @@ class HostApplyResultView(Protocol):
 
 def _display_argv(argv: Sequence[str]) -> str:
     return redact_text(shlex.join(list(argv)))
+
+
+def format_scaffold(result: ScaffoldResult) -> str:
+    """Render the created scaffold files and next steps."""
+    lines = [
+        f"Initialized project-owned sandbox config for {result.project_name} in "
+        f"{result.project_root}",
+        f"  template: {result.template}",
+        "  profiles: " + ", ".join(result.profiles),
+        f"  inference: {result.inference_mode}"
+        + (f" ({result.local_endpoint})" if result.local_endpoint else ""),
+        f"  workspace mount: {result.workspace_mount}",
+        f"  created: {result.manifest}",
+        f"  created: {result.environment_file}",
+        "",
+        "Next steps from the project directory:",
+        "  sandboxspec plan       # review the provisioning plan",
+        "  sandboxspec provision  # after reviewing the plan and confirming",
+    ]
+    return "\n".join(lines)
+
+
+def format_template_list(rows: Sequence[TemplateListingRow]) -> str:
+    """Render template listing rows with provenance and detection metadata."""
+    lines = ["Templates:"]
+    if not rows:
+        lines.append("  (none)")
+        return "\n".join(lines)
+    for row in rows:
+        prefix = f"  {row.name:<12} [{row.source}]"
+        if row.replaces:
+            prefix += f" (replaces {row.replaces})"
+        if row.error is not None:
+            lines.append(f"{prefix} [invalid: {row.error}]")
+            continue
+        text = prefix
+        if row.description:
+            text += f"  {row.description}"
+        text += row.detect_text
+        lines.append(text)
+    return "\n".join(lines)
+
+
+def format_template_list_rows(rows: Sequence[TemplateListingRow]) -> str:
+    """Render template listing rows with provenance and detection metadata."""
+    return format_template_list(rows)
+
+
+def format_profile_list(rows: Sequence[ProfileListingRow]) -> str:
+    """Render profile listing rows with provenance and descriptions."""
+    lines = ["Profiles:"]
+    if not rows:
+        lines.append("  (none)")
+        return "\n".join(lines)
+    for row in rows:
+        prefix = f"  {row.name:<12} [{row.source}]"
+        if row.replaces:
+            prefix += f" (replaces {row.replaces})"
+        if row.default_for_local_inference:
+            prefix += " (default for local inference)"
+        if row.error is not None:
+            lines.append(f"{prefix} [invalid: {row.error}]")
+            continue
+        lines.append(f"{prefix}  {row.description}".rstrip())
+    return "\n".join(lines)
+
+
+def format_profile_list_rows(rows: Sequence[ProfileListingRow]) -> str:
+    """Render profile listing rows with provenance and descriptions."""
+    return format_profile_list(rows)
 
 
 def format_setting_plan(changes: Sequence[SettingChange]) -> str:
