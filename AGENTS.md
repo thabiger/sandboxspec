@@ -17,7 +17,8 @@ Read in this order:
 2. `docs/architecture.md`
 3. `docs/configuration.md`, `docs/contracts.md`
 4. `src/sandboxspec/data/config/platform.yaml`, `src/sandboxspec/data/projects/demo-api.yaml`
-5. `src/sandboxspec/plan.py`, `src/sandboxspec/project.py`, `src/sandboxspec/settings.py`, `src/sandboxspec/runner.py`
+5. `src/sandboxspec/bootstrap.py`, `src/sandboxspec/domain/network.py`,
+   `src/sandboxspec/services/project_context.py`, `src/sandboxspec/adapters/native_runner.py`
 
 ## Non-negotiable engineering rules
 
@@ -41,9 +42,9 @@ Read in this order:
    argv execution, path safety, secret redaction and project policy convergence)
    are never waived.
 6. **Native state is authoritative.** Receipts record intent and ownership only.
-7. **Reviewed plans use `src/sandboxspec/plan.py`.** Do not invent a new ad-hoc plan hash.
+7. **Reviewed plans use `src/sandboxspec/domain/plan.py`.** Do not invent a new ad-hoc plan hash.
 8. **Commands are thin.** Behavior belongs in `src/sandboxspec/`; command modules
-   under `src/sandboxspec/commands/` parse arguments, print reviewed plans, confirm
+   under `src/sandboxspec/entrypoints/commands/` parse arguments, print reviewed plans, confirm
    and map errors to exit codes.
 9. **Tests are required for failure modes.** Add a regression test for every new
    native behavior or live compatibility bug.
@@ -184,29 +185,37 @@ Before committing:
 
 ## Current module boundaries
 
+The package uses layered architecture with explicit ports. Import direction is
+`domain/` ← `services/` ← `adapters/` and `entrypoints/`; `bootstrap.py` is the
+composition root that wires adapters to services from one `config.py` settings
+snapshot. `domain/` is pure rules and models, `services/ports.py` owns
+domain-language `Protocol` ports, `services/` holds use cases, `adapters/`
+implements ports through native processes/files/state, and `entrypoints/` stays
+thin (parse, invoke one use case, format and map errors).
+
 Use these boundaries when placing new code:
 
-- `src/sandboxspec/config.py` — safe loading, owned-schema validation and catalog/project resolution.
-- `src/sandboxspec/variables.py` — strict `${NAME}` interpolation from project `sbxenv` env values.
-- `src/sandboxspec/scaffold.py` — project-owned `.sandbox` scaffolding from the catalog blueprint.
-- `src/sandboxspec/tui.py` — interactive terminal pickers for CLI selections.
-- `src/sandboxspec/guardrails.py` — enforced/warn mode findings and warning formatting.
-- `src/sandboxspec/plan.py` — reviewed plans and digests.
-- `src/sandboxspec/project.py` — project context, plans, provisioning, reconciliation, receipts.
-- `src/sandboxspec/verify.py` — read-only verification report.
-- `src/sandboxspec/settings.py` — native setting metadata/plan/apply.
-- `src/sandboxspec/policy.py` — network composition, native rules, ownership, drift.
-- `src/sandboxspec/environment.py` — native environment files and sandbox lifecycle.
-- `src/sandboxspec/security.py` — independent invariants.
-- `src/sandboxspec/guest.py` — guest templates/probe/bootstrap.
-- `src/sandboxspec/opencode.py` — native OpenCode JSON and sessions.
-- `src/sandboxspec/recovery.py` — backup/archive/manifest helpers.
-- `src/sandboxspec/state.py` — state, locks, receipts, evidence, journal, backup index.
-- `src/sandboxspec/runner.py` — trusted argv execution and redaction.
-- `src/sandboxspec/cli.py` — shared CLI plumbing and catalog/user-config paths.
-- `src/sandboxspec/app.py` — `sandboxspec` command dispatcher; `cli.py` — shared CLI plumbing.
-- `src/sandboxspec/commands/` — thin CLI command modules and confirmation.
+- `src/sandboxspec/config.py` — immutable `AppSettings` snapshot, settings scope and UTC helpers.
+- `src/sandboxspec/bootstrap.py` — composition root; builds adapters, ports, services and the per-invocation `App`.
+- `src/sandboxspec/domain/` — pure models and rules: errors, catalog, values, variables,
+  guardrails, plans, project specs, settings metadata, network policy, environment, templates,
+  OpenCode matching, verification, backups, secrets and security invariants.
+- `src/sandboxspec/services/ports.py` — `Protocol` ports and clock alias in domain language.
+- `src/sandboxspec/services/` — use cases: project context/commissioning/plan/provision/reconcile/
+  verify/connect/backup/restore/remove, policy reconciliation, host baseline, capability discovery,
+  user config, scaffold, guest bootstrap and receipts.
+- `src/sandboxspec/adapters/` — port implementations: native argv runner, `sbx` gateways, catalog
+  repository, config hashing, state and archive stores, OpenCode store, workspace files, capability
+  probe, disk space and SSH config.
+- `src/sandboxspec/entrypoints/cli.py` — CLI entry point, dispatch, settings scope and error mapping.
+- `src/sandboxspec/entrypoints/commands/` — thin CLI command modules and confirmation.
+- `src/sandboxspec/entrypoints/presentation.py` — plan/report rendering and redacted display.
+- `src/sandboxspec/entrypoints/tui.py` — interactive terminal pickers for CLI selections.
 - `src/sandboxspec/data/` — packaged catalog and legacy example projects.
 
+Minimal CLI-contract compatibility facades (`app.py`, `cli.py`, `scaffold.py`,
+`errors.py`, `runner.py`, `commands/*`) exist only for `tests/contracts`
+imports. Target code must not import them; import the target modules directly.
+
 Do not reintroduce private cross-command imports such as `provision._helper`; move
-shared behavior into `src/sandboxspec/`.
+shared behavior into `src/sandboxspec/services/` or `bootstrap.py`.

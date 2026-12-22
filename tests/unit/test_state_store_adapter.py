@@ -16,13 +16,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from sandboxspec import bootstrap, config, project, state
+from sandboxspec import bootstrap, config
 from sandboxspec.adapters import state_store
 from sandboxspec.adapters.state_store import BackupIndex, StateStore
 from sandboxspec.domain.errors import ConfigError, RuntimeFailure
-from sandboxspec.domain.project import BackupIndexEntry, Receipt
+from sandboxspec.domain.project import (
+    BackupIndexEntry,
+    Receipt,
+    receipt_owned_rule_ids,
+    receipt_sandbox_id,
+)
 from sandboxspec.services import ports
 from tests.fake_runner import FakeRunner, result
+from tests.support import load_project_context
 
 FIXED_MOMENT = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
 FIXED_TIMESTAMP = "2031-02-03T04:05:06Z"
@@ -359,7 +365,7 @@ def test_backup_index_prune_keeps_newest_and_preserves_behavior(tmp_path: Path) 
     assert leftover.is_dir()
 
 
-def test_state_shim_exports_and_active_settings_defaults(
+def test_state_adapter_exports_and_active_settings_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name in (
@@ -378,32 +384,34 @@ def test_state_shim_exports_and_active_settings_defaults(
         "BACKUP_ID_RE",
         "RECEIPT_SCHEMA",
     ):
-        assert hasattr(state, name)
-    assert state.RECEIPT_SCHEMA == 1
-    assert issubclass(state.StateStore, state_store.StateStore)
+        assert hasattr(state_store, name)
+    assert state_store.RECEIPT_SCHEMA == 1
+    assert state_store.BACKUP_ID_RE.fullmatch("demo-api-20310203t040506z")
+    assert not (Path(__file__).resolve().parents[2] / "src" / "sandboxspec" / "state.py").exists()
 
     settings = dataclasses.replace(
         config.AppSettings.from_environ({"SANDBOXSPEC_STATE": str(tmp_path / "state")}),
         clock=_fixed_clock,
     )
     with bootstrap.settings_scope(settings):
-        store = state.StateStore()
+        active = bootstrap.current_settings()
+        store = bootstrap.build_state()
         assert store.root == (tmp_path / "state").resolve()
         assert store.now() == FIXED_TIMESTAMP
-        assert state.utc_now() == FIXED_TIMESTAMP
-        assert state.default_state_root() == tmp_path / "state"
-    assert state.default_state_root(settings) == tmp_path / "state"
-    assert state.utc_now(_fixed_clock) == FIXED_TIMESTAMP
+        assert state_store.utc_now(active.clock) == FIXED_TIMESTAMP
+        assert state_store.default_state_root(active) == tmp_path / "state"
+    assert state_store.default_state_root(settings) == tmp_path / "state"
+    assert state_store.utc_now(_fixed_clock) == FIXED_TIMESTAMP
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.delenv("SANDBOXSPEC_STATE", raising=False)
-    assert state.default_state_root() == tmp_path / "xdg/sandboxspec"
+    assert state_store.default_state_root(config.current_settings()) == tmp_path / "xdg/sandboxspec"
 
 
 def test_secure_umask_restores_previous_value() -> None:
     before = os.umask(0o022)
     os.umask(before)
-    with state.secure_umask():
+    with state_store.secure_umask():
         current = os.umask(0o022)
         os.umask(current)
         assert current & 0o077 == 0o077
@@ -461,12 +469,21 @@ def test_ports_and_state_adapter_purity() -> None:
     assert "sandboxspec.adapters" not in domain_imports
     assert "urllib.parse" in domain_imports
 
+    legacy_importers: list[str] = []
+    adapter_consumers: list[str] = []
     for path in sorted(root.rglob("*.py")):
-        if path.name == "state.py":
-            continue
-        text = path.read_text(encoding="utf-8")
-        assert "from sandboxspec.state import" not in text
-        assert "import sandboxspec.state" not in text
+        imports = _imports(path)
+        relative = path.relative_to(root).as_posix()
+        if "sandboxspec.state" in imports:
+            legacy_importers.append(relative)
+        if "sandboxspec.adapters.state_store" in imports and relative not in {
+            "bootstrap.py",
+            "adapters/archive_store.py",
+            "adapters/state_store.py",
+        }:
+            adapter_consumers.append(relative)
+    assert legacy_importers == []
+    assert adapter_consumers == []
 
 
 def test_typed_receipt_consumers_keep_legacy_compatibility(tmp_path: Path) -> None:
@@ -501,12 +518,12 @@ def test_legacy_receipt_fixture_loads_with_unknown_keys_preserved(
             return result(argv, stdout="[]")
         return result(argv)
 
-    context = project.load_context(
+    context = load_project_context(
         "demo-api", root=repo_root, state=store, runner=FakeRunner(handler)
     )
     assert context.receipt is not None
     assert context.receipt == legacy
     assert context.receipt.status == "commissioned"
     assert context.receipt.extra == {"legacy_key": {"old": True}}
-    assert project.receipt_sandbox_id(context.receipt) is None
-    assert project.receipt_owned_rule_ids(context.receipt) == []
+    assert receipt_sandbox_id(context.receipt) is None
+    assert receipt_owned_rule_ids(context.receipt) == []

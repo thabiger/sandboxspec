@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from sandboxspec import environment
 from sandboxspec.adapters import config_files
+from sandboxspec.domain import environment
 from sandboxspec.domain import values as domain_values
-from sandboxspec.errors import ConfigError, SecurityBlock
+from sandboxspec.domain.errors import ConfigError, SecurityBlock
 from tests.support import repository
 
 

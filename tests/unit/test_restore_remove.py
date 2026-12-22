@@ -17,14 +17,12 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, project
+from sandboxspec import bootstrap
 from sandboxspec.adapters.archive_store import ArchiveStore
 from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_settings import _parse_metadata
 from sandboxspec.adapters.state_store import StateStore
-from sandboxspec.commands import remove as remove_command
-from sandboxspec.commands import restore as restore_command
 from sandboxspec.domain.environment import SandboxInfo
 from sandboxspec.domain.errors import (
     BackupError,
@@ -48,6 +46,8 @@ from sandboxspec.domain.templates import (
     GuestInfo,
 )
 from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import remove as remove_command
+from sandboxspec.entrypoints.commands import restore as restore_command
 from sandboxspec.services import project_context as project_context_service
 from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
 from sandboxspec.services.remove_project import (
@@ -66,7 +66,7 @@ from sandboxspec.services.restore_project import (
     RestoreTarget,
 )
 from tests.fake_runner import FakeRunner, result, settings_payload
-from tests.support import repository
+from tests.support import load_project_context, repository
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _FIXED = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
@@ -436,7 +436,7 @@ def _restore_context(
     **options: Any,
 ) -> tuple[StateStore, object]:
     base_state = StateStore(tmp_path / "state", clock=lambda: _FIXED)
-    context = project.load_context("demo-go", root=repo_root, state=base_state, runner=FakeRunner())
+    context = load_project_context("demo-go", root=repo_root, state=base_state, runner=FakeRunner())
     context.composed = ComposedRules()
     context.mode = str(options.get("mode", "warn"))
     context_warnings = options.get("context_warnings")
@@ -543,7 +543,7 @@ def _remove_setup(
     validate_error = options.get("validate_error")
     mode = str(options.get("mode", "warn"))
     base_state = StateStore(tmp_path / "state", clock=lambda: _FIXED)
-    context = project.load_context(
+    context = load_project_context(
         "demo-api", root=repo_root, state=base_state, runner=FakeRunner()
     )
     context.mode = mode
@@ -731,19 +731,22 @@ def test_restore_remove_import_boundaries_and_no_private_project_access() -> Non
             for name in external
         ), relative
 
-    for relative in ("commands/restore.py", "commands/remove.py"):
+    for relative in (
+        "entrypoints/commands/restore.py",
+        "entrypoints/commands/remove.py",
+    ):
         imports = _imports(_ROOT / relative)
         sandbox_imports = {name for name in imports if name.startswith("sandboxspec.")}
         assert sandbox_imports, relative
-        allowed = {"bootstrap", "cli", "domain", "entrypoints"}
-        if relative == "commands/restore.py":
+        allowed = {"bootstrap", "domain", "entrypoints"}
+        if relative == "entrypoints/commands/restore.py":
             allowed.add("services")
             assert "sandboxspec.services.restore_project" in sandbox_imports
         else:
             assert not any(name.startswith("sandboxspec.services") for name in sandbox_imports)
         for name in sandbox_imports:
             assert name.split(".")[1] in allowed, (relative, name)
-        assert {"sandboxspec.bootstrap", "sandboxspec.cli"} <= sandbox_imports
+        assert "sandboxspec.bootstrap" in sandbox_imports
         assert "sandboxspec.entrypoints" in imports
         text = (_ROOT / relative).read_text(encoding="utf-8")
         assert "Sbx" not in text
@@ -1582,14 +1585,18 @@ def _run_thin_restore_command(
     resolver = _TargetResolver(events, target)
     printer = _PrintPlanRecorder(events)
     confirmer = _ConfirmRecorder(events)
-    monkeypatch.setattr(cli, "project_from_environment", lambda: None)
-    monkeypatch.setattr(cli, "backup_from_environment", lambda: None)
-    monkeypatch.setattr(cli, "load_platform", lambda: platform)
-    monkeypatch.setattr(cli, "build_state", lambda: state)
-    monkeypatch.setattr(cli, "build_runner", _noop_runner_factory)
-    monkeypatch.setattr(cli, "resolve_project_target", resolver)
-    monkeypatch.setattr(cli, "print_plan", printer)
-    monkeypatch.setattr(cli, "require_confirmation", confirmer)
+    app = SimpleNamespace(
+        settings=bootstrap.load_settings({}),
+        project_from_environment=lambda: None,
+        backup_from_environment=lambda: None,
+        load_platform=lambda: platform,
+        build_state=lambda: state,
+        runner_factory=_noop_runner_factory,
+        resolve_project_target=resolver,
+    )
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
+    monkeypatch.setattr(presentation, "print_plan", printer)
+    monkeypatch.setattr(presentation, "require_confirmation", confirmer)
     monkeypatch.setattr(bootstrap, "build_restore_project_service", builder)
     exit_code = restore_command.main(
         [
@@ -1671,10 +1678,14 @@ def test_thin_restore_command_requires_backup_before_platform_and_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
-    monkeypatch.setattr(cli, "project_from_environment", lambda: None)
-    monkeypatch.setattr(cli, "backup_from_environment", lambda: None)
-    monkeypatch.setattr(cli, "load_platform", lambda: events.append("platform"))
-    monkeypatch.setattr(cli, "build_state", lambda: events.append("state"))
+    app = SimpleNamespace(
+        settings=bootstrap.load_settings({}),
+        project_from_environment=lambda: None,
+        backup_from_environment=lambda: None,
+        load_platform=lambda: events.append("platform"),
+        build_state=lambda: events.append("state"),
+    )
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
     with pytest.raises(Cancelled, match="BACKUP is required"):
         restore_command.main([])
     assert events == []
@@ -1714,10 +1725,14 @@ def _setup_thin_remove_command(
     context_recorder = _PositionalRecorder(events, "context", context)
     printer = _PrintPlanRecorder(events)
     confirmer = _ConfirmRecorder(events)
-    monkeypatch.setattr(cli, "project_from_environment", lambda: None)
-    monkeypatch.setattr(cli, "project_context", context_recorder)
-    monkeypatch.setattr(cli, "print_plan", printer)
-    monkeypatch.setattr(cli, "require_confirmation", confirmer)
+    app = SimpleNamespace(
+        settings=bootstrap.load_settings({}),
+        project_from_environment=lambda: None,
+        project_context=context_recorder,
+    )
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
+    monkeypatch.setattr(presentation, "print_plan", printer)
+    monkeypatch.setattr(presentation, "require_confirmation", confirmer)
     monkeypatch.setattr(bootstrap, "build_remove_project_service", builder)
     return SimpleNamespace(
         events=events,
@@ -1755,7 +1770,7 @@ def test_thin_remove_command_delegates_confirmation_output_and_log(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     run = _setup_thin_remove_command(monkeypatch, fail_gate=False)
-    caplog.set_level(logging.INFO, logger="sandboxspec.commands.remove")
+    caplog.set_level(logging.INFO, logger="sandboxspec.entrypoints.commands.remove")
     exit_code = remove_command.main(
         [
             "--project",
@@ -1798,7 +1813,7 @@ def test_thin_remove_command_delegates_confirmation_output_and_log(
     messages = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "sandboxspec.commands.remove"
+        if record.name == "sandboxspec.entrypoints.commands.remove"
         and "removed project sandbox" in record.getMessage()
     ]
     assert messages == ["removed project sandbox: project=demo-api sandbox_id=sandbox-id-123"]
@@ -1823,7 +1838,7 @@ def test_bootstrap_loads_project_context_from_explicit_ports(
         loaded = bootstrap.load_project_context(
             "demo-go", root=repo_root, state=state, runner=runner
         )
-    legacy = project.load_context("demo-go", root=repo_root, state=state, runner=runner)
+    legacy = load_project_context("demo-go", root=repo_root, state=state, runner=runner)
     assert loaded.project == legacy.project
     assert loaded.files == legacy.files
     assert loaded.mode == legacy.mode
@@ -1865,7 +1880,7 @@ def test_bootstrap_wires_restore_and_remove_services(
     assert ports.runner_factory() is runner
     assert ports.commissioning_ports_for is bootstrap.build_project_commissioning_ports
 
-    legacy = project.load_context("demo-go", root=repo_root, state=state, runner=runner)
+    legacy = load_project_context("demo-go", root=repo_root, state=state, runner=runner)
     remove_ports = bootstrap.build_remove_project_ports(legacy)
     assert isinstance(remove_ports, RemoveProjectPorts)
     assert isinstance(remove_ports.environment, SbxEnvironmentGateway)

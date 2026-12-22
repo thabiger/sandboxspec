@@ -8,6 +8,7 @@ import io
 import json
 import re
 import shutil
+import sys
 import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,10 +17,18 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, config, environment, recovery, scaffold
-from sandboxspec.commands import restore as restore_command
-from sandboxspec.errors import BackupError, Cancelled, ConfigError, ConflictError, SecurityBlock
-from sandboxspec.state import BackupIndex, StateStore
+from sandboxspec import bootstrap, config
+from sandboxspec.adapters.archive_store import ArchiveStore
+from sandboxspec.adapters.state_store import BackupIndex, StateStore
+from sandboxspec.domain.errors import (
+    BackupError,
+    Cancelled,
+    ConfigError,
+    ConflictError,
+    SecurityBlock,
+)
+from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import restore as restore_command
 from tests.fake_runner import (
     FakeRunner,
     inspect_payload,
@@ -28,7 +37,7 @@ from tests.fake_runner import (
     sandbox_list,
     settings_payload,
 )
-from tests.support import repository
+from tests.support import create_backup, load_composition, repository, scaffold_project
 
 _GIB = 1024**3
 _PROBE_OUTPUT = "\n".join(
@@ -257,7 +266,7 @@ class _BackupNative:
 
 def _demo_inputs(repo_root: Path):
     project_data = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project_data)
+    files = load_composition(repo_root, project_data)
     platform = repository(repo_root).platform()
     return project_data, files, platform
 
@@ -334,7 +343,7 @@ def _restore_target(repo_root: Path, tmp_path: Path, name: str = "restore-target
     target_dir = (tmp_path / name).resolve()
     target_dir.mkdir()
     (target_dir / "pyproject.toml").write_text(f"[project]\nname = '{name}'\n", encoding="utf-8")
-    scaffold.scaffold_project(target_dir, catalog_root=repo_root)
+    scaffold_project(target_dir, catalog_root=repo_root)
     return target_dir
 
 
@@ -355,21 +364,20 @@ def test_create_backup_success_writes_manifest_sessions_and_index(
     state = StateStore(tmp_path / "state")
     native = _BackupNative()
 
-    result_obj = recovery.create_backup(
+    result_obj = create_backup(
         native.runner,
         state=state,
         project=project_data,
         files=files,
         platform=platform,
         repo_root=repo_root,
-        confirmed=True,
     )
 
     assert result_obj.backup_id.startswith("demo-api-")
     assert result_obj.directory == state.path("backups", result_obj.backup_id)
     assert result_obj.directory.is_dir()
     assert not state.path("backups", f".{result_obj.backup_id}.tmp").exists()
-    manifest = recovery.load_manifest(result_obj.directory)
+    manifest = ArchiveStore().load_manifest(result_obj.directory)
     assert manifest == result_obj.manifest
     assert manifest["schema_version"] == 1
     assert manifest["project"] == "demo-api"
@@ -432,14 +440,13 @@ def test_create_backup_uses_injected_clock_for_id_manifest_and_journal(
     state = StateStore(tmp_path / "state", settings=settings)
     native = _BackupNative()
 
-    result_obj = recovery.create_backup(
+    result_obj = create_backup(
         native.runner,
         state=state,
         project=project_data,
         files=files,
         platform=platform,
         repo_root=repo_root,
-        confirmed=True,
     )
 
     assert result_obj.backup_id == "demo-api-20310203t040506z"
@@ -450,24 +457,36 @@ def test_create_backup_uses_injected_clock_for_id_manifest_and_journal(
     assert events[-1]["at"] == "2031-02-03T04:05:06Z"
 
 
-def test_create_backup_requires_confirmation(repo_root: Path, tmp_path: Path) -> None:
-    project_data, files, platform = _demo_inputs(repo_root)
-    state = StateStore(tmp_path / "state")
-    native = _BackupNative()
-
-    with pytest.raises(SecurityBlock, match="explicit confirmation is required"):
-        recovery.create_backup(
-            native.runner,
-            state=state,
-            project=project_data,
-            files=files,
-            platform=platform,
-            repo_root=repo_root,
-            confirmed=False,
+def test_create_backup_requires_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    digest = "a" * 64
+    with pytest.raises(Cancelled) as missing:
+        presentation.require_confirmation(
+            digest=digest,
+            provided_hash=None,
+            prompt="Create this backup now?",
+            typed_value="demo-api",
         )
-
-    assert list(state.path("backups").iterdir()) == []
-    assert native.runner.calls == []
+    assert str(missing.value) == (
+        "interactive confirmation is unavailable; rerun with the exact --confirm-hash"
+    )
+    with pytest.raises(Cancelled) as mismatch:
+        presentation.require_confirmation(
+            digest=digest,
+            provided_hash="b" * 64,
+            prompt="Create this backup now?",
+            typed_value="demo-api",
+        )
+    assert str(mismatch.value) == "confirmation hash does not match the current reviewed plan"
+    assert (
+        presentation.require_confirmation(
+            digest=digest,
+            provided_hash=digest,
+            prompt="Create this backup now?",
+            typed_value="demo-api",
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -490,14 +509,13 @@ def test_create_backup_cleans_host_staging_on_failure(
     setattr(native, attribute, value)
 
     with pytest.raises(BackupError, match=message):
-        recovery.create_backup(
+        create_backup(
             native.runner,
             state=state,
             project=project_data,
             files=files,
             platform=platform,
             repo_root=repo_root,
-            confirmed=True,
         )
 
     assert list(state.path("backups").iterdir()) == []
@@ -512,14 +530,13 @@ def test_create_backup_copy_failure_cleans_host_staging(repo_root: Path, tmp_pat
     native.copy_fail = True
 
     with pytest.raises(BackupError, match="native backup copy failed"):
-        recovery.create_backup(
+        create_backup(
             native.runner,
             state=state,
             project=project_data,
             files=files,
             platform=platform,
             repo_root=repo_root,
-            confirmed=True,
         )
 
     assert list(state.path("backups").iterdir()) == []
@@ -540,9 +557,9 @@ def test_create_backup_host_mounted_skips_source_archive(repo_root: Path, tmp_pa
     project_dir = (tmp_path / "host-api").resolve()
     project_dir.mkdir()
     (project_dir / "pyproject.toml").write_text("[project]\nname = 'host-api'\n", encoding="utf-8")
-    scaffold.scaffold_project(project_dir, catalog_root=repo_root, host_workspace=True)
+    scaffold_project(project_dir, catalog_root=repo_root, host_workspace=True)
     project_data = repository(repo_root).project(None, project_root=project_dir)
-    files = environment.load_composition(repo_root, project_data, project_root=project_dir)
+    files = load_composition(repo_root, project_data, project_root=project_dir)
     platform = repository(repo_root).platform()
     state = StateStore(tmp_path / "state")
     native = _BackupNative(name="host-api")
@@ -552,14 +569,13 @@ def test_create_backup_host_mounted_skips_source_archive(repo_root: Path, tmp_pa
         "effective_working_dir": str(project_dir),
     }
 
-    result_obj = recovery.create_backup(
+    result_obj = create_backup(
         native.runner,
         state=state,
         project=project_data,
         files=files,
         platform=platform,
         repo_root=repo_root,
-        confirmed=True,
         project_root=project_dir,
     )
 
@@ -573,7 +589,7 @@ def test_create_backup_host_mounted_skips_source_archive(repo_root: Path, tmp_pa
     assert not any(call[:2] == ["sbx", "cp"] for call in native.runner.calls)
     assert not any(call[:2] == ["sbx", "exec"] and "tar" in call for call in native.runner.calls)
     assert (
-        recovery.validate_backup(result_obj.directory, max_uncompressed_gib=5)
+        ArchiveStore().validate_backup(result_obj.directory, max_uncompressed_gib=5)
         == result_obj.manifest
     )
 
@@ -596,7 +612,7 @@ def test_validate_backup_rejects_missing_or_malformed_manifest(
     if content is not None:
         (directory / "manifest.json").write_text(content, encoding="utf-8")
     with pytest.raises(BackupError, match=message):
-        recovery.validate_backup(directory, max_uncompressed_gib=1)
+        ArchiveStore().validate_backup(directory, max_uncompressed_gib=1)
 
 
 def _valid_manifest(directory: Path) -> dict[str, Any]:
@@ -627,25 +643,25 @@ def test_validate_backup_rejects_incomplete_missing_and_unsupported_archive_case
     manifest["complete"] = False
     (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BackupError, match="not marked complete"):
-        recovery.validate_backup(directory, max_uncompressed_gib=1)
+        ArchiveStore().validate_backup(directory, max_uncompressed_gib=1)
 
     manifest = _valid_manifest(directory)
     manifest["archive"] = None
     (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BackupError, match="archive metadata is missing"):
-        recovery.validate_backup(directory, max_uncompressed_gib=1)
+        ArchiveStore().validate_backup(directory, max_uncompressed_gib=1)
 
     manifest = _valid_manifest(directory)
     manifest["archive"]["path"] = "missing.tar.gz"
     (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BackupError, match="backup archive is missing"):
-        recovery.validate_backup(directory, max_uncompressed_gib=1)
+        ArchiveStore().validate_backup(directory, max_uncompressed_gib=1)
 
     manifest = _valid_manifest(directory)
     manifest["workspace_backup"] = "other"
     (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BackupError, match="unsupported backup workspace mode"):
-        recovery.validate_backup(directory, max_uncompressed_gib=1)
+        ArchiveStore().validate_backup(directory, max_uncompressed_gib=1)
 
 
 def test_validate_backup_host_skipped_manifest_rules(tmp_path: Path) -> None:
@@ -661,7 +677,7 @@ def test_validate_backup_host_skipped_manifest_rules(tmp_path: Path) -> None:
         "categories_included": ["sessions", "configuration"],
     }
     (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    assert recovery.validate_backup(directory, max_uncompressed_gib=1) == manifest
+    assert ArchiveStore().validate_backup(directory, max_uncompressed_gib=1) == manifest
 
     invalid_cases = [
         ({**manifest, "archive": {"path": "backup.tar.gz"}}, "must not declare an archive"),
@@ -674,7 +690,7 @@ def test_validate_backup_host_skipped_manifest_rules(tmp_path: Path) -> None:
     for invalid, message in invalid_cases:
         (directory / "manifest.json").write_text(json.dumps(invalid), encoding="utf-8")
         with pytest.raises(BackupError, match=message):
-            recovery.validate_backup(directory, max_uncompressed_gib=1)
+            ArchiveStore().validate_backup(directory, max_uncompressed_gib=1)
 
 
 def test_restore_flow_success_writes_receipt_and_journal(
@@ -687,11 +703,11 @@ def test_restore_flow_success_writes_receipt_and_journal(
     state = StateStore(isolated_state)
     backup_id = "demo-backup-1"
     backup_dir = _seed_backup(state, backup_id=backup_id)
-    manifest = recovery.load_manifest(backup_dir)
+    manifest = ArchiveStore().load_manifest(backup_dir)
     target_name = "restore-target"
     target_dir = _restore_target(repo_root, tmp_path, target_name)
     native = _BackupNative(name=target_name, sandbox_exists=False)
-    monkeypatch.setattr(cli, "build_runner", lambda: native.runner)
+    monkeypatch.setattr(bootstrap, "build_runner", lambda _settings: native.runner)
     monkeypatch.chdir(target_dir)
 
     plan_output, apply_output = _restore_plan_and_apply(capsys, backup_id)
@@ -769,7 +785,7 @@ def test_restore_ignores_guest_extraction_failure(
     target_dir = _restore_target(repo_root, tmp_path, target_name)
     native = _BackupNative(name=target_name, sandbox_exists=False)
     native.restore_tar_fail = True
-    monkeypatch.setattr(cli, "build_runner", lambda: native.runner)
+    monkeypatch.setattr(bootstrap, "build_runner", lambda _settings: native.runner)
     monkeypatch.chdir(target_dir)
 
     _, apply_output = _restore_plan_and_apply(capsys, backup_id)
@@ -841,7 +857,7 @@ def test_restore_refuses_existing_target_sandbox(
     target_name = "restore-target"
     target_dir = _restore_target(repo_root, tmp_path, target_name)
     native = _BackupNative(name=target_name, sandbox_exists=True)
-    monkeypatch.setattr(cli, "build_runner", lambda: native.runner)
+    monkeypatch.setattr(bootstrap, "build_runner", lambda _settings: native.runner)
     monkeypatch.chdir(target_dir)
 
     with pytest.raises(ConflictError, match="target sandbox already exists"):

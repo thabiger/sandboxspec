@@ -13,12 +13,17 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import app, environment, policy, project, recovery, scaffold, verify
+from sandboxspec import bootstrap
+from sandboxspec.adapters.archive_store import ArchiveStore
 from sandboxspec.adapters.catalog_repository import workspace_manifest_path
-from sandboxspec.commands import restore
+from sandboxspec.adapters.state_store import BackupIndex, StateStore
+from sandboxspec.domain import environment, network
+from sandboxspec.domain.errors import BackupError, ConfigError, SecurityBlock
 from sandboxspec.domain.project import WorkspaceContract, WorkspaceGitSpec
-from sandboxspec.errors import BackupError, ConfigError, SecurityBlock
-from sandboxspec.state import BackupIndex, StateStore
+from sandboxspec.entrypoints.cli import main as app_main
+from sandboxspec.entrypoints.commands import restore
+from sandboxspec.services import project_commissioning
+from sandboxspec.services.project_context import recreation_reasons
 from tests.fake_runner import (
     FakeRunner,
     inspect_payload,
@@ -27,14 +32,24 @@ from tests.fake_runner import (
     sandbox_list,
     settings_payload,
 )
-from tests.support import repository
+from tests.support import (
+    create_backup,
+    create_environment,
+    load_composition,
+    load_project_context,
+    provision_plan,
+    repository,
+    scaffold_project,
+    verify_project,
+    write_receipt,
+)
 
 
 def _host_project(repo_root: Path, tmp_path: Path, name: str = "host-api") -> Path:
     project_dir = tmp_path / name
     project_dir.mkdir(parents=True)
     (project_dir / "pyproject.toml").write_text("[project]\nname = 'host-api'\n", encoding="utf-8")
-    scaffold.scaffold_project(project_dir, catalog_root=repo_root, host_workspace=True)
+    scaffold_project(project_dir, catalog_root=repo_root, host_workspace=True)
     return project_dir.resolve()
 
 
@@ -78,7 +93,7 @@ def test_scaffold_host_workspace_manifest_and_composition(repo_root: Path, tmp_p
         "directory": str(project_dir),
         "git": {"mode": "existing", "branch": "main", "remote": None},
     }
-    files = environment.load_composition(repo_root, loaded, project_root=project_dir)
+    files = load_composition(repo_root, loaded, project_root=project_dir)
     assert all(env.warnings == () for env in files)
     native = files[-1].data["workspace"]
     assert native == ".."
@@ -89,7 +104,7 @@ def test_scaffold_cli_host_workspace(repo_root: Path, tmp_path: Path, monkeypatc
     project_dir.mkdir()
     (project_dir / "pyproject.toml").write_text("[project]\nname = 'cli-host'\n", encoding="utf-8")
     monkeypatch.chdir(project_dir)
-    assert app.main(["init", "--host-workspace"]) == 0
+    assert app_main(["init", "--host-workspace"]) == 0
     output = capsys.readouterr().out
     assert "workspace mount: host" in output
     loaded = repository(repo_root).project(None, project_root=project_dir)
@@ -212,12 +227,12 @@ def test_host_composition_requires_exact_workspace_declaration(
     env_path.write_text(yaml.safe_dump(data), encoding="utf-8")
     loaded = repository(repo_root).project(None, project_root=project_dir)
     with pytest.raises(SecurityBlock, match="project root"):
-        environment.load_composition(repo_root, loaded, project_root=project_dir)
+        load_composition(repo_root, loaded, project_root=project_dir)
 
     data.pop("workspace")
     env_path.write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(SecurityBlock, match="requires a native `workspace` declaration"):
-        environment.load_composition(repo_root, loaded, project_root=project_dir)
+        load_composition(repo_root, loaded, project_root=project_dir)
 
 
 def _info(
@@ -328,7 +343,7 @@ def test_create_environment_host_contract_inspects_expected_mount(
 ) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     loaded = repository(repo_root).project(None, project_root=project_dir)
-    files = environment.load_composition(repo_root, loaded, project_root=project_dir)
+    files = load_composition(repo_root, loaded, project_root=project_dir)
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
         if argv[:2] == ["sbx", "ls"]:
@@ -348,7 +363,7 @@ def test_create_environment_host_contract_inspects_expected_mount(
         return result(argv)
 
     assert (
-        environment.create_environment(
+        create_environment(
             FakeRunner(handler),
             files,
             "host-api",
@@ -366,7 +381,7 @@ def test_create_environment_host_contract_inspects_expected_mount(
         return result(argv)
 
     with pytest.raises(SecurityBlock, match="is mountless"):
-        environment.create_environment(
+        create_environment(
             FakeRunner(mountless_handler),
             files,
             "host-api",
@@ -381,7 +396,7 @@ def test_host_provision_plan_receipt_recreation_and_workspace_init(
     project_dir = _host_project(repo_root, tmp_path)
     state = StateStore(tmp_path / "state")
     runner = _context_runner(project_dir)
-    context = project.load_context(
+    context = load_project_context(
         None,
         root=repo_root,
         state=state,
@@ -389,15 +404,17 @@ def test_host_provision_plan_receipt_recreation_and_workspace_init(
         project_root=project_dir,
     )
     assert context.security_issues == []
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert f"Workspace mount: host ({project_dir})" in plan.body
     assert "WARN host-mounted workspace" in plan.body
 
     runner.calls.clear()
-    project._init_workspace(context)
+    project_commissioning.initialize_workspace(
+        context, bootstrap.build_project_commissioning_ports(context)
+    )
     assert runner.calls == []
 
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
@@ -407,29 +424,26 @@ def test_host_provision_plan_receipt_recreation_and_workspace_init(
     receipt = state.read_receipt("host-api")
     assert receipt is not None
     assert receipt["workspace"] == {"mount": "host", "directory": str(project_dir)}
-    reloaded = project.load_context(
+    reloaded = load_project_context(
         None,
         root=repo_root,
         state=state,
         runner=runner,
         project_root=project_dir,
     )
-    assert not any(
-        "workspace mount contract" in reason for reason in project.recreation_reasons(reloaded)
-    )
+    assert not any("workspace mount contract" in reason for reason in recreation_reasons(reloaded))
     assert reloaded.receipt is not None
     reloaded.receipt = reloaded.receipt.with_updates(
         workspace={"mount": "host", "directory": str(tmp_path / "other")}
     )
     assert any(
-        "workspace mount contract changed" in reason
-        for reason in project.recreation_reasons(reloaded)
+        "workspace mount contract changed" in reason for reason in recreation_reasons(reloaded)
     )
 
 
 def test_host_preflight_requires_existing_project_root(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _host_project(repo_root, tmp_path)
-    context = project.load_context(
+    context = load_project_context(
         None,
         root=repo_root,
         state=StateStore(tmp_path / "state"),
@@ -442,13 +456,13 @@ def test_host_preflight_requires_existing_project_root(repo_root: Path, tmp_path
         workspace=dataclasses.replace(context.project.workspace, directory=str(missing)),
     )
     with pytest.raises(SecurityBlock, match="does not exist or is not a directory"):
-        project._workspace_preflight(context)
+        project_commissioning.workspace_preflight(context)
 
 
 def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _host_project(repo_root, tmp_path)
     state = StateStore(tmp_path / "state")
-    context = project.load_context(
+    context = load_project_context(
         None,
         root=repo_root,
         state=state,
@@ -458,7 +472,7 @@ def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_pa
     desired = context.composed
     expected: dict[str, bool] = {}
     for rule in desired.all_rules():
-        target = policy._probe_target(rule.destination)
+        target = network._probe_target(rule.destination)
         expected[target] = rule.decision == "allow"
     observed_workspace = {"value": str(project_dir)}
 
@@ -501,28 +515,28 @@ def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_pa
         return None
 
     runner = FakeRunner(handler)
-    context = project.load_context(
+    context = load_project_context(
         None,
         root=repo_root,
         state=state,
         runner=runner,
         project_root=project_dir,
     )
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
         bootstrap=None,
         status="commissioned",
     )
-    context = project.load_context(
+    context = load_project_context(
         None,
         root=repo_root,
         state=state,
         runner=runner,
         project_root=project_dir,
     )
-    report = verify.verify_project(context)
+    report = verify_project(context)
     checks = {check.name: check for check in report.checks}
     assert report.failed is False
     assert checks["workspace contract and loopback"].status == "PASS"
@@ -531,7 +545,7 @@ def test_host_verify_reports_contract_and_mismatch_fails(repo_root: Path, tmp_pa
     assert any("host-mounted workspace" in warning for warning in report.warnings)
 
     observed_workspace["value"] = str(tmp_path / "other")
-    report = verify.verify_project(context)
+    report = verify_project(context)
     checks = {check.name: check for check in report.checks}
     assert report.failed is True
     assert checks["workspace contract and loopback"].status == "FAIL"
@@ -543,7 +557,7 @@ def test_host_backup_skips_source_and_validates_without_archive(
     project_dir = _host_project(repo_root, tmp_path)
     loaded = repository(repo_root).project(None, project_root=project_dir)
     loaded = dataclasses.replace(loaded, backup=dataclasses.replace(loaded.backup, sessions=False))
-    files = environment.load_composition(repo_root, loaded, project_root=project_dir)
+    files = load_composition(repo_root, loaded, project_root=project_dir)
     platform = repository(repo_root).platform()
     state = StateStore(tmp_path / "state")
 
@@ -563,14 +577,13 @@ def test_host_backup_skips_source_and_validates_without_archive(
         return result(argv)
 
     runner = FakeRunner(handler)
-    result_backup = recovery.create_backup(
+    result_backup = create_backup(
         runner,
         state=state,
         project=loaded,
         files=files,
         platform=platform,
         repo_root=repo_root,
-        confirmed=True,
         project_root=project_dir,
     )
     assert result_backup.archive_sha256 is None
@@ -583,12 +596,14 @@ def test_host_backup_skips_source_and_validates_without_archive(
     assert not (result_backup.directory / "backup.tar.gz").exists()
     assert not any(call[:2] == ["sbx", "cp"] for call in runner.calls)
     assert not any("tar" in call for call in runner.calls)
-    assert recovery.validate_backup(result_backup.directory, max_uncompressed_gib=1) == manifest
+    assert (
+        ArchiveStore().validate_backup(result_backup.directory, max_uncompressed_gib=1) == manifest
+    )
 
     manifest["archive"] = {"path": "backup.tar.gz", "sha256": "0" * 64}
     (result_backup.directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BackupError, match="must not declare an archive"):
-        recovery.validate_backup(result_backup.directory, max_uncompressed_gib=1)
+        ArchiveStore().validate_backup(result_backup.directory, max_uncompressed_gib=1)
 
 
 def _guest_backup_fixture(state: StateStore, project: str = "other") -> str:
@@ -633,7 +648,7 @@ def test_restore_refuses_host_skipped_backup_and_host_target(
     state = StateStore(state_root)
     loaded = repository(repo_root).project(None, project_root=project_dir)
     loaded = dataclasses.replace(loaded, backup=dataclasses.replace(loaded.backup, sessions=False))
-    files = environment.load_composition(repo_root, loaded, project_root=project_dir)
+    files = load_composition(repo_root, loaded, project_root=project_dir)
     platform = repository(repo_root).platform()
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
@@ -651,14 +666,13 @@ def test_restore_refuses_host_skipped_backup_and_host_target(
             )
         return result(argv)
 
-    created = recovery.create_backup(
+    created = create_backup(
         FakeRunner(handler),
         state=state,
         project=loaded,
         files=files,
         platform=platform,
         repo_root=repo_root,
-        confirmed=True,
         project_root=project_dir,
     )
     monkeypatch.chdir(project_dir)

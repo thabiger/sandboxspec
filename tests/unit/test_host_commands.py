@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, config
-from sandboxspec.commands import platform as platform_command
+from sandboxspec import bootstrap, config
 from sandboxspec.domain.errors import Cancelled, CapabilityError
 from sandboxspec.domain.plan import Plan
 from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import host as platform_command
 from tests.fake_runner import FakeRunner, result, settings_payload
 
 FIXED_MOMENT = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
@@ -55,7 +55,14 @@ def _import_edges(path: Path) -> set[str]:
 
 
 def test_host_command_has_no_orchestration_helpers_or_inner_imports() -> None:
-    path = Path(__file__).resolve().parents[2] / "src" / "sandboxspec" / "commands" / "platform.py"
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "sandboxspec"
+        / "entrypoints"
+        / "commands"
+        / "host.py"
+    )
     source = path.read_text(encoding="utf-8")
     for helper in ("_collect", "_plan_text", "_host_policy_issues"):
         assert not hasattr(platform_command, helper)
@@ -76,7 +83,7 @@ def test_host_command_has_no_orchestration_helpers_or_inner_imports() -> None:
     for edge in edges:
         assert not edge.startswith(forbidden_prefixes), edge
     assert "sandboxspec.bootstrap" in edges
-    assert "sandboxspec.cli" in edges
+    assert "sandboxspec.entrypoints.cli" in edges
 
 
 class _FakeService:
@@ -125,9 +132,9 @@ def _install_fake_service(
 ) -> list[Any]:
     seen_runners: list[Any] = []
     sentinel_runner = object()
-    monkeypatch.setattr(cli, "build_runner", lambda: sentinel_runner)
+    monkeypatch.setattr(bootstrap, "build_runner", lambda _settings: sentinel_runner)
 
-    def builder(*, runner: Any = None) -> _FakeService:
+    def builder(_settings: object, *, runner: Any = None) -> _FakeService:
         seen_runners.append(runner)
         return service
 

@@ -5,15 +5,21 @@ from __future__ import annotations
 import json
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from sandboxspec import opencode, policy
 from sandboxspec.adapters.native_runner import Runner
-from sandboxspec.errors import CapabilityError, ConflictError, RuntimeFailure, SecurityBlock
-from sandboxspec.policy import ComposedRules, NetworkRule
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
+from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
+from sandboxspec.domain import network
+from sandboxspec.domain.errors import CapabilityError, ConflictError, RuntimeFailure, SecurityBlock
+from sandboxspec.domain.network import ComposedRules, NetworkRule, PolicyPlan
+from sandboxspec.services import project_commissioning
+from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
 from tests.fake_runner import FakeRunner, native_rule, policy_payload, result
+from tests.support import compose_opencode_config
 
 
 def _fake_tool(directory: Path, name: str, body: str) -> Path:
@@ -87,7 +93,7 @@ def test_compose_config_rejects_unsupported_documents(
     path.write_text(content, encoding="utf-8")
 
     with pytest.raises(SecurityBlock, match=message):
-        opencode.compose_config(root, [f"config/opencode/{filename}"], inference_mode="hosted")
+        compose_opencode_config(root, [f"config/opencode/{filename}"], inference_mode="hosted")
 
 
 def test_compose_config_merges_files_and_resolves_nested_settings_variables(tmp_path: Path) -> None:
@@ -118,7 +124,7 @@ def test_compose_config_merges_files_and_resolves_nested_settings_variables(tmp_
         encoding="utf-8",
     )
 
-    composed = opencode.compose_config(
+    composed = compose_opencode_config(
         root,
         ["config/opencode/base.json", "config/opencode/override.json"],
         inference_mode="hosted",
@@ -149,20 +155,20 @@ def test_compose_config_local_only_requires_endpoint_model_and_base_url(tmp_path
     (directory / "no-base.json").write_text(json.dumps({"model": "local/llama"}), encoding="utf-8")
 
     with pytest.raises(SecurityBlock, match=r"no project inference.local.endpoint"):
-        opencode.compose_config(
+        compose_opencode_config(
             root, ["config/opencode/no-model.json"], inference_mode="local-only"
         )
     with pytest.raises(
         SecurityBlock, match="must select a model under the native 'local' provider"
     ):
-        opencode.compose_config(
+        compose_opencode_config(
             root,
             ["config/opencode/no-model.json"],
             local_endpoint="http://127.0.0.1:11434/v1",
             inference_mode="local-only",
         )
     with pytest.raises(SecurityBlock, match="no native local provider baseURL"):
-        opencode.compose_config(
+        compose_opencode_config(
             root,
             ["config/opencode/no-base.json"],
             local_endpoint="http://127.0.0.1:11434/v1",
@@ -193,7 +199,7 @@ def test_compose_config_does_not_rescan_variable_resolved_secret(
     )
     secret = "sk-abcdefghijklmnopqrstuvwx"
 
-    composed = opencode.compose_config(
+    composed = compose_opencode_config(
         root,
         ["config/opencode/provider.json"],
         inference_mode="hosted",
@@ -221,10 +227,31 @@ def _composed_file(tmp_path: Path, content: dict[str, Any] | None = None) -> Pat
     return path
 
 
-def test_deploy_config_requires_confirmation(tmp_path: Path) -> None:
+def test_deploy_config_service_delegates_through_ports(tmp_path: Path) -> None:
     composed = _composed_file(tmp_path)
-    with pytest.raises(SecurityBlock, match="explicit confirmation is required"):
-        opencode.deploy_config(FakeRunner(), "demo-api", composed, confirmed=False)
+    evidence_path = tmp_path / "opencode-demo-api.json"
+    calls: list[tuple[object, ...]] = []
+
+    class FakeStore:
+        def write_composed_config(self, path: object, config: object) -> None:
+            calls.append(("write", path, config))
+
+    class FakeGuest:
+        def deploy_opencode_config(self, sandbox: str, path: object) -> None:
+            calls.append(("deploy", sandbox, path))
+
+    context = SimpleNamespace(
+        project=SimpleNamespace(name="demo-api"),
+        state=SimpleNamespace(path=lambda *parts: evidence_path),
+        opencode_config={"model": "local/llama"},
+    )
+    ports = SimpleNamespace(opencode=FakeStore(), guest=FakeGuest())
+    project_commissioning.deploy_config(context, ports)
+    assert calls == [
+        ("write", evidence_path, {"model": "local/llama"}),
+        ("deploy", "demo-api", evidence_path),
+    ]
+    assert composed.is_file()
 
 
 def test_deploy_config_merges_existing_guest_config_and_preserves_native_keys(
@@ -247,7 +274,7 @@ def test_deploy_config_merges_existing_guest_config_and_preserves_native_keys(
                 return result(argv, stdout=state["guest"])
         return result(argv)
 
-    deployed = opencode.deploy_config(FakeRunner(handler), "demo-api", composed, confirmed=True)
+    deployed = SbxGuestGateway(FakeRunner(handler)).deploy_opencode_config("demo-api", composed)
 
     merged_path = composed.with_name("opencode-merged.json")
     assert state["copied"] == str(merged_path)
@@ -282,7 +309,7 @@ def test_deploy_config_rejects_invalid_or_secret_existing_guest_config(
         return result(argv)
 
     with pytest.raises(SecurityBlock, match=message):
-        opencode.deploy_config(FakeRunner(handler), "demo-api", composed, confirmed=True)
+        SbxGuestGateway(FakeRunner(handler)).deploy_opencode_config("demo-api", composed)
 
 
 def test_deploy_config_reports_copy_and_readback_failures(tmp_path: Path) -> None:
@@ -298,7 +325,7 @@ def test_deploy_config_reports_copy_and_readback_failures(tmp_path: Path) -> Non
         return result(argv)
 
     with pytest.raises(ConflictError, match="native file copy failed: copy failed"):
-        opencode.deploy_config(FakeRunner(copy_failure), "demo-api", composed, confirmed=True)
+        SbxGuestGateway(FakeRunner(copy_failure)).deploy_opencode_config("demo-api", composed)
 
     def readback_failure(argv: list[str], _kwargs: dict[str, Any]):
         if argv[:2] == ["sbx", "exec"]:
@@ -308,7 +335,7 @@ def test_deploy_config_reports_copy_and_readback_failures(tmp_path: Path) -> Non
         return result(argv)
 
     with pytest.raises(ConflictError, match="could not read back deployed OpenCode config"):
-        opencode.deploy_config(FakeRunner(readback_failure), "demo-api", composed, confirmed=True)
+        SbxGuestGateway(FakeRunner(readback_failure)).deploy_opencode_config("demo-api", composed)
 
 
 def test_deploy_config_ignores_guest_chown_and_chmod_failures(
@@ -331,7 +358,7 @@ def test_deploy_config_ignores_guest_chown_and_chmod_failures(
                 return result(argv, code=1, stderr=f"{command[0]} failed")
         return result(argv)
 
-    deployed = opencode.deploy_config(FakeRunner(handler), "demo-api", composed, confirmed=True)
+    deployed = SbxGuestGateway(FakeRunner(handler)).deploy_opencode_config("demo-api", composed)
 
     # guest chown/chmod return codes are ignored, so deployment still reports
     # success.
@@ -393,14 +420,14 @@ def test_apply_policy_revokes_before_adds_and_reports_observed_ids() -> None:
         native_rule("manual", "allow", "manual.example.com:443", editable=False),
     ]
     native = _PolicyNative(rules)
-    plan = policy.plan_policy(
+    plan = network.plan_policy(
         sandbox="demo-api",
         desired=ComposedRules(allows=[NetworkRule("pypi.org:443", "allow")]),
-        native_rules=policy.load_native_rules(native.runner),
+        native_rules=SbxPolicyGateway(native.runner).list_rules(),
         owned_rule_ids=["owned-old"],
     )
 
-    applied = policy.apply_policy(native.runner, plan, confirmed=True)
+    applied = PolicyReconciliationService(SbxPolicyGateway(native.runner)).apply_policy(plan)
 
     revoke_index = next(
         index
@@ -421,47 +448,45 @@ def test_apply_policy_revokes_before_adds_and_reports_observed_ids() -> None:
 def test_apply_policy_rejects_unobservable_add_and_surviving_revoke() -> None:
     native = _PolicyNative()
     native.suppress_add = True
-    plan = policy.plan_policy(
+    plan = network.plan_policy(
         sandbox="demo-api",
         desired=ComposedRules(allows=[NetworkRule("pypi.org:443", "allow")]),
         native_rules=[],
         owned_rule_ids=[],
     )
     with pytest.raises(ConflictError, match="not observable by ID"):
-        policy.apply_policy(native.runner, plan, confirmed=True)
+        PolicyReconciliationService(SbxPolicyGateway(native.runner)).apply_policy(plan)
 
     sticking = _PolicyNative([native_rule("owned-old", "allow", "old.example.com:443")])
     sticking.keep_revoke = True
-    revoke_plan = policy.plan_policy(
+    revoke_plan = network.plan_policy(
         sandbox="demo-api",
         desired=ComposedRules(),
-        native_rules=policy.load_native_rules(sticking.runner),
+        native_rules=SbxPolicyGateway(sticking.runner).list_rules(),
         owned_rule_ids=["owned-old"],
     )
     with pytest.raises(ConflictError, match="still present after revoke"):
-        policy.apply_policy(sticking.runner, revoke_plan, confirmed=True)
+        PolicyReconciliationService(SbxPolicyGateway(sticking.runner)).apply_policy(revoke_plan)
 
 
 def test_apply_policy_rejects_conflicts_without_native_calls() -> None:
     runner = FakeRunner()
-    plan = policy.PolicyPlan(
-        sandbox="demo-api", conflicts=["desired allow conflicts with local rule"]
-    )
+    plan = PolicyPlan(sandbox="demo-api", conflicts=["desired allow conflicts with local rule"])
     with pytest.raises(ConflictError, match="conflicts must be resolved"):
-        policy.apply_policy(runner, plan, confirmed=True)
+        PolicyReconciliationService(SbxPolicyGateway(runner)).apply_policy(plan)
     assert runner.calls == []
 
 
 def test_apply_policy_does_not_reject_stale_reviewed_plan() -> None:
     native = _PolicyNative()
     desired = ComposedRules(allows=[NetworkRule("pypi.org:443", "allow")])
-    plan = policy.plan_policy(
+    plan = network.plan_policy(
         sandbox="demo-api", desired=desired, native_rules=[], owned_rule_ids=[]
     )
     assert [operation.action for operation in plan.operations] == ["add"]
     native.rules.append(native_rule("external", "allow", "pypi.org:443"))
 
-    applied = policy.apply_policy(native.runner, plan, confirmed=True)
+    applied = PolicyReconciliationService(SbxPolicyGateway(native.runner)).apply_policy(plan)
 
     # apply_policy does not reject a stale reviewed plan; external drift is not
     # checked.
@@ -492,7 +517,9 @@ def test_verify_policy_matches_expected_decisions_and_probe_targets() -> None:
         denies=[NetworkRule("dns.example:53", "deny", protocol="udp")],
     )
 
-    violations = policy.verify_policy(FakeRunner(handler), "demo-api", desired)
+    violations = PolicyReconciliationService(SbxPolicyGateway(FakeRunner(handler))).verify_policy(
+        "demo-api", desired
+    )
 
     assert violations == []
     assert [call[-1] for call in calls] == [
@@ -516,7 +543,9 @@ def test_verify_policy_reports_mismatch_reason() -> None:
         return result(argv, code=1, stdout=json.dumps(payload))
 
     desired = ComposedRules(allows=[NetworkRule("pypi.org:443", "allow")])
-    violations = policy.verify_policy(FakeRunner(handler), "demo-api", desired)
+    violations = PolicyReconciliationService(SbxPolicyGateway(FakeRunner(handler))).verify_policy(
+        "demo-api", desired
+    )
 
     assert len(violations) == 1
     violation = violations[0]
@@ -538,4 +567,4 @@ def test_check_network_error_paths(stdout: str, message: str) -> None:
         return result(argv, code=1, stdout=stdout, stderr="denied")
 
     with pytest.raises(CapabilityError, match=message):
-        policy.check_network(FakeRunner(handler), "demo-api", "pypi.org:443")
+        SbxPolicyGateway(FakeRunner(handler)).check("demo-api", "pypi.org:443")

@@ -12,9 +12,7 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, project
-from sandboxspec import policy as policy_shim
-from sandboxspec import verify as verify_shim
+from sandboxspec import bootstrap
 from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
@@ -22,7 +20,7 @@ from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.adapters.sbx_secrets import SbxSecretGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway, _parse_metadata
 from sandboxspec.adapters.state_store import StateStore
-from sandboxspec.commands import verify as verify_command
+from sandboxspec.domain import verification as verification_domain
 from sandboxspec.domain.environment import SandboxInfo
 from sandboxspec.domain.errors import CapabilityError
 from sandboxspec.domain.guardrails import GuardrailFinding
@@ -34,6 +32,7 @@ from sandboxspec.domain.network import (
     PolicyPlan,
     PolicyViolation,
     RuleDecision,
+    _probe_target,
 )
 from sandboxspec.domain.project import Receipt, receipt_config_hashes
 from sandboxspec.domain.security import SecurityIssue
@@ -54,8 +53,9 @@ from sandboxspec.domain.verification import (
     workspace_receipt_check,
 )
 from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import verify as verify_command
 from sandboxspec.services import verify_project as verify_service
-from sandboxspec.services.project_context import ProjectContext
+from sandboxspec.services.project_context import ProjectContext, recreation_reasons
 from sandboxspec.services.verify_project import VerificationPorts, VerifyProjectService
 from tests.fake_runner import (
     FakeRunner,
@@ -64,6 +64,7 @@ from tests.fake_runner import (
     sandbox_list,
     settings_payload,
 )
+from tests.support import load_project_context, write_receipt
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _FIXED_TIMESTAMP = "2031-02-03T04:05:06Z"
@@ -91,7 +92,7 @@ def _context(
     *,
     project_root: Path | None = None,
 ) -> ProjectContext:
-    return project.load_context(
+    return load_project_context(
         "demo-api",
         root=repo_root,
         state=state,
@@ -107,7 +108,7 @@ def _commissioned_context(
     state = StateStore(tmp_path / "state")
     neutral = FakeRunner(lambda argv, _kwargs: result(argv))
     context = _context(repo_root, state, neutral)
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
@@ -142,7 +143,7 @@ def _sandbox_info(**overrides: Any) -> SandboxInfo:
 
 def _allowed_map(composed: ComposedRules) -> dict[str, bool]:
     return {
-        policy_shim._probe_target(rule.destination): rule.decision == RuleDecision.ALLOW
+        _probe_target(rule.destination): rule.decision == RuleDecision.ALLOW
         for rule in composed.all_rules()
     }
 
@@ -1019,7 +1020,7 @@ def test_golden_full_pass_report_and_shim_parity(repo_root: Path, tmp_path: Path
         ]
     )
     assert presentation.format_report(report) == golden
-    assert verify_shim.format_report(report) == golden
+    assert presentation.format_report(report) == golden
     revealed = VerifyReport(
         project="demo-api",
         checks=[Check("sandbox identity", CheckStatus.FAIL, "sandbox does not exist")],
@@ -1030,36 +1031,28 @@ def test_golden_full_pass_report_and_shim_parity(repo_root: Path, tmp_path: Path
         "  [FAIL] sandbox identity: sandbox does not exist\n"
         "  WARNING: leaked token <redacted>"
     )
-    assert verify_shim.verify_project(context) == report
+    assert bootstrap.build_verify_project_service(context).verify(context) == report
 
 
-def test_shim_reexports_domain_models_and_builds_ports(
+def test_verification_models_ports_and_build_ports_wiring(
     repo_root: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert verify_shim.Check is Check
-    assert verify_shim.CheckStatus is CheckStatus
-    assert verify_shim.VerifyReport is VerifyReport
-    assert verify_shim.VerificationPorts is VerificationPorts
-    assert verify_shim.VerifyProjectService is VerifyProjectService
+    assert Check is verification_domain.Check
+    assert CheckStatus is verification_domain.CheckStatus
+    assert VerifyReport is verification_domain.VerifyReport
+    assert VerificationPorts is verify_service.VerificationPorts
+    assert VerifyProjectService is verify_service.VerifyProjectService
+    check = Check("sandbox identity", "PASS", "ok")
+    assert check.status is CheckStatus.PASS
+    assert check.to_dict() == {"name": "sandbox identity", "status": "PASS", "detail": "ok"}
+    assert VerifyReport(project="demo-api").failed is False
+    assert not (_ROOT / "verify.py").exists()
+    assert "sandboxspec.verify" not in _imports(_ROOT / "services" / "verify_project.py")
 
     _state, context = _commissioned_context(repo_root, tmp_path)
-    seen: list[tuple[object, object]] = []
-
-    class _FakeService:
-        def __init__(self, ports: VerificationPorts) -> None:
-            self.ports = ports
-
-        def verify(self, active: ProjectContext) -> VerifyReport:
-            seen.append((self.ports, active))
-            return VerifyReport(project="demo-api")
-
-    monkeypatch.setattr(verify_shim, "VerifyProjectService", _FakeService)
-    assert verify_shim.verify_project(context) == VerifyReport(project="demo-api")
-    assert len(seen) == 1
-    ports, active = seen[0]
-    assert active is context
+    ports = bootstrap.build_verification_ports(context)
     assert isinstance(ports, VerificationPorts)
     assert isinstance(ports.environment, SbxEnvironmentGateway)
     assert isinstance(ports.settings, SbxSettingsGateway)
@@ -1068,6 +1061,8 @@ def test_shim_reexports_domain_models_and_builds_ports(
     assert isinstance(ports.secrets, SbxSecretGateway)
     assert isinstance(ports.hasher, ConfigFileHasher)
     assert ports.state is context.state
+    service = VerifyProjectService(ports)
+    assert isinstance(service, VerifyProjectService)
 
     rendered: list[VerifyReport] = []
     monkeypatch.setattr(
@@ -1075,7 +1070,7 @@ def test_shim_reexports_domain_models_and_builds_ports(
         "format_report",
         lambda report: rendered.append(report) or "rendered report",
     )
-    assert verify_shim.format_report(VerifyReport(project="demo-api")) == "rendered report"
+    assert presentation.format_report(VerifyReport(project="demo-api")) == "rendered report"
     assert rendered == [VerifyReport(project="demo-api")]
 
 
@@ -1099,7 +1094,7 @@ def test_malformed_receipt_config_hashes_do_not_break_recreation_or_verification
                 "config_hashes": malformed,
             }
         )
-        reasons = project.recreation_reasons(context)
+        reasons = recreation_reasons(context)
         assert "native environment layers changed (creation-time options or ports)" in reasons
 
     passing = _pass_runner(repo_root, tmp_path)
@@ -1112,7 +1107,7 @@ def test_malformed_receipt_config_hashes_do_not_break_recreation_or_verification
                 "config_hashes": malformed,
             }
         )
-        report = verify_shim.verify_project(passing)
+        report = bootstrap.build_verify_project_service(passing).verify(passing)
         checks = {check.name: check for check in report.checks}
         assert checks["configuration drift"] == Check(
             "configuration drift",
@@ -1156,9 +1151,14 @@ def test_thin_verify_command_output_evidence_and_exit_code(
         verified.append(active)
         return reports[0]
 
-    monkeypatch.setattr(cli, "project_context", project_context)
-    monkeypatch.setattr(cli, "project_from_environment", lambda: None)
-    monkeypatch.setattr(verify_shim, "verify_project", verify_project)
+    app = SimpleNamespace(
+        settings=bootstrap.load_settings({}),
+        project_from_environment=lambda: None,
+        project_context=project_context,
+    )
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
+    fake_service = SimpleNamespace(verify=verify_project)
+    monkeypatch.setattr(bootstrap, "build_verify_project_service", lambda _context: fake_service)
 
     assert verify_command.main([]) == 5
     captured = capsys.readouterr()
@@ -1203,14 +1203,13 @@ def test_thin_verify_command_output_evidence_and_exit_code(
 
 
 def test_thin_verify_command_and_service_import_boundaries() -> None:
-    command_imports = _imports(_ROOT / "commands" / "verify.py")
-    assert "sandboxspec.cli" in command_imports
-    assert "sandboxspec.verify" in command_imports
+    command_imports = _imports(_ROOT / "entrypoints" / "commands" / "verify.py")
+    assert "sandboxspec.bootstrap" in command_imports
+    assert "sandboxspec.entrypoints" in command_imports
     assert (
         not {
-            "sandboxspec.bootstrap",
-            "sandboxspec.entrypoints",
             "sandboxspec.project",
+            "sandboxspec.verify",
             "sandboxspec.services.verify_project",
         }
         & command_imports

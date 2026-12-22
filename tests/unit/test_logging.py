@@ -12,14 +12,16 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import app, cli, config, recovery
+from sandboxspec import bootstrap, config
 from sandboxspec.adapters.native_runner import CommandResult, Runner
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
-from sandboxspec.commands import discover as discover_command
-from sandboxspec.errors import AppError, CapabilityError
-from sandboxspec.state import StateStore
+from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain.errors import AppError, CapabilityError
+from sandboxspec.entrypoints import cli
+from sandboxspec.entrypoints.cli import main as app_main
+from sandboxspec.entrypoints.commands import discover as discover_command
 from tests.fake_runner import FakeRunner, inspect_payload, result
-from tests.support import repository
+from tests.support import plan_backup, repository
 
 _HANDLER_NAME = "sandboxspec-stderr"
 _SAMPLE_VALUE = "sk-1234567890abcdefghij"
@@ -92,9 +94,9 @@ def test_repeated_entrypoint_calls_keep_single_handler_and_stdout(
 ) -> None:
     cli.configure_logging()
     assert len(_stderr_handlers()) == 1
-    assert app.main(["--help"]) == 0
+    assert app_main(["--help"]) == 0
     first = capsys.readouterr()
-    assert app.main(["--help"]) == 0
+    assert app_main(["--help"]) == 0
     second = capsys.readouterr()
     assert len(_stderr_handlers()) == 1
     assert first.err == second.err == ""
@@ -106,7 +108,7 @@ def test_representative_command_stdout_and_stderr_are_unchanged(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     user_root = config.user_config_root()
-    assert app.main(["config", "path"]) == 0
+    assert app_main(["config", "path"]) == 0
     captured = capsys.readouterr()
     assert captured.out == f"{user_root}\nexists: no\n"
     assert captured.err == ""
@@ -118,14 +120,16 @@ def test_project_plan_logs_identifiers_to_stderr_and_keeps_stdout_separate(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     cli.configure_logging()
-    monkeypatch.setattr(cli, "build_runner", lambda: FakeRunner(_plan_handler))
+    settings = bootstrap.load_settings()
+    app = bootstrap.build_app(settings, runner_factory=lambda: FakeRunner(_plan_handler))
     caplog.set_level(logging.INFO)
-    assert app.main(["plan", "--project", "demo-api"]) == 0
+    with bootstrap.settings_scope(settings), bootstrap.use_app(app):
+        assert app_main(["plan", "--project", "demo-api"]) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith("== Project provisioning plan ==\n")
     assert "loaded project context" not in captured.out
     assert "INFO:" not in captured.out
-    records = [record for record in caplog.records if record.name == "sandboxspec.project"]
+    records = [record for record in caplog.records if record.name == "sandboxspec.bootstrap"]
     loaded = next(record for record in records if "loaded project context" in record.getMessage())
     assert "demo-api" in loaded.getMessage()
     assert "%s" in str(loaded.msg)
@@ -149,7 +153,7 @@ def test_handled_failure_log_redacts_secret_and_keeps_stdout(
 
     monkeypatch.setattr(SbxGuestGateway, "list_sessions", fail_sessions)
     capsys.readouterr()
-    plan = recovery.plan_backup(FakeRunner(_inspect_handler), state=state, project=project_data)
+    plan = plan_backup(FakeRunner(_inspect_handler), state=state, project=project_data)
     assert plan.project == "demo-api"
     records = [
         record for record in caplog.records if record.name == "sandboxspec.services.backup_project"
@@ -200,9 +204,11 @@ def test_discover_unavailable_probe_keeps_default_stderr_clean_and_log_is_redact
 ) -> None:
     cli.configure_logging()
     runner = FakeRunner(_discover_handler)
-    monkeypatch.setattr(cli, "build_runner", lambda: runner)
+    settings = bootstrap.load_settings()
+    app = bootstrap.build_app(settings, runner_factory=lambda: runner)
     capsys.readouterr()
-    assert app.main(["discover"]) == 0
+    with bootstrap.settings_scope(settings), bootstrap.use_app(app):
+        assert app_main(["discover"]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
     assert "Read-only discovery evidence written to " in captured.out
@@ -226,7 +232,7 @@ def test_cli_error_stderr_is_not_duplicated_by_logging(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     cli.configure_logging()
-    assert app.main(["plan", "--project", "missing-project"]) == 2
+    assert app_main(["plan", "--project", "missing-project"]) == 2
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == (

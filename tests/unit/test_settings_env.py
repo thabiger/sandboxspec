@@ -7,9 +7,12 @@ from types import MappingProxyType
 import pytest
 import yaml
 
-from sandboxspec import app, bootstrap, cli, config, state, tui
+from sandboxspec import bootstrap, config
 from sandboxspec.adapters.native_runner import Runner
-from sandboxspec.errors import ConfigError, SecurityBlock
+from sandboxspec.adapters.state_store import StateStore, default_state_root
+from sandboxspec.domain.errors import ConfigError, SecurityBlock
+from sandboxspec.entrypoints import tui
+from sandboxspec.entrypoints.cli import main as app_main
 from tests.support import repository
 
 
@@ -112,15 +115,15 @@ def test_state_root_precedence_and_explicit_state_store(tmp_path: Path) -> None:
             "XDG_STATE_HOME": str(tmp_path / "xdg-state"),
         }
     )
-    assert state.default_state_root(explicit) == explicit_path
+    assert default_state_root(explicit) == explicit_path
 
     xdg = config.AppSettings.from_environ({"XDG_STATE_HOME": f" {tmp_path / 'xdg-state'} "})
-    assert state.default_state_root(xdg) == tmp_path / "xdg-state" / "sandboxspec"
+    assert default_state_root(xdg) == tmp_path / "xdg-state" / "sandboxspec"
 
     default = config.AppSettings.from_environ({})
-    assert state.default_state_root(default) == Path.home() / ".local" / "state" / "sandboxspec"
+    assert default_state_root(default) == Path.home() / ".local" / "state" / "sandboxspec"
 
-    store = state.StateStore(settings=explicit, repo_root=tmp_path / "repo-root")
+    store = StateStore(settings=explicit, repo_root=tmp_path / "repo-root")
     assert store.root == explicit_path.resolve()
     assert (store.root / "receipts").is_dir()
 
@@ -160,21 +163,21 @@ def test_settings_scope_reuses_snapshot_and_restores_environment(
         assert config.current_settings() is settings
         monkeypatch.setenv("SANDBOXSPEC_CONFIG", str(second))
         assert config.user_config_root() == first.resolve()
-        with cli.settings_scope() as nested:
+        with bootstrap.settings_scope() as nested:
             assert nested is settings
-            assert cli.project_from_environment(settings=settings) is None
+            assert bootstrap.project_from_environment(settings=settings) is None
 
     assert config.user_config_root() == second.resolve()
 
 
 def test_cli_project_and_backup_helpers_use_explicit_settings() -> None:
     settings = config.AppSettings.from_environ({"PROJECT": " demo-api ", "BACKUP": " backup-7 "})
-    assert cli.project_from_environment(settings) == "demo-api"
-    assert cli.backup_from_environment(settings) == "backup-7"
+    assert bootstrap.project_from_environment(settings) == "demo-api"
+    assert bootstrap.backup_from_environment(settings) == "backup-7"
 
     empty = config.AppSettings.from_environ({"PROJECT": "  ", "BACKUP": ""})
-    assert cli.project_from_environment(empty) is None
-    assert cli.backup_from_environment(empty) is None
+    assert bootstrap.project_from_environment(empty) is None
+    assert bootstrap.backup_from_environment(empty) is None
 
 
 def test_raw_mode_supported_uses_settings_term(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,9 +201,9 @@ def test_app_main_snapshots_environment_per_invocation(
     first = tmp_path / "first-config"
     second = tmp_path / "second-config"
     monkeypatch.setenv("SANDBOXSPEC_CONFIG", f" {first} ")
-    assert app.main(["config", "path"]) == 0
+    assert app_main(["config", "path"]) == 0
     assert capsys.readouterr().out == f"{first.resolve()}\nexists: no\n"
 
     monkeypatch.setenv("SANDBOXSPEC_CONFIG", str(second))
-    assert app.main(["config", "path"]) == 0
+    assert app_main(["config", "path"]) == 0
     assert capsys.readouterr().out == f"{second.resolve()}\nexists: no\n"

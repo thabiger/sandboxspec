@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import opencode, security
-from sandboxspec.domain import secrets
+from sandboxspec.adapters.native_runner import redact_text as runner_redact_text
+from sandboxspec.domain import secrets, security
 from sandboxspec.domain.errors import SecurityBlock
-from sandboxspec.runner import redact_text as runner_redact_text
+from tests.support import compose_opencode_config
 
 _CATALOG = (
     ("sbx_cloud_secret", r"sbx-cs-[A-Za-z0-9_-]{8,}"),
@@ -79,7 +79,7 @@ def test_private_key_is_detected_by_security_but_not_opencode(tmp_path: Path) ->
     target.parent.mkdir(parents=True)
     target.write_text(json.dumps({"apiKey": marker}), encoding="utf-8")
     # OpenCode scanning checks token shapes only.
-    composed = opencode.compose_config(
+    composed = compose_opencode_config(
         root, ["config/opencode/private-key.json"], inference_mode="hosted"
     )
     assert composed == {"apiKey": marker}
@@ -91,7 +91,7 @@ def test_opencode_token_secret_message_is_unchanged(tmp_path: Path) -> None:
     target.parent.mkdir(parents=True)
     target.write_text(json.dumps({"apiKey": "sk-abcdefghijklmnop"}), encoding="utf-8")
     with pytest.raises(SecurityBlock) as excinfo:
-        opencode.compose_config(root, ["config/opencode/secret.json"], inference_mode="hosted")
+        compose_opencode_config(root, ["config/opencode/secret.json"], inference_mode="hosted")
     assert str(excinfo.value) == (
         "credential-shaped value in native OpenCode config: config/opencode/secret.json"
     )

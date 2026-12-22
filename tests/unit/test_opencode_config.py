@@ -11,9 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import opencode, variables
 from sandboxspec.adapters.opencode_store import OpenCodeStore, write_composed_config
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.domain import opencode as opencode_domain
+from sandboxspec.domain import variables
 from sandboxspec.domain.errors import CapabilityError, ConfigError, SecurityBlock
 from sandboxspec.domain.opencode import (
     find_local_provider_base_urls,
@@ -26,7 +27,7 @@ from sandboxspec.domain.opencode import (
     validate_config_reference,
 )
 from sandboxspec.services import ports
-from tests.fake_runner import FakeRunner
+from tests.fake_runner import FakeRunner, result
 from tests.support import repository
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
@@ -115,28 +116,46 @@ def test_opencode_store_adapter_boundaries() -> None:
     assert "def _scan_for_secrets" not in guest_source
 
 
-def test_shim_pure_rule_identities() -> None:
-    assert opencode.merge_json is opencode_domain.merge_json
-    assert opencode.managed_config_matches is opencode_domain.managed_config_matches
-    assert opencode.find_local_provider_base_urls is opencode_domain.find_local_provider_base_urls
-    assert opencode.resolve_settings_strings is opencode_domain.resolve_settings_strings
-    assert opencode.scan_for_secrets is opencode_domain.scan_for_secrets
-    assert opencode.prepare_composed_config is opencode_domain.prepare_composed_config
-    assert opencode.validate_config_document is opencode_domain.validate_config_document
-    assert opencode.validate_config_reference is opencode_domain.validate_config_reference
-    assert opencode._find_local_provider_base_urls is opencode_domain.find_local_provider_base_urls
-    assert opencode._resolve_settings_strings is opencode_domain.resolve_settings_strings
-    assert opencode._scan_for_secrets is opencode_domain.scan_for_secrets
+def test_domain_opencode_rule_exports_and_deleted_shim() -> None:
+    for name in (
+        "merge_json",
+        "managed_config_matches",
+        "find_local_provider_base_urls",
+        "resolve_settings_strings",
+        "scan_for_secrets",
+        "prepare_composed_config",
+        "validate_config_document",
+        "validate_config_reference",
+    ):
+        assert callable(getattr(opencode_domain, name))
+    assert opencode_domain.find_local_provider_base_urls is find_local_provider_base_urls
+    assert opencode_domain.merge_json is merge_json
+    assert not hasattr(opencode_domain, "_find_local_provider_base_urls")
+    assert not hasattr(opencode_domain, "_resolve_settings_strings")
+    assert not hasattr(opencode_domain, "_scan_for_secrets")
+    assert not (_ROOT / "opencode.py").exists()
 
 
 def test_production_consumers_no_longer_import_opencode_shim() -> None:
     for path in sorted(_ROOT.rglob("*.py")):
-        if path == _ROOT / "opencode.py":
-            continue
         imports = _imports(path)
         assert "sandboxspec.opencode" not in imports, path
-    assert "sandboxspec.opencode" not in _imports(_ROOT / "project.py")
-    assert "sandboxspec.opencode" not in _imports(_ROOT / "verify.py")
+    for relative in (
+        "bootstrap.py",
+        "adapters/opencode_store.py",
+        "services/project_context.py",
+        "services/project_commissioning.py",
+        "services/backup_project.py",
+        "services/provision_project.py",
+        "services/reconcile_project.py",
+        "services/restore_project.py",
+        "services/verify_project.py",
+        "entrypoints/commands/init.py",
+        "entrypoints/commands/provision.py",
+        "entrypoints/commands/reconcile.py",
+        "entrypoints/commands/verify.py",
+    ):
+        assert "sandboxspec.opencode" not in _imports(_ROOT / relative), relative
 
 
 def test_merge_json_nested_objects_arrays_scalars_and_mutation() -> None:
@@ -649,10 +668,10 @@ def test_catalog_fixture_composed_hash_and_bytes_parity(repo_root: Path, tmp_pat
     )
 
 
-def test_shim_legacy_signatures() -> None:
-    signature = inspect.signature(opencode.compose_config)
+def test_store_and_adapter_signatures() -> None:
+    signature = inspect.signature(OpenCodeStore.compose_config)
     assert list(signature.parameters) == [
-        "repo_root",
+        "self",
         "files",
         "local_endpoint",
         "inference_mode",
@@ -665,87 +684,66 @@ def test_shim_legacy_signatures() -> None:
     assert signature.parameters["inference_mode"].default is inspect.Parameter.empty
     assert signature.parameters["project_root"].default is None
     assert signature.parameters["variables"].default is None
-    write_signature = inspect.signature(opencode.write_composed_config)
+    write_signature = inspect.signature(write_composed_config)
     assert list(write_signature.parameters) == ["path", "composed"]
-    deploy_signature = inspect.signature(opencode.deploy_config)
-    assert list(deploy_signature.parameters) == [
-        "runner",
-        "sandbox",
-        "composed_path",
-        "confirmed",
-    ]
-    assert deploy_signature.parameters["confirmed"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert list(inspect.signature(opencode.list_sessions).parameters) == [
-        "runner",
+    store_write = inspect.signature(OpenCodeStore.write_composed_config)
+    assert list(store_write.parameters) == ["self", "path", "composed"]
+    deploy_signature = inspect.signature(SbxGuestGateway.deploy_opencode_config)
+    assert list(deploy_signature.parameters) == ["self", "sandbox", "composed_path"]
+    assert "confirmed" not in deploy_signature.parameters
+    assert list(inspect.signature(SbxGuestGateway.list_sessions).parameters) == [
+        "self",
         "sandbox",
         "directory",
     ]
-    assert list(inspect.signature(opencode.export_sessions).parameters) == [
-        "runner",
+    assert list(inspect.signature(SbxGuestGateway.export_sessions).parameters) == [
+        "self",
         "sandbox",
         "directory",
         "destination",
     ]
 
 
-def test_shim_compose_config_delegates_with_repository(
-    monkeypatch: pytest.MonkeyPatch, repo_root: Path
+def test_store_compose_config_forwards_options_to_domain_preparation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    store, resolver = _store_with(tmp_path, {"a.json": '{"model": "local/llama"}'})
     captured: dict[str, object] = {}
 
-    class FakeRepository:
-        def __init__(self, root: Path, *, settings: object) -> None:
-            captured["root"] = root
-            captured["settings"] = settings
+    def fake_prepare(
+        composed: dict[str, object],
+        *,
+        local_endpoint: str | None = None,
+        inference_mode: str = "",
+        variables: dict[str, str] | None = None,
+    ) -> dict[str, object]:
+        captured["composed"] = composed
+        captured["local_endpoint"] = local_endpoint
+        captured["inference_mode"] = inference_mode
+        captured["variables"] = variables
+        return {"prepared": True}
 
-    class FakeStore:
-        def __init__(self, resolver: object) -> None:
-            captured["resolver"] = resolver
-
-        def compose_config(
-            self,
-            files: list[str],
-            *,
-            local_endpoint: str | None = None,
-            inference_mode: str = "",
-            project_root: str | Path | None = None,
-            variables: dict[str, str] | None = None,
-        ) -> dict[str, object]:
-            captured["files"] = files
-            captured["kwargs"] = {
-                "local_endpoint": local_endpoint,
-                "inference_mode": inference_mode,
-                "project_root": project_root,
-                "variables": variables,
-            }
-            return {"delegated": True}
-
-    settings = object()
-    monkeypatch.setattr(opencode, "CatalogRepository", FakeRepository)
-    monkeypatch.setattr(opencode, "OpenCodeStore", FakeStore)
-    monkeypatch.setattr(opencode.config, "current_settings", lambda: settings)
-    result = opencode.compose_config(
-        str(repo_root),
-        ["a.json", "b.json"],
+    monkeypatch.setattr("sandboxspec.adapters.opencode_store.prepare_composed_config", fake_prepare)
+    result = store.compose_config(
+        ["a.json"],
         local_endpoint=_ENDPOINT,
         inference_mode="hosted",
         project_root="projects/demo",
         variables={"A": "B"},
     )
-    assert result == {"delegated": True}
-    assert captured["root"] == repo_root
-    assert captured["settings"] is settings
-    assert isinstance(captured["resolver"], FakeRepository)
-    assert captured["files"] == ["a.json", "b.json"]
-    assert captured["kwargs"] == {
+    assert result == {"prepared": True}
+    assert resolver.calls == [
+        ("a.json", {"project_root": "projects/demo", "allowed_suffixes": (".json", ".jsonc")})
+    ]
+    assert captured == {
+        "composed": {"model": "local/llama"},
         "local_endpoint": _ENDPOINT,
         "inference_mode": "hosted",
-        "project_root": "projects/demo",
         "variables": {"A": "B"},
     }
 
 
-def test_shim_write_composed_config_delegates_to_adapter(
+def test_store_write_method_delegates_to_module_writer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sentinel = tmp_path / "out.json"
@@ -755,45 +753,36 @@ def test_shim_write_composed_config_delegates_to_adapter(
         calls.append((path, composed))
         return sentinel
 
-    monkeypatch.setattr(opencode.opencode_store, "write_composed_config", fake_write)
+    monkeypatch.setattr("sandboxspec.adapters.opencode_store.write_composed_config", fake_write)
     composed = {"model": "local/x"}
-    assert opencode.write_composed_config("target.json", composed) == sentinel
+    assert OpenCodeStore().write_composed_config("target.json", composed) == sentinel
     assert calls == [("target.json", composed)]
 
 
-def test_shim_guest_wrappers_delegate_and_require_confirmation(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_guest_gateway_deploy_and_session_methods_drive_native_runner(
+    tmp_path: Path,
 ) -> None:
-    calls: list[tuple[object, ...]] = []
-
-    class FakeGateway:
-        def __init__(self, runner: FakeRunner) -> None:
-            self.runner = runner
-
-        def deploy_opencode_config(self, sandbox: str, composed_path: object) -> object:
-            calls.append(("deploy", sandbox, composed_path))
-            return "deploy-result"
-
-        def list_sessions(self, sandbox: str, directory: str) -> list[str]:
-            calls.append(("list", sandbox, directory))
-            return ["s1"]
-
-        def export_sessions(self, sandbox: str, directory: str, destination: object) -> list[str]:
-            calls.append(("export", sandbox, directory, destination))
-            return ["s1"]
-
-    runner = FakeRunner()
-    monkeypatch.setattr(opencode, "SbxGuestGateway", FakeGateway)
     composed = tmp_path / "config.json"
-    assert opencode.deploy_config(runner, "demo", composed, confirmed=True) == "deploy-result"
-    assert opencode.list_sessions(runner, "demo", "/work") == ["s1"]
-    assert opencode.export_sessions(runner, "demo", "/work", tmp_path) == ["s1"]
-    assert calls == [
-        ("deploy", "demo", composed),
-        ("list", "demo", "/work"),
-        ("export", "demo", "/work", tmp_path),
-    ]
-    with pytest.raises(SecurityBlock) as exc:
-        opencode.deploy_config(runner, "demo", composed, confirmed=False)
-    assert str(exc.value) == "explicit confirmation is required before deploying OpenCode config"
-    assert runner.calls == []
+    composed.write_text('{"model": "local/llama"}', encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def handler(argv: list[str], _kwargs: dict[str, object]):
+        calls.append(list(argv))
+        if argv[:2] == ["sbx", "exec"]:
+            command = argv[argv.index("--") + 1 :]
+            if command[:1] == ["cat"]:
+                return result(argv, stdout=composed.read_text(encoding="utf-8"))
+            if command[:2] == ["opencode", "session"] and "list" in command:
+                return result(argv, stdout=json.dumps([{"id": "s1"}]))
+            if command[:1] == ["opencode"] and "export" in command:
+                return result(argv, stdout=json.dumps({"session": "s1"}))
+        return result(argv)
+
+    gateway = SbxGuestGateway(FakeRunner(handler))
+    assert "confirmed" not in inspect.signature(gateway.deploy_opencode_config).parameters
+    outcome = gateway.deploy_opencode_config("demo", composed)
+    assert outcome.stdout == '{"model": "local/llama"}'
+    assert any(call[:2] == ["sbx", "cp"] for call in calls)
+    assert gateway.list_sessions("demo", "/work") == ["s1"]
+    assert gateway.export_sessions("demo", "/work", tmp_path) == ["s1"]
+    assert (tmp_path / "session-s1.json").is_file()

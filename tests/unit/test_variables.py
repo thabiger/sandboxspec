@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from sandboxspec import environment, variables
-from sandboxspec.environment import NativeEnvFile
-from sandboxspec.errors import ConfigError
+from sandboxspec.domain import environment, variables
+from sandboxspec.domain.environment import NativeEnvFile
+from sandboxspec.domain.errors import ConfigError
 
 
 def test_resolve_string_substitutes_strict_placeholders() -> None:

@@ -42,7 +42,7 @@ dev = [
 ]
 
 [project.scripts]
-sandboxspec = "sandboxspec.app:main"
+sandboxspec = "sandboxspec.entrypoints.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -129,36 +129,24 @@ ban-relative-imports = "all"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004", "ANN", "ARG", "D"]
-# Typer boolean options are CLI flags, not flag arguments in our own API.
-"**/entrypoints/cli*" = ["FBT001", "FBT002"]
-# Per-file ignores for legacy files.
-"src/sandboxspec/app.py" = ["T201"]
-"src/sandboxspec/cli.py" = ["T201"]
-"src/sandboxspec/commands/backup.py" = ["T201"]
-"src/sandboxspec/commands/config.py" = ["T201"]
-"src/sandboxspec/commands/connect.py" = ["T201"]
-"src/sandboxspec/commands/discover.py" = ["ANN401", "T201"]
-"src/sandboxspec/commands/platform.py" = ["T201"]
-"src/sandboxspec/commands/provision.py" = ["T201"]
-"src/sandboxspec/commands/reconcile.py" = ["T201"]
-"src/sandboxspec/commands/remove.py" = ["T201"]
-"src/sandboxspec/commands/restore.py" = ["T201"]
-"src/sandboxspec/commands/verify.py" = ["T201"]
+# CLI entry points own argparse flags and explicit stdout/stderr output.
+"**/entrypoints/cli*" = ["FBT001", "FBT002", "T201"]
 "src/sandboxspec/domain/scaffold.py" = ["PLR0913"]
+"src/sandboxspec/entrypoints/commands/backup.py" = ["T201"]
+"src/sandboxspec/entrypoints/commands/config.py" = ["T201"]
+"src/sandboxspec/entrypoints/commands/connect.py" = ["T201"]
+"src/sandboxspec/entrypoints/commands/discover.py" = ["ANN401", "T201"]
+"src/sandboxspec/entrypoints/commands/host.py" = ["T201"]
 "src/sandboxspec/entrypoints/commands/init.py" = ["C901", "PLR0912", "PLR0913", "PLR0915", "T201"]
+"src/sandboxspec/entrypoints/commands/provision.py" = ["T201"]
+"src/sandboxspec/entrypoints/commands/reconcile.py" = ["T201"]
+"src/sandboxspec/entrypoints/commands/remove.py" = ["T201"]
+"src/sandboxspec/entrypoints/commands/restore.py" = ["T201"]
+"src/sandboxspec/entrypoints/commands/verify.py" = ["T201"]
 "src/sandboxspec/entrypoints/tui.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "RUF001"]
-"src/sandboxspec/environment.py" = ["ANN401", "C901", "PLR0912", "PLR0913", "PLR0915"]
 "src/sandboxspec/errors.py" = ["N818"]
-"src/sandboxspec/opencode.py" = ["PLR0913"]
-"src/sandboxspec/project.py" = ["PLR0913"]
-"src/sandboxspec/policy.py" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]
-"src/sandboxspec/recovery.py" = ["PLR0913"]
 "src/sandboxspec/adapters/native_runner.py" = ["PLR0913", "S603"]
-"src/sandboxspec/scaffold.py" = ["PLR0913"]
-"src/sandboxspec/security.py" = ["PLR0912"]
 "src/sandboxspec/services/scaffold_project.py" = ["C901", "PLR0912", "PLR0913", "PLR0915"]
-"src/sandboxspec/settings.py" = ["ANN401", "C901", "PLR0911", "PLR0912", "S112"]
-"src/sandboxspec/state.py" = ["ANN401"]
 "tests/fake_runner.py" = ["PLR0913"]
 "tests/integration/test_cli_fake.py" = ["PLR0913", "PLR0917", "S603"]
 "tests/unit/test_config.py" = ["S104"]
@@ -188,51 +176,6 @@ max-complexity-allowed = 10
 [tool.importlinter]
 root_package = "sandboxspec"
 include_external_packages = true
-
-[[tool.importlinter.contracts]]
-name = "Layer boundaries: entry points do not reach adapters directly"
-type = "forbidden"
-source_modules = ["sandboxspec.app", "sandboxspec.commands", "sandboxspec.scaffold"]
-forbidden_modules = [
-  "sandboxspec.config", "sandboxspec.runner", "sandboxspec.state", "yaml", "subprocess",
-]
-ignore_imports = [
-  "sandboxspec.adapters.config_files -> yaml",
-  "sandboxspec.adapters.native_runner -> subprocess",
-  "sandboxspec.cli -> sandboxspec.config",
-  "sandboxspec.commands.backup -> sandboxspec.bootstrap",
-  "sandboxspec.commands.config -> sandboxspec.bootstrap",
-  "sandboxspec.commands.connect -> sandboxspec.bootstrap",
-  "sandboxspec.commands.discover -> sandboxspec.bootstrap",
-  "sandboxspec.entrypoints.commands.init -> sandboxspec.bootstrap",
-  "sandboxspec.entrypoints.tui -> sandboxspec.bootstrap",
-  "sandboxspec.commands.platform -> sandboxspec.bootstrap",
-  "sandboxspec.commands.provision -> sandboxspec.bootstrap",
-  "sandboxspec.commands.reconcile -> sandboxspec.bootstrap",
-  "sandboxspec.commands.remove -> sandboxspec.bootstrap",
-  "sandboxspec.commands.restore -> sandboxspec.bootstrap",
-  "sandboxspec.project -> sandboxspec.config",
-  "sandboxspec.scaffold -> sandboxspec.bootstrap",
-]
-
-[[tool.importlinter.contracts]]
-name = "Layer boundaries: domain and services do not import adapters or entry points"
-type = "forbidden"
-source_modules = [
-  "sandboxspec.errors", "sandboxspec.guardrails", "sandboxspec.variables", "sandboxspec.plan",
-  "sandboxspec.config", "sandboxspec.environment", "sandboxspec.guest", "sandboxspec.opencode",
-  "sandboxspec.policy", "sandboxspec.project", "sandboxspec.recovery", "sandboxspec.security",
-  "sandboxspec.settings", "sandboxspec.verify",
-]
-forbidden_modules = [
-  "sandboxspec.app", "sandboxspec.cli", "sandboxspec.commands", "sandboxspec.scaffold",
-  "sandboxspec.tui", "sandboxspec.runner", "sandboxspec.state", "yaml", "subprocess",
-]
-ignore_imports = [
-  # Legacy shims still reach yaml/subprocess through these adapter modules.
-  "sandboxspec.adapters.config_files -> yaml",
-  "sandboxspec.adapters.native_runner -> subprocess",
-]
 
 [[tool.importlinter.contracts]]
 name = "Layers: entrypoints -> bootstrap -> adapters -> services -> domain"
@@ -271,7 +214,7 @@ forbidden_modules = [
 # resolves external imports to the top-level package, so the narrow AST test in
 # test_project_spec restricts this source edge to ``urllib.parse`` only.
 ignore_imports = [
-  "sandboxspec.domain.project -> urllib",
+    "sandboxspec.domain.project -> urllib",
 ]
 
 [[tool.importlinter.contracts]]
@@ -279,10 +222,7 @@ name = "Entry points call services and bootstrap, never adapters or config direc
 type = "forbidden"
 source_modules = ["sandboxspec.entrypoints"]
 forbidden_modules = ["sandboxspec.adapters", "sandboxspec.config"]
-ignore_imports = [
-  "sandboxspec.entrypoints.commands.init -> sandboxspec.bootstrap",
-  "sandboxspec.entrypoints.tui -> sandboxspec.bootstrap",
-]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Only bootstrap imports Settings/config"
@@ -294,6 +234,4 @@ source_modules = [
     "sandboxspec.entrypoints",
 ]
 forbidden_modules = ["sandboxspec.config"]
-ignore_imports = [
-  "sandboxspec.bootstrap -> sandboxspec.config",
-]
+allow_indirect_imports = true

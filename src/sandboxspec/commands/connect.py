@@ -1,69 +1,7 @@
-"""Print or prepare the selected OpenCode Desktop connection strategy."""
+"""Compatibility facade for the connect command."""
 
 from __future__ import annotations
 
-import argparse
-import logging
-from collections.abc import Sequence
+from sandboxspec.entrypoints.commands.connect import main
 
-from sandboxspec import bootstrap, cli
-from sandboxspec.entrypoints import presentation
-
-logger = logging.getLogger(__name__)
-
-
-@cli.settings_bound
-def main(argv: Sequence[str] | None = None) -> int:
-    """Print or prepare the selected OpenCode connection strategy."""
-    parser = argparse.ArgumentParser(prog="connect.py")
-    parser.add_argument("--project", default=cli.project_from_environment())
-    parser.add_argument("--managed-service", action="store_true")
-    parser.add_argument("--apply", action="store_true")
-    args = parser.parse_args(argv)
-    context = cli.project_context(args.project)
-    name = context.project.name
-    logger.info(
-        "connect requested: sandbox=%s managed_service=%s apply=%s",
-        name,
-        args.managed_service,
-        args.apply,
-    )
-    service = bootstrap.build_connect_project_service(context)
-    inspection = service.inspect(context)
-    for line in presentation.format_connect_identity_warnings(inspection.findings):
-        print(line)
-    plan = service.plan(
-        context,
-        inspection,
-        managed_service=args.managed_service,
-    )
-    for line in presentation.format_connect_summary(plan):
-        print(line)
-    if plan.strategy == "managed":
-        managed = plan.require_managed()
-        if not args.apply:
-            for line in presentation.format_managed_service_preview(managed):
-                print(line)
-            return 0
-        cli.require_confirmation(
-            digest=cli.plan_hash(name, "managed-service"),
-            provided_hash=None,
-            prompt="Configure and start the guest OpenCode background service?",
-            typed_value=name,
-        )
-        status_text = service.apply_managed(context, plan)
-        logger.info("configured managed OpenCode service: sandbox=%s", name)
-        print(status_text)
-        print(presentation.format_connect_managed_apply_guidance())
-        return 0
-    print(presentation.format_connect_desktop_strategy())
-    issues = service.desktop_issues(context, inspection)
-    for line in presentation.format_connect_desktop_warnings(issues):
-        print(line)
-    for line in presentation.format_connect_desktop_guidance(plan):
-        print(line)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(cli.run_cli(main))
+__all__ = ["main"]

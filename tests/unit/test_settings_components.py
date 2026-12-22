@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import settings
 from sandboxspec.adapters import sbx_settings
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.domain import settings as domain_settings
@@ -28,6 +27,8 @@ from sandboxspec.domain.settings import (
     SettingMeta,
     SettingType,
 )
+from sandboxspec.entrypoints import presentation
+from sandboxspec.services.host_baseline import apply_settings_with_gateway
 from sandboxspec.services.ports import NativeSettingsGateway
 from tests.fake_runner import FakeRunner, result, setting, settings_payload
 
@@ -271,7 +272,7 @@ def test_apply_settings_with_fake_gateway_converges_and_skips() -> None:
     changes = domain_settings.plan_settings(metadata, {"same": False, "k": 5}, ["u"])
     gateway = _FakeSettingsGateway(metadata)
     assert isinstance(gateway, NativeSettingsGateway)
-    result_value = settings.apply_settings_with_gateway(
+    result_value = apply_settings_with_gateway(
         gateway, changes, confirmed=True, extra_keys=("k", "u")
     )
     assert result_value.applied == [changes[1], changes[2]]
@@ -288,12 +289,12 @@ def test_apply_settings_confirmation_and_envvar_blocks_before_loading() -> None:
     changes = domain_settings.plan_settings(metadata, {"k": 2}, [])
     gateway = _FakeSettingsGateway(metadata)
     with pytest.raises(SecurityBlock) as excinfo:
-        settings.apply_settings_with_gateway(gateway, changes, confirmed=False)
+        apply_settings_with_gateway(gateway, changes, confirmed=False)
     assert str(excinfo.value) == "explicit confirmation is required before applying host settings"
     assert gateway.load_calls == []
 
     with pytest.raises(SecurityBlock) as excinfo:
-        settings.apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmed=True)
     assert str(excinfo.value) == "settings plan is blocked by environment overrides: k"
     assert gateway.load_calls == []
 
@@ -304,14 +305,14 @@ def test_apply_settings_rejects_stale_and_missing_before_execute() -> None:
     gateway = _FakeSettingsGateway(metadata)
     gateway.before = {"k": dataclasses.replace(metadata["k"], value=9)}
     with pytest.raises(ConflictError) as excinfo:
-        settings.apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmed=True)
     assert str(excinfo.value) == ("settings plan is stale for k: observed 9, plan expected 1")
     assert gateway.executed == []
 
     gateway = _FakeSettingsGateway(metadata)
     gateway.before = {}
     with pytest.raises(ConflictError) as excinfo:
-        settings.apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmed=True)
     assert str(excinfo.value) == "setting disappeared before apply: k"
     assert gateway.executed == []
 
@@ -322,14 +323,14 @@ def test_apply_settings_rejects_non_convergence_and_missing_after_execute() -> N
     gateway = _FakeSettingsGateway(metadata)
     gateway.after = {"k": dataclasses.replace(metadata["k"], value=99, source="override")}
     with pytest.raises(ConflictError) as excinfo:
-        settings.apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmed=True)
     assert str(excinfo.value) == ("effective value did not converge for k: 99 (source: override)")
     assert gateway.executed == changes
 
     gateway = _FakeSettingsGateway(metadata)
     gateway.after = {}
     with pytest.raises(ConflictError) as excinfo:
-        settings.apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmed=True)
     assert str(excinfo.value) == "setting disappeared after apply: k"
 
     metadata = {"k": _meta("k", "int", 1, default=0, source="override")}
@@ -337,7 +338,7 @@ def test_apply_settings_rejects_non_convergence_and_missing_after_execute() -> N
     gateway = _FakeSettingsGateway(metadata)
     gateway.after = dict(metadata)
     with pytest.raises(ConflictError) as excinfo:
-        settings.apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmed=True)
     assert str(excinfo.value) == "setting override still present after unset: k"
 
 
@@ -451,37 +452,23 @@ def test_adapter_loads_real_shape_payload_and_satisfies_port() -> None:
     assert gateway.get_metadata("new.setting").key == "new.setting"
 
 
-def test_shim_reexports_domain_and_adapter_and_formats_plan() -> None:
-    assert settings.SettingMeta is domain_settings.SettingMeta
-    assert settings.SettingChange is domain_settings.SettingChange
-    assert settings.SettingType is domain_settings.SettingType
-    assert settings.AssertionViolation is domain_settings.AssertionViolation
-    assert settings.ApplyResult is domain_settings.ApplyResult
-    assert settings.plan_settings is domain_settings.plan_settings
-    assert settings.check_assertions is domain_settings.check_assertions
-    assert settings.serialize_value is domain_settings.serialize_value
-    assert settings.platform_keys is domain_settings.platform_keys
-    assert settings._parse_metadata is sbx_settings._parse_metadata
-    assert settings.TRUE_TEXT == "true"
-    assert settings.FALSE_TEXT == "false"
-    assert settings.CONTROL_CHAR_LIMIT == 0x20
-    for name in (
-        "SettingMeta",
-        "SettingChange",
-        "AssertionViolation",
-        "ApplyResult",
-        "SettingType",
-        "load_metadata",
-        "get_metadata",
-        "plan_settings",
-        "check_assertions",
-        "serialize_value",
-        "platform_keys",
-        "format_setting_plan",
-        "apply_settings",
-        "_parse_metadata",
-    ):
-        assert name in settings.__all__
+def test_domain_adapter_exports_and_presentation_formats_plan() -> None:
+    assert domain_settings.SettingMeta is SettingMeta
+    assert domain_settings.SettingChange is SettingChange
+    assert domain_settings.SettingType is SettingType
+    assert domain_settings.AssertionViolation is AssertionViolation
+    assert callable(domain_settings.ApplyResult)
+    assert callable(domain_settings.plan_settings)
+    assert callable(domain_settings.check_assertions)
+    assert callable(domain_settings.serialize_value)
+    assert callable(domain_settings.platform_keys)
+    assert sbx_settings._parse_metadata([{"key": "k", "type": "int", "value": 1}])["k"].key == "k"
+    assert domain_settings.TRUE_TEXT == "true"
+    assert domain_settings.FALSE_TEXT == "false"
+    assert domain_settings.CONTROL_CHAR_LIMIT == 0x20
+    assert not (
+        Path(__file__).resolve().parents[2] / "src" / "sandboxspec" / "settings.py"
+    ).exists()
 
     change = SettingChange(
         "set",
@@ -493,16 +480,16 @@ def test_shim_reexports_domain_and_adapter_and_formats_plan() -> None:
         ("sbx", "settings", "set", "k", "2"),
         blocked_reason="token sk-abcdefghijklmnopqrstuvwxyz blocked",
     )
-    rendered = settings.format_setting_plan([change])
+    rendered = presentation.format_setting_plan([change])
     assert "  ~ k: 1 -> 2 (source: override)" in rendered
     assert "BLOCKED:" in rendered
     assert "<redacted>" in rendered
     assert "sk-abcdefghijklmnopqrstuvwxyz" not in rendered
     assert "sbx settings set k 2" in rendered
-    assert settings.format_setting_plan([]) == "No host settings changes."
+    assert presentation.format_setting_plan([]) == "No host settings changes."
 
 
-def test_shim_wrappers_delegate_to_adapter() -> None:
+def test_adapter_gateway_loads_metadata_with_extra_keys_and_single_key() -> None:
     def handler(argv: list[str], _kwargs: dict[str, Any]):
         if argv == ["sbx", "settings", "ls", "--format", "json"]:
             return result(argv, stdout=json.dumps(settings_payload()))
@@ -516,7 +503,7 @@ def test_shim_wrappers_delegate_to_adapter() -> None:
             return result(argv, stdout=json.dumps(record))
         raise AssertionError(argv)
 
-    runner = FakeRunner(handler)
-    metadata = settings.load_metadata(runner, ["hidden.missing"])
+    gateway = SbxSettingsGateway(FakeRunner(handler))
+    metadata = gateway.load_metadata(["hidden.missing"])
     assert metadata["new.setting"].type is SettingType.INT
-    assert settings.get_metadata(runner, "feature.ssh").key == "feature.ssh"
+    assert gateway.get_metadata("feature.ssh").key == "feature.ssh"

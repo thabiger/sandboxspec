@@ -13,9 +13,11 @@ from urllib.parse import ParseResult, urlparse
 import pytest
 import yaml
 
-from sandboxspec import config, project
+from sandboxspec import config
 from sandboxspec.adapters import config_files
+from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain.catalog import ProfileRuleSpec
+from sandboxspec.domain.errors import ConfigError
 from sandboxspec.domain.project import (
     BackupSpec,
     EnvironmentSpec,
@@ -29,10 +31,15 @@ from sandboxspec.domain.project import (
     WorkspaceContract,
     WorkspaceGitSpec,
 )
-from sandboxspec.errors import ConfigError
-from sandboxspec.state import StateStore
+from sandboxspec.services.project_context import opencode_json, recreation_reasons
 from tests.fake_runner import FakeRunner, result
-from tests.support import repository
+from tests.support import (
+    load_project_context,
+    project_config_hashes,
+    provision_plan,
+    repository,
+    write_receipt,
+)
 
 _MISSING = object()
 _DOMAIN_ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
@@ -997,7 +1004,7 @@ def test_typed_project_context_plan_hash_and_receipt_parity(
     repo_root: Path, tmp_path: Path
 ) -> None:
     state = StateStore(tmp_path / "state")
-    context = project.load_context(
+    context = load_project_context(
         "demo-api",
         root=repo_root,
         state=state,
@@ -1007,21 +1014,21 @@ def test_typed_project_context_plan_hash_and_receipt_parity(
     assert context.project == loaded
     assert context.project.security.mode == "enforced"
 
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert len(plan.digest) == 64
     assert "Project: demo-api" in plan.body
     assert "Workspace mount: mountless (/home/agent/workspace/demo-api)" in plan.body
     assert "  mode: local-only" in plan.body
     assert "  allow_hosted_data_transfer: false" in plan.body
-    assert project.provision_plan(context).digest == plan.digest
+    assert provision_plan(context).digest == plan.digest
 
-    hashes = project.config_hashes(context)
+    hashes = project_config_hashes(context)
     assert hashes["project"] == config_files.file_sha256(repo_root / "projects/demo-api.yaml")
-    assert hashes["opencode"] == config_files.file_sha256_str(project.opencode_json(context))
+    assert hashes["opencode"] == config_files.file_sha256_str(opencode_json(context))
     assert len(hashes["network"]) == 64
     assert len(hashes["template"]) == 64
 
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
@@ -1041,7 +1048,7 @@ def test_typed_project_context_plan_hash_and_receipt_parity(
         "connection": "desktop-ssh",
     }
     context.receipt = receipt
-    assert project.recreation_reasons(context) == []
+    assert recreation_reasons(context) == []
 
 
 @pytest.mark.parametrize(
@@ -1067,7 +1074,7 @@ def test_manifest_endpoint_roundtrips_through_load_context(
     assert loaded.inference.local is not None
     assert loaded.inference.local.endpoint == endpoint
     assert replace(loaded.inference.local, endpoint=endpoint).endpoint == endpoint
-    context = project.load_context(
+    context = load_project_context(
         None,
         root=repo_root,
         state=StateStore(tmp_path / "state"),

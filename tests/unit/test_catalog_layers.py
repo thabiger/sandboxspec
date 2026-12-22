@@ -6,9 +6,10 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import config, guest, policy, scaffold
-from sandboxspec.errors import ConfigError
-from tests.support import repository
+from sandboxspec import bootstrap, config
+from sandboxspec.domain.errors import ConfigError
+from sandboxspec.entrypoints import presentation
+from tests.support import compose_profiles, repository, resolve_template
 
 
 def _write(path: Path, data: str) -> Path:
@@ -71,7 +72,7 @@ def test_same_name_user_override_replaces_shipped_entirely(repo_root: Path) -> N
             "sbx": {"policy": {"allow": {"network": [{"destination": "user.example.com:443"}]}}},
         },
     )
-    composed = policy.compose_profiles(repo_root, ["base"], [], [])
+    composed = compose_profiles(repo_root, ["base"], [], [])
     assert [rule.destination for rule in composed.allows] == ["user.example.com:443"]
 
     _write_yaml(
@@ -82,7 +83,7 @@ def test_same_name_user_override_replaces_shipped_entirely(repo_root: Path) -> N
             "packages": {"apt": ["sqlite3"]},
         },
     )
-    chain = guest.resolve_template(repo_root, "python")
+    chain = resolve_template(repo_root, "python")
     assert chain.order == ["python"]
     assert chain.packages == ["sqlite3"]
     assert chain.checks == []
@@ -94,7 +95,9 @@ def test_invalid_user_override_fails_without_fallback(repo_root: Path) -> None:
     _write(root / "templates/python.yaml", "schema_version: 2\n")
     with pytest.raises(ConfigError, match="schema_version must be 1"):
         repository(repo_root).template("python")
-    listing = scaffold.format_template_list(repo_root)
+    listing = presentation.format_template_list(
+        bootstrap.build_scaffold_project_service(repo_root).template_listing_rows(None)
+    )
     assert "python" in listing
     assert "[invalid:" in listing
     assert "base" in listing
@@ -128,11 +131,11 @@ def test_cross_layer_extends_and_project_local_extension(repo_root: Path, tmp_pa
             "sbx": {"policy": {"allow": {"network": [{"destination": "static.crates.io:443"}]}}},
         },
     )
-    chain = guest.resolve_template(repo_root, "rust-local", project_root=project)
+    chain = resolve_template(repo_root, "rust-local", project_root=project)
     assert chain.order == ["base", "rust", "rust-local"]
     assert "rustc" in chain.packages
     assert "cargo" in chain.packages
-    composed = policy.compose_profiles(repo_root, ["rust-local"], [], [], project_root=project)
+    composed = compose_profiles(repo_root, ["rust-local"], [], [], project_root=project)
     assert {rule.destination for rule in composed.allows} == {
         "crates.io:443",
         "static.crates.io:443",
@@ -143,7 +146,7 @@ def test_cross_layer_extends_and_project_local_extension(repo_root: Path, tmp_pa
         {"schema_version": 1},
     )
     with pytest.raises(ConfigError, match="shadows catalog template"):
-        guest.resolve_template(repo_root, "rust", project_root=project)
+        resolve_template(repo_root, "rust", project_root=project)
 
 
 def test_user_catalog_symlink_escape_is_rejected(repo_root: Path, tmp_path: Path) -> None:

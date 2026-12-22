@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -7,9 +8,19 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import app, cli, config, environment, guest, scaffold
-from sandboxspec.errors import Cancelled, ConfigError
-from tests.support import repository
+from sandboxspec import bootstrap, config
+from sandboxspec.domain.errors import Cancelled, ConfigError
+from sandboxspec.domain.scaffold import DEFAULT_LOCAL_ENDPOINT
+from sandboxspec.entrypoints import tui as entrypoint_tui
+from sandboxspec.entrypoints.cli import ExitCode
+from sandboxspec.entrypoints.cli import main as app_main
+from sandboxspec.entrypoints.commands import init as init_command
+from tests.support import load_composition, repository, resolve_template, scaffold_project
+
+
+def _patch_interactive(monkeypatch: pytest.MonkeyPatch, *, available: bool = True) -> None:
+    monkeypatch.delitem(sys.modules, "sandboxspec.scaffold", raising=False)
+    monkeypatch.setattr(init_command, "_interactive_available", lambda: available)
 
 
 def _write_yaml(path: Path, data: dict[str, Any]) -> Path:
@@ -67,7 +78,7 @@ def test_custom_user_template_detected_and_env_layer_included(
         {"schemaVersion": "1", "agent": "opencode", "sandboxOptions": {"cpus": 4}},
     )
     project = _project(tmp_path, marker="Cargo.toml")
-    created = scaffold.scaffold_project(project, catalog_root=repo_root)
+    created = scaffold_project(project, catalog_root=repo_root)
     assert created.template == "rust"
     assert created.profiles == ("rust", "local-llm", "local-only")
     loaded = repository(repo_root).project(None, project_root=project)
@@ -76,9 +87,9 @@ def test_custom_user_template_detected_and_env_layer_included(
         "catalog:environments/rust.sbxenv.yaml",
         "demo-project.sbxenv.yaml",
     )
-    files = environment.load_composition(repo_root, loaded, project_root=project)
+    files = load_composition(repo_root, loaded, project_root=project)
     assert files[1].path == (user_root / "environments/rust.sbxenv.yaml").resolve()
-    assert guest.resolve_template(repo_root, "rust", project_root=project).order == ["rust"]
+    assert resolve_template(repo_root, "rust", project_root=project).order == ["rust"]
 
 
 def test_detection_glob_priority_tie_fallback_and_non_inheritance(
@@ -94,7 +105,7 @@ def test_detection_glob_priority_tie_fallback_and_non_inheritance(
             "detect": {"files": ["*.csproj"], "priority": 0},
         },
     )
-    assert scaffold.detect_template(project, repo_root) == "csharp"
+    assert bootstrap.build_scaffold_project_service(repo_root).detect_template(project) == "csharp"
 
     marker_project = tmp_path / "priority"
     marker_project.mkdir()
@@ -105,12 +116,18 @@ def test_detection_glob_priority_tie_fallback_and_non_inheritance(
         rust_template,
         {"schema_version": 1, "detect": {"files": ["Cargo.toml"], "priority": 5}},
     )
-    assert scaffold.detect_template(marker_project, repo_root) == "python"
+    assert (
+        bootstrap.build_scaffold_project_service(repo_root).detect_template(marker_project)
+        == "python"
+    )
     _write_yaml(
         rust_template,
         {"schema_version": 1, "detect": {"files": ["Cargo.toml"], "priority": 50}},
     )
-    assert scaffold.detect_template(marker_project, repo_root) == "rust-low"
+    assert (
+        bootstrap.build_scaffold_project_service(repo_root).detect_template(marker_project)
+        == "rust-low"
+    )
 
     tie_project = _project(tmp_path, marker="tie.marker", name="tie-project")
     for name in ("aa-tie", "bb-tie"):
@@ -119,22 +136,24 @@ def test_detection_glob_priority_tie_fallback_and_non_inheritance(
             {"schema_version": 1, "detect": {"files": ["tie.marker"], "priority": 1}},
         )
     with pytest.raises(ConfigError, match="multiple templates match this project"):
-        scaffold.detect_template(tie_project, repo_root)
+        bootstrap.build_scaffold_project_service(repo_root).detect_template(tie_project)
 
     _write_yaml(
         user_root / "templates/child.yaml",
         {"schema_version": 1, "extends": ["python"]},
     )
-    matches = scaffold.match_templates(marker_project, repo_root)
+    matches = bootstrap.build_scaffold_project_service(repo_root).match_templates(marker_project)
     assert "python" in [item.name for item in matches]
     assert "child" not in [item.name for item in matches]
 
     empty_project = _project(tmp_path, marker=None, name="empty-project")
-    assert scaffold.detect_template(empty_project, repo_root) == "base"
+    assert (
+        bootstrap.build_scaffold_project_service(repo_root).detect_template(empty_project) == "base"
+    )
     missing_catalog = tmp_path / "missing-catalog"
     missing_catalog.mkdir()
     with pytest.raises(ConfigError, match="no usable starter template"):
-        scaffold.detect_template(empty_project, missing_catalog)
+        bootstrap.build_scaffold_project_service(missing_catalog).detect_template(empty_project)
 
 
 def test_cli_profile_flags_and_default_profiles(
@@ -143,7 +162,7 @@ def test_cli_profile_flags_and_default_profiles(
     project_dir = _project(tmp_path, name="flag-project")
     monkeypatch.chdir(project_dir)
     assert (
-        app.main(["init", "--profile", "git", "--profile", "git", "--without-profile", "vscode"])
+        app_main(["init", "--profile", "git", "--profile", "git", "--without-profile", "vscode"])
         == 0
     )
     loaded = repository(repo_root).project(None, project_root=project_dir)
@@ -159,28 +178,28 @@ def test_cli_profile_flags_and_default_profiles(
     assert loaded.inference.to_dict() == {
         "mode": "local-only",
         "allow_hosted_data_transfer": False,
-        "local": {"endpoint": scaffold.DEFAULT_LOCAL_ENDPOINT, "model_id": None},
+        "local": {"endpoint": DEFAULT_LOCAL_ENDPOINT, "model_id": None},
     }
     capsys.readouterr()
 
     other = _project(tmp_path, name="default-profile-project")
     with pytest.raises(ConfigError, match="requires the 'local-only' profile"):
-        scaffold.main(["--dir", str(other), "--without-profile", "local-only"])
+        init_command.main(["--dir", str(other), "--without-profile", "local-only"])
     with pytest.raises(ConfigError, match="not recommended"):
-        scaffold.main(["--dir", str(other), "--without-profile", "git"])
+        init_command.main(["--dir", str(other), "--without-profile", "git"])
     with pytest.raises(ConfigError, match="not found"):
-        scaffold.main(["--dir", str(other), "--profile", "does-not-exist"])
+        init_command.main(["--dir", str(other), "--profile", "does-not-exist"])
     assert not (other / ".sandbox").exists()
 
     without_local_llm = _project(tmp_path, name="without-local-llm")
-    assert scaffold.scaffold_project(
+    assert scaffold_project(
         without_local_llm,
         catalog_root=repo_root,
         excluded_profiles=("local-llm",),
     ).profiles == ("base", "os-packages", "opencode", "vscode", "python", "local-only")
 
     hosted = _project(tmp_path, name="hosted-project")
-    created = scaffold.scaffold_project(hosted, catalog_root=repo_root, inference_mode="hosted")
+    created = scaffold_project(hosted, catalog_root=repo_root, inference_mode="hosted")
     assert "local-only" not in created.profiles
     assert "local-llm" not in created.profiles
     loaded_hosted = repository(repo_root).project(None, project_root=hosted)
@@ -192,7 +211,7 @@ def test_cli_profile_flags_and_default_profiles(
     assert loaded_hosted.opencode.files == ("catalog:opencode/base.json",)
 
     templated = _project(tmp_path, name="templated-endpoint")
-    scaffold.scaffold_project(
+    scaffold_project(
         templated,
         catalog_root=repo_root,
         local_endpoint="${OLLAMA_ENDPOINT}",
@@ -223,7 +242,7 @@ def test_list_commands_include_user_entries_and_create_nothing(
     project = _project(tmp_path, marker=None, name="list-project")
     monkeypatch.chdir(project)
 
-    assert app.main(["init", "--list-templates"]) == 0
+    assert app_main(["init", "--list-templates"]) == 0
     templates_out = capsys.readouterr().out
     assert "Templates:" in templates_out
     assert "rust" in templates_out
@@ -232,7 +251,7 @@ def test_list_commands_include_user_entries_and_create_nothing(
     assert "priority 7" in templates_out
     assert not (project / ".sandbox").exists()
 
-    assert app.main(["init", "--list-profiles"]) == 0
+    assert app_main(["init", "--list-profiles"]) == 0
     profiles_out = capsys.readouterr().out
     assert "Profiles:" in profiles_out
     assert "rust" in profiles_out
@@ -253,9 +272,9 @@ def test_project_local_template_is_selectable_by_init(repo_root: Path, tmp_path:
             "detect": {"files": ["custom.marker"], "priority": 0},
         },
     )
-    created = scaffold.scaffold_project(project, catalog_root=repo_root)
+    created = scaffold_project(project, catalog_root=repo_root)
     assert created.template == "custom"
-    chain = guest.resolve_template(repo_root, "custom", project_root=project)
+    chain = resolve_template(repo_root, "custom", project_root=project)
     assert chain.order == ["base", "custom"]
     assert "sqlite3" in chain.packages
 
@@ -272,10 +291,10 @@ def test_interactive_selects_template_and_toggles_profiles(
 ) -> None:
     project = _interactive_project(tmp_path, "interactive-project")
     monkeypatch.chdir(project)
-    monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
+    _patch_interactive(monkeypatch)
     answers = iter(["", "", "git", "", "", ""])
-    monkeypatch.setattr(scaffold, "_read_prompt", lambda _prompt: next(answers))
-    assert app.main(["init", "--interactive"]) == 0
+    monkeypatch.setattr(init_command, "_read_prompt", lambda _prompt: next(answers))
+    assert app_main(["init", "--interactive"]) == 0
     output = capsys.readouterr().out
     assert "Detected template: python" in output
     assert "Selected init configuration:" in output
@@ -293,9 +312,9 @@ def test_interactive_toggles_default_profiles_and_applies_choices(
 ) -> None:
     project_dir = _interactive_project(tmp_path, "interactive-default")
     answers = iter(["", "", "local-llm", "", "managed-server", "host"])
-    monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
-    monkeypatch.setattr(scaffold, "_read_prompt", lambda _prompt: next(answers))
-    assert scaffold.main(["--dir", str(project_dir), "--interactive"]) == 0
+    _patch_interactive(monkeypatch)
+    monkeypatch.setattr(init_command, "_read_prompt", lambda _prompt: next(answers))
+    assert init_command.main(["--dir", str(project_dir), "--interactive"]) == 0
     loaded = repository(repo_root).project(None, project_root=project_dir)
     assert "local-only" in loaded.network.profiles
     assert "local-llm" not in loaded.network.profiles
@@ -306,10 +325,10 @@ def test_interactive_toggles_default_profiles_and_applies_choices(
 def test_interactive_prefills_from_flags(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
     project = _project(tmp_path, marker=None, name="interactive-prefill")
     answers = iter(["", "", "", "", ""])
-    monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
-    monkeypatch.setattr(scaffold, "_read_prompt", lambda _prompt: next(answers))
+    _patch_interactive(monkeypatch)
+    monkeypatch.setattr(init_command, "_read_prompt", lambda _prompt: next(answers))
     assert (
-        app.main(
+        app_main(
             [
                 "init",
                 "--dir",
@@ -350,9 +369,9 @@ def _patch_raw_picker(monkeypatch, rounds: list[list[str]]) -> None:
         keys = iter(next(sessions))
         yield lambda: next(keys, "cancel")
 
-    monkeypatch.setattr(scaffold, "_interactive_available", lambda: True)
-    monkeypatch.setattr(scaffold.tui, "raw_mode_supported", lambda: True)
-    monkeypatch.setattr(scaffold.tui, "_raw_session", session)
+    _patch_interactive(monkeypatch)
+    monkeypatch.setattr(entrypoint_tui, "raw_mode_supported", lambda: True)
+    monkeypatch.setattr(entrypoint_tui, "_raw_session", session)
 
 
 def test_interactive_tui_selects_template_and_toggles_profiles(
@@ -372,7 +391,7 @@ def test_interactive_tui_selects_template_and_toggles_profiles(
             ["enter"],
         ],
     )
-    assert app.main(["init", "--dir", str(project), "--interactive"]) == 0
+    assert app_main(["init", "--dir", str(project), "--interactive"]) == 0
     loaded = repository(repo_root).project(None, project_root=project)
     assert loaded.template == "base"
     assert "containers" in loaded.network.profiles
@@ -390,7 +409,7 @@ def test_interactive_tui_cancel_writes_nothing(
 ) -> None:
     project = _project(tmp_path, marker=None, name="interactive-tui-cancel")
     _patch_raw_picker(monkeypatch, [["enter"], ["enter"], ["q"]])
-    assert app.main(["init", "--dir", str(project), "--interactive"]) == int(cli.ExitCode.CANCELLED)
+    assert app_main(["init", "--dir", str(project), "--interactive"]) == int(ExitCode.CANCELLED)
     assert not (project / ".sandbox").exists()
 
 
@@ -402,7 +421,7 @@ def test_interactive_tui_uses_flag_defaults(
     project = _project(tmp_path, marker=None, name="interactive-tui-prefill")
     _patch_raw_picker(monkeypatch, [["enter"], ["enter"], ["enter"], ["enter"], ["enter"]])
     assert (
-        app.main(
+        app_main(
             [
                 "init",
                 "--dir",
@@ -425,8 +444,8 @@ def test_interactive_tui_uses_flag_defaults(
 
 def test_interactive_requires_tty(repo_root: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     project = _project(tmp_path, marker=None, name="non-tty-project")
-    monkeypatch.setattr(scaffold, "_interactive_available", lambda: False)
-    assert app.main(["init", "--dir", str(project), "--interactive"]) == int(cli.ExitCode.CANCELLED)
+    _patch_interactive(monkeypatch, available=False)
+    assert app_main(["init", "--dir", str(project), "--interactive"]) == int(ExitCode.CANCELLED)
     captured = capsys.readouterr()
     assert "requires a TTY" in captured.err
     assert not (project / ".sandbox").exists()
@@ -438,4 +457,4 @@ def test_read_prompt_eof_cancels(monkeypatch) -> None:
 
     monkeypatch.setattr("builtins.input", fail)
     with pytest.raises(Cancelled, match="interactive input ended"):
-        scaffold._read_prompt("prompt: ")
+        init_command._read_prompt("prompt: ")

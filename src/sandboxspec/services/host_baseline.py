@@ -22,6 +22,7 @@ from sandboxspec.domain.settings import (
     ApplyResult,
     SettingChange,
     SettingMeta,
+    actionable_changes,
     plan_settings,
     platform_keys,
     verify_apply_convergence,
@@ -75,6 +76,55 @@ class HostBaselineApplyResult:
 
 def _display_argv(argv: Sequence[str]) -> str:
     return redact_text(shlex.join(list(argv)))
+
+
+def apply_settings_with_gateway(
+    gateway: NativeSettingsGateway,
+    changes: Sequence[SettingChange],
+    *,
+    confirmed: bool,
+    extra_keys: Sequence[str] = (),
+) -> ApplyResult:
+    """Apply reviewed changes through a settings gateway and verify convergence.
+
+    Re-reads metadata immediately before mutation to reject stale approvals,
+    executes only reviewed native commands, then re-reads effective state and
+    verifies convergence. Environment-variable overrides block apply rather
+    than being reported as success.
+
+    Args:
+        gateway: Native settings metadata and command gateway.
+        changes: Reviewed setting changes produced by :func:`plan_settings`.
+        confirmed: Caller approved the exact reviewed plan.
+        extra_keys: Declared hidden setting keys to query per key.
+
+    Returns:
+        Applied and skipped changes plus post-apply metadata.
+
+    Raises:
+        SecurityBlock: Confirmation is missing or an env override blocks apply.
+        ConflictError: The plan is stale or an effective value does not converge.
+    """
+    actionable = actionable_changes(changes, confirmed=confirmed)
+    logger.info("applying host setting changes: actionable=%d", len(actionable))
+
+    before = gateway.load_metadata(extra_keys)
+    verify_apply_preconditions(actionable, before)
+
+    result = ApplyResult()
+    for change in actionable:
+        gateway.execute(change)
+        result.applied.append(change)
+        result.restart_required = result.restart_required or change.requires_restart
+    result.post_metadata = gateway.load_metadata(extra_keys)
+    verify_apply_convergence(actionable, result.post_metadata)
+    result.skipped = [change for change in changes if change.effective_unchanged]
+    logger.info(
+        "applied host setting changes: applied=%d skipped=%d",
+        len(result.applied),
+        len(result.skipped),
+    )
+    return result
 
 
 def _format_setting_plan(changes: Sequence[SettingChange]) -> str:

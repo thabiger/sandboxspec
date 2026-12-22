@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import runner
+from sandboxspec import runner as runner_facade
 from sandboxspec.adapters import native_runner
 from sandboxspec.domain import secrets
 from sandboxspec.domain.errors import SecurityBlock
@@ -32,12 +32,14 @@ def _import_edges(path: Path) -> set[str]:
 
 
 def test_shim_reexports_adapter_implementations_and_domain_redaction() -> None:
-    assert runner.Runner is native_runner.Runner
-    assert runner.CommandResult is native_runner.CommandResult
-    assert runner.display_argv is native_runner.display_argv
-    assert runner.redact_text is secrets.redact_text
-    assert native_runner.redact_text is secrets.redact_text
-    assert runner.__all__ == ["CommandResult", "Runner", "display_argv", "redact_text"]
+    assert runner_facade.Runner is native_runner.Runner
+    assert runner_facade.CommandResult is native_runner.CommandResult
+    assert runner_facade.display_argv is native_runner.display_argv
+    assert runner_facade.redact_text is secrets.redact_text
+    assert native_runner.display_argv(["sbx", "ls", "--token", "sk-abcdefghijklmnop"]) == (
+        "sbx ls --token <redacted>"
+    )
+    assert native_runner.CommandResult(("sbx", "ls"), 0, "ok", "", 0.0).stdout == "ok"
 
 
 def test_adapter_module_imports_only_domain_and_stdlib() -> None:
@@ -64,6 +66,9 @@ def test_src_has_no_legacy_runner_imports_outside_shim() -> None:
         if "sandboxspec.runner" in _import_edges(path):
             offenders.append(path.relative_to(root).as_posix())
     assert offenders == []
+    assert "sandboxspec.runner" not in (root / "adapters" / "native_runner.py").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_domain_and_services_do_not_import_runner_process_or_adapters() -> None:

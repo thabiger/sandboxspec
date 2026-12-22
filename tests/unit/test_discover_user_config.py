@@ -15,13 +15,14 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, config
+from sandboxspec import bootstrap, config
 from sandboxspec.adapters.capability_probe import CapabilityProbe
+from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.adapters.workspace_files import WorkspaceFiles
-from sandboxspec.commands import config as config_command
-from sandboxspec.commands import discover as discover_command
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, RuntimeFailure
 from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import config as config_command
+from sandboxspec.entrypoints.commands import discover as discover_command
 from sandboxspec.services import discover_capabilities as discover_module
 from sandboxspec.services import manage_user_config as manage_module
 from sandboxspec.services.discover_capabilities import COMMANDS, DiscoverCapabilitiesService
@@ -34,7 +35,6 @@ from sandboxspec.services.ports import (
     CapabilityProbeGateway,
     WorkspaceFilesGateway,
 )
-from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
@@ -147,8 +147,8 @@ def _run_discover_main(
         config.AppSettings.from_environ({"SANDBOXSPEC_STATE": str(state_path)}),
         clock=fixed_clock,
     )
-    monkeypatch.setattr(cli, "build_runner", lambda: runner)
-    with bootstrap.settings_scope(settings):
+    app = bootstrap.build_app(settings, runner_factory=lambda: runner)
+    with bootstrap.settings_scope(settings), bootstrap.use_app(app):
         assert discover_command.main([]) == 0
     return state_path / "evidence" / f"discover-{_FIXED_COMPACT}.json"
 
@@ -223,16 +223,17 @@ def test_service_adapter_and_presentation_import_boundaries() -> None:
 
 
 def test_thin_command_import_boundaries() -> None:
-    discover_imports = _imports(_ROOT / "commands" / "discover.py")
+    discover_path = _ROOT / "entrypoints" / "commands" / "discover.py"
+    discover_imports = _imports(discover_path)
     assert {name for name in discover_imports if name.startswith("sandboxspec.")} <= {
         "sandboxspec.bootstrap",
-        "sandboxspec.cli",
         "sandboxspec.entrypoints",
+        "sandboxspec.entrypoints.cli",
         "sandboxspec.entrypoints.presentation",
         "sandboxspec.services.discover_capabilities",
         "sandboxspec.services.ports",
     }
-    discover_text = (_ROOT / "commands" / "discover.py").read_text(encoding="utf-8")
+    discover_text = discover_path.read_text(encoding="utf-8")
     assert "sandboxspec.adapters" not in discover_text
     assert "sandboxspec.config" not in discover_text
     assert "sandboxspec.runner" not in discover_text
@@ -241,14 +242,15 @@ def test_thin_command_import_boundaries() -> None:
     assert "json.loads" not in discover_text
     assert "_redact_json" not in discover_text
 
-    config_imports = _imports(_ROOT / "commands" / "config.py")
+    config_path = _ROOT / "entrypoints" / "commands" / "config.py"
+    config_imports = _imports(config_path)
     assert {name for name in config_imports if name.startswith("sandboxspec.")} <= {
         "sandboxspec.bootstrap",
-        "sandboxspec.cli",
         "sandboxspec.entrypoints",
+        "sandboxspec.entrypoints.cli",
         "sandboxspec.entrypoints.presentation",
     }
-    config_text = (_ROOT / "commands" / "config.py").read_text(encoding="utf-8")
+    config_text = config_path.read_text(encoding="utf-8")
     assert "sandboxspec.config" not in config_text
     assert "sandboxspec.adapters" not in config_text
     assert "sandboxspec.domain.errors" not in config_text
@@ -568,7 +570,7 @@ def test_thin_discover_command_writes_evidence_and_logs(
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="sandboxspec.commands.discover")
+    caplog.set_level(logging.INFO, logger="sandboxspec.entrypoints.commands.discover")
     expected_path = _run_discover_main(monkeypatch, isolated_state)
     capsys.readouterr()
     assert expected_path.is_file()
@@ -591,7 +593,7 @@ def test_thin_discover_command_writes_evidence_and_logs(
     messages = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "sandboxspec.commands.discover"
+        if record.name == "sandboxspec.entrypoints.commands.discover"
     ]
     assert f"discovery evidence written: path={expected_path} commands={len(COMMANDS)}" in messages
 
@@ -619,7 +621,7 @@ def test_discover_legacy_wrapper_uses_settings_clock_and_state(
 
     state = _State()
     monkeypatch.setattr(
-        cli, "current_settings", lambda: (_ for _ in ()).throw(AssertionError("unused"))
+        bootstrap, "current_settings", lambda: (_ for _ in ()).throw(AssertionError("unused"))
     )
     evidence_state = discover_command.discover(runner, state=state)
     assert evidence_state["at"] == "2030-05-06T07:08:09Z"
@@ -786,8 +788,13 @@ def test_config_command_missing_catalog(
 ) -> None:
     empty_catalog = tmp_path / "empty-catalog"
     empty_catalog.mkdir()
-    monkeypatch.setattr(cli, "catalog_root", lambda: empty_catalog)
-    with pytest.raises(ConfigError) as missing:
+    settings = bootstrap.load_settings()
+    app = bootstrap.build_app(settings, catalog_root_factory=lambda: empty_catalog)
+    with (
+        bootstrap.settings_scope(settings),
+        bootstrap.use_app(app),
+        pytest.raises(ConfigError) as missing,
+    ):
         config_command.main(["init"])
     assert str(missing.value) == (
         f"shipped catalog file is missing: {empty_catalog / 'config' / 'platform.yaml'}"

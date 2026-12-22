@@ -8,15 +8,15 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import environment
-from sandboxspec.errors import ConflictError, SecurityBlock
+from sandboxspec.domain import environment
+from sandboxspec.domain.errors import ConflictError, SecurityBlock
 from tests.fake_runner import FakeRunner, inspect_payload, result, sandbox_list
-from tests.support import repository
+from tests.support import create_environment, load_composition, plan_environment, repository
 
 
 def test_load_composition_and_hashes(repo_root: Path) -> None:
     project = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project)
+    files = load_composition(repo_root, project)
     assert len(files) == 3
     assert files[-1].reference.endswith("demo-api.sbxenv.yaml")
     assert all(len(value) == 64 for value in environment.composition_hashes(files).values())
@@ -24,9 +24,9 @@ def test_load_composition_and_hashes(repo_root: Path) -> None:
 
 def test_native_plan_argv_is_explicit(repo_root: Path) -> None:
     project = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project)
+    files = load_composition(repo_root, project)
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="native plan"))
-    argv, output = environment.plan_environment(runner, files, "demo-api")
+    argv, output = plan_environment(runner, files, "demo-api")
     assert argv[:4] == ["sbx", "env", "plan", "--name"]
     assert argv[4] == "demo-api"
     assert all(str(path).startswith("/") for path in argv[5:])
@@ -35,7 +35,7 @@ def test_native_plan_argv_is_explicit(repo_root: Path) -> None:
 
 def test_create_refuses_existing_identity(repo_root: Path) -> None:
     project = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project)
+    files = load_composition(repo_root, project)
     runner = FakeRunner(
         lambda argv, _kwargs: (
             result(argv, stdout=json.dumps(sandbox_list("demo-api")))
@@ -44,12 +44,12 @@ def test_create_refuses_existing_identity(repo_root: Path) -> None:
         )
     )
     with pytest.raises(ConflictError, match="already exists"):
-        environment.create_environment(runner, files, "demo-api", confirmed=True)
+        create_environment(runner, files, "demo-api", confirmed=True)
 
 
 def test_create_keeps_native_approval_and_inspects(repo_root: Path) -> None:
     project = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project)
+    files = load_composition(repo_root, project)
     created = {"value": False}
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
@@ -63,7 +63,7 @@ def test_create_keeps_native_approval_and_inspects(repo_root: Path) -> None:
         return None
 
     runner = FakeRunner(handler)
-    environment.create_environment(runner, files, "demo-api", confirmed=True)
+    create_environment(runner, files, "demo-api", confirmed=True)
     assert created["value"]
     create_call = next(call for call in runner.calls if call[:3] == ["sbx", "env", "create"])
     assert "--skip-host-commands" not in create_call
@@ -72,7 +72,7 @@ def test_create_keeps_native_approval_and_inspects(repo_root: Path) -> None:
 
 def test_create_uses_native_force_only_when_reviewed(repo_root: Path) -> None:
     project = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project)
+    files = load_composition(repo_root, project)
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
         if argv[:2] == ["sbx", "ls"]:
@@ -82,9 +82,7 @@ def test_create_uses_native_force_only_when_reviewed(repo_root: Path) -> None:
         return result(argv)
 
     runner = FakeRunner(handler)
-    environment.create_environment(
-        runner, files, "demo-api", confirmed=True, native_plan_approved=True
-    )
+    create_environment(runner, files, "demo-api", confirmed=True, native_plan_approved=True)
     create_call = next(call for call in runner.calls if call[:3] == ["sbx", "env", "create"])
     assert "--force" in create_call
 
@@ -266,7 +264,7 @@ def test_assert_mountless_warn_mode_returns_findings() -> None:
 
 def test_create_environment_mode_controls_inspection(repo_root: Path, tmp_path: Path) -> None:
     project = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project)
+    files = load_composition(repo_root, project)
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
         if argv[:2] == ["sbx", "ls"]:
@@ -278,14 +276,10 @@ def test_create_environment_mode_controls_inspection(repo_root: Path, tmp_path: 
         return result(argv)
 
     runner = FakeRunner(handler)
-    warnings = environment.create_environment(
-        runner, files, "demo-api", confirmed=True, mode="warn"
-    )
+    warnings = create_environment(runner, files, "demo-api", confirmed=True, mode="warn")
     assert any(finding.field == "workspace" for finding in warnings)
     with pytest.raises(SecurityBlock, match="workspace mount"):
-        environment.create_environment(
-            FakeRunner(handler), files, "demo-api", confirmed=True, mode="enforced"
-        )
+        create_environment(FakeRunner(handler), files, "demo-api", confirmed=True, mode="enforced")
 
 
 def test_load_composition_warn_mode_collects_warnings(repo_root: Path, tmp_path: Path) -> None:
@@ -302,7 +296,7 @@ def test_load_composition_warn_mode_collects_warnings(repo_root: Path, tmp_path:
     project["security"] = {"mode": "warn"}
     project_path.write_text(yaml.safe_dump(project), encoding="utf-8")
     loaded_project = repository(root).project("demo-api")
-    files = environment.load_composition(root, loaded_project)
+    files = load_composition(root, loaded_project)
     assert loaded_project.security.mode == "warn"
     warnings = [finding for env in files for finding in env.warnings]
     assert any(

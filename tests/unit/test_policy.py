@@ -6,10 +6,14 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import policy
-from sandboxspec.errors import ConfigError, SecurityBlock
-from sandboxspec.policy import ComposedRules, NativeRule, NetworkRule
+from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
+from sandboxspec.domain import network
+from sandboxspec.domain.errors import ConfigError, ConflictError
+from sandboxspec.domain.network import ComposedRules, NativeRule, NetworkRule
+from sandboxspec.entrypoints import presentation
+from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
 from tests.fake_runner import FakeRunner, native_rule, policy_payload, result
+from tests.support import compose_profiles
 
 
 def _handler_for_rules(rules: list[dict[str, Any]]):
@@ -62,7 +66,7 @@ def _handler_for_rules(rules: list[dict[str, Any]]):
 
 
 def test_compose_actual_profiles_suppresses_allow_under_deny(repo_root: Path) -> None:
-    composed = policy.compose_profiles(repo_root, ["opencode", "local-only"], [], [])
+    composed = compose_profiles(repo_root, ["opencode", "local-only"], [], [])
     assert any(rule.destination == "opencode.ai:443" for rule in composed.suppressed_allows)
     assert any(rule.destination == "opencode.ai:443" for rule in composed.denies)
     assert not any(rule.destination == "opencode.ai:443" for rule in composed.allows)
@@ -74,7 +78,7 @@ def test_profile_extends_cycle_rejected(tmp_path: Path) -> None:
     (profiles / "a.yaml").write_text("schema_version: 1\nextends: [b]\n", encoding="utf-8")
     (profiles / "b.yaml").write_text("schema_version: 1\nextends: [a]\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="cycle"):
-        policy.compose_profiles(tmp_path, ["a"], [], [])
+        compose_profiles(tmp_path, ["a"], [], [])
 
 
 def test_native_rule_parse() -> None:
@@ -84,7 +88,7 @@ def test_native_rule_parse() -> None:
             stdout=json.dumps(policy_payload([native_rule("r1", "allow", "pypi.org:443")])),
         )
     )
-    rules = policy.load_native_rules(runner)
+    rules = SbxPolicyGateway(runner).list_rules()
     assert len(rules) == 1
     assert rules[0].id == "r1"
     assert rules[0].matches(NetworkRule("pypi.org:443", "allow"))
@@ -100,12 +104,12 @@ def test_policy_plan_add_satisfied_unmanaged_revoke() -> None:
         native_rule("owned-old", "allow", "old.example.com:443", origin="local"),
         native_rule("manual", "allow", "manual.example.com:443", origin="local"),
     ]
-    plan = policy.plan_policy(
+    plan = network.plan_policy(
         sandbox="demo-api",
         desired=desired,
-        native_rules=policy.load_native_rules(
+        native_rules=SbxPolicyGateway(
             FakeRunner(lambda argv, _kwargs: result(argv, stdout=json.dumps(policy_payload(rules))))
-        ),
+        ).list_rules(),
         owned_rule_ids=["owned-old"],
     )
     assert any(
@@ -123,10 +127,10 @@ def test_policy_apply_adds_and_records_rule_id() -> None:
     rules: list[dict[str, Any]] = []
     runner = FakeRunner(_handler_for_rules(rules))
     desired = ComposedRules(allows=[NetworkRule("pypi.org:443", "allow")])
-    plan = policy.plan_policy(
+    plan = network.plan_policy(
         sandbox="demo-api", desired=desired, native_rules=[], owned_rule_ids=[]
     )
-    applied = policy.apply_policy(runner, plan, confirmed=True)
+    applied = PolicyReconciliationService(SbxPolicyGateway(runner)).apply_policy(plan)
     assert applied.added_rule_ids == ["generated-1"]
     assert rules[0]["resources"] == ["pypi.org:443"]
 
@@ -137,22 +141,30 @@ def test_policy_apply_revokes_owned_only() -> None:
         native_rule("manual", "allow", "manual.example.com:443", editable=False),
     ]
     runner = FakeRunner(_handler_for_rules(rules))
-    plan = policy.plan_policy(
+    plan = network.plan_policy(
         sandbox="demo-api",
         desired=ComposedRules(),
-        native_rules=policy.load_native_rules(runner),
+        native_rules=SbxPolicyGateway(runner).list_rules(),
         owned_rule_ids=["owned-old"],
     )
     assert [
         operation.native_rule_id for operation in plan.operations if operation.action == "revoke"
     ] == ["owned-old"]
-    policy.apply_policy(runner, plan, confirmed=True)
+    PolicyReconciliationService(SbxPolicyGateway(runner)).apply_policy(plan)
     assert [rule["id"] for rule in rules] == ["manual"]
 
 
 def test_policy_apply_requires_confirmation() -> None:
-    with pytest.raises(SecurityBlock):
-        policy.apply_policy(FakeRunner(), policy.PolicyPlan(sandbox="demo-api"), confirmed=False)
+    calls: list[list[str]] = []
+
+    def handler(argv: list[str], _kwargs: dict[str, Any]):
+        calls.append(argv)
+        return result(argv)
+
+    plan = network.PolicyPlan(sandbox="demo-api", conflicts=["managed rule conflict"])
+    with pytest.raises(ConflictError, match="conflicts must be resolved"):
+        PolicyReconciliationService(SbxPolicyGateway(FakeRunner(handler))).apply_policy(plan)
+    assert calls == []
 
 
 def test_check_network_parser_deny_exit_status() -> None:
@@ -171,13 +183,13 @@ def test_check_network_parser_deny_exit_status() -> None:
             ),
         )
     )
-    check = policy.check_network(runner, "demo-api", "openrouter.ai:443")
+    check = SbxPolicyGateway(runner).check("demo-api", "openrouter.ai:443")
     assert check.allowed is False
     assert check.decision == "deny"
 
 
 def test_matching_owned_rule_ids_handles_scoped_origin() -> None:
-    rules = policy.load_native_rules(
+    rules = SbxPolicyGateway(
         FakeRunner(
             lambda argv, _kwargs: result(
                 argv,
@@ -203,9 +215,9 @@ def test_matching_owned_rule_ids_handles_scoped_origin() -> None:
                 ),
             )
         )
-    )
+    ).list_rules()
     desired = ComposedRules(denies=[NetworkRule("opencode.ai:443", "deny")])
-    assert policy.matching_owned_rule_ids(rules, desired, "demo-api") == ["scoped-owned"]
+    assert network.matching_owned_rule_ids(rules, desired, "demo-api") == ["scoped-owned"]
     rule = NativeRule(
         id="r",
         name="r",
@@ -237,14 +249,14 @@ def test_format_policy_plan_lists_all_inherited_kit_rules() -> None:
         )
         for index in range(12)
     ]
-    native = policy.load_native_rules(
+    native = SbxPolicyGateway(
         FakeRunner(lambda argv, _kwargs: result(argv, stdout=json.dumps(policy_payload(rules))))
-    )
+    ).list_rules()
     composed = ComposedRules()
-    plan = policy.plan_policy(
+    plan = network.plan_policy(
         sandbox="demo-api", desired=composed, native_rules=native, owned_rule_ids=[]
     )
-    rendered = policy.format_policy_plan(plan)
+    rendered = presentation.format_policy_plan(plan)
     for index in range(12):
         assert f"kit-{index}" in rendered
     assert "more" not in rendered

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import guest, project
 from sandboxspec.adapters import config_files
+from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.domain.catalog import (
     BackupSpec,
     ConnectionSpec,
@@ -25,9 +25,14 @@ from sandboxspec.domain.catalog import (
     TemplateSpec,
 )
 from sandboxspec.domain.errors import ConfigError
-from sandboxspec.state import StateStore
 from tests.fake_runner import FakeRunner, result
-from tests.support import repository
+from tests.support import (
+    load_project_context,
+    project_config_hashes,
+    provision_plan,
+    repository,
+    resolve_template,
+)
 
 
 def _runner() -> FakeRunner:
@@ -102,7 +107,7 @@ def test_template_and_secret_models_are_typed(repo_root: Path) -> None:
 
 
 def test_template_chain_uses_typed_checks_and_recipes(repo_root: Path) -> None:
-    chain = guest.resolve_template(repo_root, "golang")
+    chain = resolve_template(repo_root, "golang")
     assert chain.order == ["base", "golang"]
     assert all(isinstance(check, TemplateCheckSpec) for check in chain.checks)
     assert all(isinstance(recipe, TemplateRecipeSpec) for recipe in chain.recipes)
@@ -113,7 +118,7 @@ def test_template_chain_uses_typed_checks_and_recipes(repo_root: Path) -> None:
 def test_template_fingerprint_and_project_hashes_are_unchanged(
     repo_root: Path, tmp_path: Path
 ) -> None:
-    chain = guest.resolve_template(repo_root, "python")
+    chain = resolve_template(repo_root, "python")
     fingerprint = json.dumps(
         {
             "packages": chain.packages,
@@ -126,17 +131,17 @@ def test_template_fingerprint_and_project_hashes_are_unchanged(
         "8d6cf5ccbcbccd1824bdacb513db9045edd31f36d0df51f0ea0365274ff1243c"
     )
 
-    context = project.load_context(
+    context = load_project_context(
         "demo-api",
         root=repo_root,
         state=StateStore(tmp_path / "state"),
         runner=_runner(),
     )
-    hashes = project.config_hashes(context)
+    hashes = project_config_hashes(context)
     assert hashes["template"] == (
         "8d6cf5ccbcbccd1824bdacb513db9045edd31f36d0df51f0ea0365274ff1243c"
     )
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert "Guest checks:" in plan.body
     assert "  - python3 --version" in plan.body
 

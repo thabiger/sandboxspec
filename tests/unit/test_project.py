@@ -7,8 +7,9 @@ from typing import Any
 
 import yaml
 
-from sandboxspec import policy, project, verify
-from sandboxspec.state import StateStore
+from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain import network
+from sandboxspec.services.project_context import ProjectContext, recreation_reasons
 from tests.fake_runner import (
     FakeRunner,
     inspect_payload,
@@ -16,6 +17,13 @@ from tests.fake_runner import (
     result,
     sandbox_list,
     settings_payload,
+)
+from tests.support import (
+    load_project_context,
+    provision_plan,
+    reconcile_plan,
+    verify_project,
+    write_receipt,
 )
 
 
@@ -36,11 +44,9 @@ def _runner(policy_rules: list[dict[str, Any]] | None = None) -> FakeRunner:
     return FakeRunner(handler)
 
 
-def _context(
-    repo_root: Path, tmp_path: Path, runner: FakeRunner | None = None
-) -> project.ProjectContext:
+def _context(repo_root: Path, tmp_path: Path, runner: FakeRunner | None = None) -> ProjectContext:
     state = StateStore(tmp_path / "state")
-    return project.load_context(
+    return load_project_context(
         "demo-api",
         root=repo_root,
         state=state,
@@ -53,7 +59,7 @@ def test_load_context_and_provision_plan(repo_root: Path, tmp_path: Path) -> Non
     assert context.project.name == "demo-api"
     assert context.files
     assert context.security_issues == []
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert plan.title == "Project provisioning plan"
     assert "Native `sbx env plan` output" in plan.body
     assert len(plan.digest) == 64
@@ -61,14 +67,14 @@ def test_load_context_and_provision_plan(repo_root: Path, tmp_path: Path) -> Non
 
 def test_recreation_reasons_without_receipt(repo_root: Path, tmp_path: Path) -> None:
     context = _context(repo_root, tmp_path)
-    reasons = project.recreation_reasons(context)
+    reasons = recreation_reasons(context)
     assert any("no ownership receipt" in reason for reason in reasons)
     assert any("environment layers changed" in reason for reason in reasons)
 
 
 def test_reconcile_plan_requires_identity(repo_root: Path, tmp_path: Path) -> None:
     context = _context(repo_root, tmp_path)
-    plan, reasons = project.reconcile_plan(context)
+    plan, reasons = reconcile_plan(context)
     assert plan.title == "Project reconciliation plan"
     assert any("no ownership receipt" in reason for reason in reasons)
 
@@ -92,16 +98,16 @@ def _warn_repo(repo_root: Path, tmp_path: Path) -> Path:
 def test_warn_mode_plan_receipt_and_declared_kits(repo_root: Path, tmp_path: Path) -> None:
     root = _warn_repo(repo_root, tmp_path)
     state = StateStore(tmp_path / "state")
-    context = project.load_context("demo-api", root=root, state=state, runner=_runner())
+    context = load_project_context("demo-api", root=root, state=state, runner=_runner())
     assert context.mode == "warn"
     assert any(finding.field == "workspace" for finding in context.warnings)
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert "Guardrail mode: warn" in plan.body
     assert "Risk warnings:" in plan.body
     assert "Declared kits:" in plan.body
     assert "docker.io/sbx/example@sha256:" in plan.body
     assert "WARN [S02] workspace" in plan.body
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
@@ -118,11 +124,11 @@ def test_warn_mode_plan_receipt_and_declared_kits(repo_root: Path, tmp_path: Pat
 def test_verify_warn_mode_reports_warnings_not_failures(repo_root: Path, tmp_path: Path) -> None:
     root = _warn_repo(repo_root, tmp_path)
     state = StateStore(tmp_path / "state")
-    context = project.load_context("demo-api", root=root, state=state, runner=_runner())
+    context = load_project_context("demo-api", root=root, state=state, runner=_runner())
     desired = context.composed
     expected: dict[str, bool] = {}
     for rule in desired.all_rules():
-        target = policy._probe_target(rule.destination)
+        target = network._probe_target(rule.destination)
         expected[target] = rule.decision == "allow"
 
     def handler(argv: list[str], _kwargs: dict[str, Any]):
@@ -164,16 +170,16 @@ def test_verify_warn_mode_reports_warnings_not_failures(repo_root: Path, tmp_pat
         return None
 
     runner = FakeRunner(handler)
-    context = project.load_context("demo-api", root=root, state=state, runner=runner)
-    project.write_receipt(
+    context = load_project_context("demo-api", root=root, state=state, runner=runner)
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
         bootstrap=None,
         status="commissioned",
     )
-    context = project.load_context("demo-api", root=root, state=state, runner=runner)
-    report = verify.verify_project(context)
+    context = load_project_context("demo-api", root=root, state=state, runner=runner)
+    report = verify_project(context)
     assert report.failed is False
     assert any("S02" in warning and "workspace" in warning for warning in report.warnings)
     checks = {check.name: check for check in report.checks}

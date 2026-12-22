@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sandboxspec.app import main
+from sandboxspec.entrypoints.cli import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

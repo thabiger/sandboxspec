@@ -7,12 +7,18 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import project, scaffold, variables
 from sandboxspec.adapters.catalog_repository import workspace_manifest_path
-from sandboxspec.errors import ConfigError
-from sandboxspec.state import StateStore
+from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import ConfigError
 from tests.fake_runner import FakeRunner, result
-from tests.support import repository
+from tests.support import (
+    load_project_context,
+    project_config_hashes,
+    provision_plan,
+    repository,
+    scaffold_project,
+)
 
 
 def _runner() -> FakeRunner:
@@ -39,7 +45,7 @@ def _scaffolded_project(
     directory = tmp_path / name
     directory.mkdir()
     (directory / "pyproject.toml").write_text("[project]\nname = 'var-project'\n", encoding="utf-8")
-    scaffold.scaffold_project(
+    scaffold_project(
         directory,
         catalog_root=repo_root,
         inference_mode=inference_mode,
@@ -56,7 +62,7 @@ def _set_env(project_dir: Path, name: str, values: dict[str, str]) -> None:
 
 
 def _context(repo_root: Path, project_dir: Path, tmp_path: Path):
-    return project.load_context(
+    return load_project_context(
         None,
         root=repo_root,
         state=StateStore(tmp_path / "state"),
@@ -81,7 +87,7 @@ def test_project_endpoint_resolved_from_sbxenv_env(repo_root: Path, tmp_path: Pa
     assert resolution.template == "${OLLAMA_ENDPOINT}"
     assert resolution.resolved == endpoint
 
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert "template: ${OLLAMA_ENDPOINT}" in plan.body
     assert endpoint in plan.body
     assert "Resolved sbxenv variables:" in plan.body
@@ -97,13 +103,13 @@ def test_sbxenv_variable_change_changes_plan_and_hashes(repo_root: Path, tmp_pat
     project_dir = _scaffolded_project(repo_root, tmp_path, name="drift-project")
     _set_env(project_dir, "drift-project", {"OLLAMA_ENDPOINT": "http://127.0.0.1:11435/v1"})
     first = _context(repo_root, project_dir, tmp_path)
-    first_plan = project.provision_plan(first)
-    first_hashes = project.config_hashes(first)
+    first_plan = provision_plan(first)
+    first_hashes = project_config_hashes(first)
 
     _set_env(project_dir, "drift-project", {"OLLAMA_ENDPOINT": "http://127.0.0.1:11436/v1"})
     second = _context(repo_root, project_dir, tmp_path)
-    second_plan = project.provision_plan(second)
-    second_hashes = project.config_hashes(second)
+    second_plan = provision_plan(second)
+    second_hashes = project_config_hashes(second)
     assert second.local_endpoint == "http://127.0.0.1:11436/v1"
     assert first_plan.digest != second_plan.digest
     assert first_hashes["environment"] != second_hashes["environment"]
@@ -142,7 +148,7 @@ def test_profile_destination_variable_resolution_and_invalidation(
     assert any(
         resolution.template == "${EXTRA_HOST}:443" for _, resolution in context.composed.resolutions
     )
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert "${EXTRA_HOST}:443" in plan.body
     assert "extra.example.com:443" in plan.body
 
@@ -172,7 +178,7 @@ def test_hosted_project_loads_without_local_endpoint(repo_root: Path, tmp_path: 
     assert context.project.inference.mode == "hosted"
     assert context.project.inference.allow_hosted_data_transfer is True
     assert context.security_issues == []
-    plan = project.provision_plan(context)
+    plan = provision_plan(context)
     assert "mode: hosted" in plan.body
     assert "local endpoint: (not configured)" in plan.body
 
@@ -180,7 +186,7 @@ def test_hosted_project_loads_without_local_endpoint(repo_root: Path, tmp_path: 
 def test_local_only_requires_local_endpoint_in_manifest(repo_root: Path, tmp_path: Path) -> None:
     directory = tmp_path / "no-endpoint"
     directory.mkdir()
-    scaffold.scaffold_project(directory, catalog_root=repo_root)
+    scaffold_project(directory, catalog_root=repo_root)
     manifest_path = workspace_manifest_path(directory)
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     del manifest["inference"]["local"]

@@ -19,6 +19,7 @@ from sandboxspec.domain.scaffold import (
     top_template_matches,
 )
 from sandboxspec.entrypoints import presentation, tui
+from sandboxspec.entrypoints.cli import settings_bound
 
 
 def _legacy_override(name: str) -> Callable[..., object] | None:
@@ -341,8 +342,10 @@ def _interactive_selection(
     )
 
 
+@settings_bound
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse scaffold arguments, write project-owned config and print next steps."""
+    app = bootstrap.current_app()
     parser = argparse.ArgumentParser(prog="init.py")
     parser.add_argument("--dir", default=".", help="project directory to initialize")
     parser.add_argument("--name", help="project and sandbox name (default: directory name)")
@@ -395,8 +398,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="declare an explicit host-mounted workspace contract for this project root",
     )
     args = parser.parse_args(argv)
-    catalog = bootstrap.current_settings().catalog_root()
-    service = bootstrap.build_scaffold_project_service(catalog)
+    catalog = app.catalog_root()
+    service = bootstrap.build_scaffold_project_service(catalog, settings=app.settings)
     if args.list_templates or args.list_profiles:
         project_context = service.existing_project_root(args.dir)
         sections: list[str] = []

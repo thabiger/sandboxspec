@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import inspect
 import stat
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,12 +14,10 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import bootstrap, scaffold
-from sandboxspec import tui as tui_shim
+from sandboxspec import bootstrap
 from sandboxspec.adapters import workspace_files
 from sandboxspec.adapters.catalog_repository import CatalogRepository
 from sandboxspec.adapters.workspace_files import WorkspaceFiles
-from sandboxspec.commands import init as init_command
 from sandboxspec.domain import scaffold as scaffold_domain
 from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import Cancelled, ConfigError, ConflictError
@@ -97,8 +96,8 @@ def test_scaffold_layer_import_boundaries() -> None:
     }
 
     command_imports = _imports(_ROOT / "commands" / "init.py")
-    assert "sandboxspec.cli" in command_imports
     assert "sandboxspec.entrypoints.commands.init" in command_imports
+    assert "sandboxspec.cli" not in command_imports
     assert "sandboxspec.scaffold" not in command_imports
     assert "sandboxspec.adapters.catalog_repository" not in command_imports
     assert "sandboxspec.config" not in command_imports
@@ -682,7 +681,7 @@ def test_scaffold_service_cleanup_on_validation_failure(tmp_path: Path) -> None:
     ]
 
 
-def test_entrypoint_init_help_and_shim_parity(
+def test_entrypoint_init_help_and_scaffold_output(
     repo_root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as excinfo:
@@ -714,7 +713,7 @@ def test_entrypoint_init_help_and_shim_parity(
     assert listing.startswith("Templates:")
     assert "[shipped]" in listing
 
-    assert init_command.main(["--dir", str(project), "--template", "base"]) == 0
+    assert init_entrypoint.main(["--dir", str(project), "--template", "base"]) == 0
     output = capsys.readouterr().out
     assert output.splitlines()[0] == (
         f"Initialized project-owned sandbox config for entrypoint-demo in {project.resolve()}"
@@ -724,29 +723,63 @@ def test_entrypoint_init_help_and_shim_parity(
     assert repository(repo_root).project(None, project_root=project).name == "entrypoint-demo"
 
 
-def test_scaffold_shim_reexports_identities_and_signatures() -> None:
-    assert scaffold.ScaffoldResult is scaffold_domain.ScaffoldResult
-    assert scaffold.TemplateMatch is scaffold_domain.TemplateMatch
-    assert scaffold.InitSelection is scaffold_domain.InitSelection
-    assert scaffold._InitSelection is scaffold_domain.InitSelection
-    assert scaffold.DEFAULT_LOCAL_ENDPOINT == scaffold_domain.DEFAULT_LOCAL_ENDPOINT
-    assert scaffold._LOCAL_DEFAULT_PROFILES == scaffold_domain.LOCAL_DEFAULT_PROFILES
-    assert scaffold.derive_project_name is scaffold_domain.derive_project_name
-    assert scaffold.starter_environment is scaffold_domain.starter_environment
-    assert scaffold._starter_environment is scaffold_domain.starter_environment
-    assert scaffold.format_scaffold is presentation.format_scaffold
-    assert scaffold.main is init_entrypoint.main
-    assert scaffold._interactive_available is init_entrypoint._interactive_available
-    assert scaffold._interactive_selection is init_entrypoint._interactive_selection
-    assert scaffold._template_options is init_entrypoint._template_options
-    assert scaffold._profile_options is init_entrypoint._profile_options
-    assert scaffold.tui is entrypoint_tui
+def test_scaffold_domain_entrypoint_exports_and_deleted_shims(tmp_path: Path) -> None:
+    project_root = tmp_path / "demo"
+    result = scaffold_domain.ScaffoldResult(
+        project_root=project_root,
+        project_name="demo",
+        template="base",
+        profiles=("base", "local-only"),
+        manifest=project_root / ".sandbox" / "sandbox.yaml",
+        environment_file=project_root / ".sandbox" / "demo.sbxenv.yaml",
+    )
+    assert result.workspace_mount == "none"
+    assert result.inference_mode == "local-only"
+    assert result.local_endpoint is None
+    rendered = presentation.format_scaffold(result)
+    assert rendered.startswith(
+        f"Initialized project-owned sandbox config for demo in {project_root}"
+    )
+    assert "  template: base" in rendered
+    assert "  profiles: base, local-only" in rendered
+    match = scaffold_domain.TemplateMatch("python", "shipped", 10, ("pyproject.toml",))
+    assert scaffold_domain.describe_template_matches([match]) == "python (pyproject.toml)"
+    selection = scaffold_domain.InitSelection(
+        template="python",
+        profiles=("base", "local-only"),
+        connection="desktop-ssh",
+        host_workspace=True,
+    )
+    assert selection.template == "python"
+    assert selection.host_workspace is True
+    assert selection.inference_mode == "local-only"
+    assert scaffold_domain.DEFAULT_LOCAL_ENDPOINT == "http://127.0.0.1:11434/v1"
+    assert scaffold_domain.LOCAL_DEFAULT_PROFILES == ("local-llm", "local-only")
+    assert scaffold_domain.derive_project_name(tmp_path / "Demo Project") == "demo-project"
+    assert scaffold_domain.starter_environment("demo") == {
+        "schemaVersion": "1",
+        "name": "demo",
+        "agent": "opencode",
+    }
+    assert init_entrypoint.main.__module__ == "sandboxspec.entrypoints.commands.init"
+    assert callable(init_entrypoint._interactive_available)
+    assert callable(init_entrypoint._interactive_selection)
+    assert callable(init_entrypoint._template_options)
+    assert callable(init_entrypoint._profile_options)
+    option = entrypoint_tui.Option("python", "Python")
+    assert (option.value, option.label, option.hint, option.locked) == (
+        "python",
+        "Python",
+        "",
+        False,
+    )
+    assert not (_ROOT / "tui.py").exists()
 
 
-def test_scaffold_and_tui_shim_signatures_and_reexports() -> None:
-    assert list(inspect.signature(scaffold.scaffold_project).parameters) == [
+def test_scaffold_service_and_tui_entrypoint_signatures() -> None:
+    assert list(inspect.signature(ScaffoldProjectService.scaffold_project).parameters) == [
+        "self",
         "project_root",
-        "catalog_root",
         "name",
         "template",
         "connection",
@@ -757,8 +790,8 @@ def test_scaffold_and_tui_shim_signatures_and_reexports() -> None:
         "inference_mode",
         "local_endpoint",
     ]
-    assert list(inspect.signature(scaffold.starter_manifest).parameters) == [
-        "catalog_root",
+    assert list(inspect.signature(ScaffoldProjectService.starter_manifest).parameters) == [
+        "self",
         "name",
         "template",
         "connection",
@@ -768,26 +801,28 @@ def test_scaffold_and_tui_shim_signatures_and_reexports() -> None:
         "inference_mode",
         "local_endpoint",
     ]
-    assert list(inspect.signature(scaffold.starter_profiles).parameters) == [
-        "catalog_root",
+    assert list(inspect.signature(ScaffoldProjectService.starter_profiles).parameters) == [
+        "self",
         "template_name",
         "project_root",
         "extra_profiles",
         "excluded_profiles",
         "inference_mode",
     ]
-    assert scaffold.match_templates.__module__ == "sandboxspec.scaffold"
-    assert tui_shim.Option is entrypoint_tui.Option
-    assert tui_shim.select_one is entrypoint_tui.select_one
-    assert tui_shim.select_many is entrypoint_tui.select_many
-    assert tui_shim._read_key is entrypoint_tui._read_key
-    assert tui_shim._raw_session is entrypoint_tui._raw_session
-    assert tui_shim.raw_mode_supported is entrypoint_tui.raw_mode_supported
-    assert tui_shim._HIDE_CURSOR == entrypoint_tui._HIDE_CURSOR
-    assert tui_shim._SHOW_CURSOR == entrypoint_tui._SHOW_CURSOR
-    assert tui_shim.sys is entrypoint_tui.sys
-    assert tui_shim.termios is entrypoint_tui.termios
-    assert tui_shim.tty is entrypoint_tui.tty
+    assert ScaffoldProjectService.match_templates.__module__ == (
+        "sandboxspec.services.scaffold_project"
+    )
+    assert callable(entrypoint_tui.Option)
+    assert callable(entrypoint_tui.select_one)
+    assert callable(entrypoint_tui.select_many)
+    assert callable(entrypoint_tui._read_key)
+    assert callable(entrypoint_tui._raw_session)
+    assert callable(entrypoint_tui.raw_mode_supported)
+    assert entrypoint_tui._HIDE_CURSOR == "\x1b[?25l"
+    assert entrypoint_tui._SHOW_CURSOR == "\x1b[?25h"
+    assert entrypoint_tui.sys is sys
+    assert entrypoint_tui.termios is not None
+    assert entrypoint_tui.tty is not None
 
 
 def test_scaffold_ports_protocols_and_service_wiring(tmp_path: Path) -> None:
@@ -801,15 +836,20 @@ def test_scaffold_ports_protocols_and_service_wiring(tmp_path: Path) -> None:
     assert isinstance(CatalogRepository, type)
 
 
-def test_legacy_scaffold_read_prompt_eof_and_tty_override(
+def test_entrypoint_init_read_prompt_eof_and_tty_detection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail(_prompt: str) -> str:
         raise EOFError
 
+    class FakeTty:
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.delitem(sys.modules, "sandboxspec.scaffold", raising=False)
     monkeypatch.setattr("builtins.input", fail)
     with pytest.raises(Cancelled, match="interactive input ended"):
-        scaffold._read_prompt("prompt: ")
-    monkeypatch.setattr(scaffold, "_interactive_available", lambda: False)
-    assert init_entrypoint._interactive_available() is False
+        init_entrypoint._read_prompt("prompt: ")
+    monkeypatch.setattr(init_entrypoint.sys, "stdin", FakeTty())
+    assert init_entrypoint._interactive_available() is True
     assert workspace_files._pattern_matches(Path("/"), "none") is False

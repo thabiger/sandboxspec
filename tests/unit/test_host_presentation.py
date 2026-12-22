@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import cli, settings
 from sandboxspec.domain.errors import Cancelled
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.settings import SettingChange
+from sandboxspec.entrypoints import cli as cli_entrypoint
 from sandboxspec.entrypoints import presentation
 
 
@@ -32,7 +32,7 @@ def _change(**overrides: Any) -> SettingChange:
 
 
 def test_presentation_format_setting_plan_is_exact_and_redacted() -> None:
-    assert settings.format_setting_plan is presentation.format_setting_plan
+    assert presentation.format_setting_plan([]) == "No host settings changes."
     assert presentation.format_setting_plan([]) == "No host settings changes."
     blocked = _change(
         requires_restart=True,
@@ -179,17 +179,19 @@ def test_presentation_plan_hash_confirmation_mismatch(monkeypatch: pytest.Monkey
 
 
 def test_cli_presentation_wrappers_delegate(capsys: pytest.CaptureFixture[str]) -> None:
-    cli.print_plan("Title", "body", digest="e" * 64)
+    assert not hasattr(cli_entrypoint, "print_plan")
+    assert not hasattr(cli_entrypoint, "require_confirmation")
+    presentation.print_plan("Title", "body", digest="e" * 64)
     assert (
         capsys.readouterr().out == presentation.format_plan("Title", "body", digest="e" * 64) + "\n"
     )
-    cli.require_confirmation(
+    presentation.require_confirmation(
         digest="e" * 64,
         provided_hash="e" * 64,
         prompt="Apply?",
     )
     with pytest.raises(Cancelled) as excinfo:
-        cli.require_confirmation(digest="e" * 64, provided_hash="f" * 64, prompt="Apply?")
+        presentation.require_confirmation(digest="e" * 64, provided_hash="f" * 64, prompt="Apply?")
     assert str(excinfo.value) == "confirmation hash does not match the current reviewed plan"
 
 

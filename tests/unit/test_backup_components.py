@@ -11,6 +11,7 @@ import json
 import logging
 import shutil
 import stat
+import sys
 import tarfile
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta, timezone
@@ -20,11 +21,10 @@ from typing import Any, ClassVar
 
 import pytest
 
-from sandboxspec import bootstrap, cli, recovery
+from sandboxspec import bootstrap
 from sandboxspec.adapters.archive_store import ArchiveStore
 from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.state_store import BackupIndex, StateStore
-from sandboxspec.commands import backup as backup_command
 from sandboxspec.domain import backup as backup_domain
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.backup import (
@@ -38,9 +38,9 @@ from sandboxspec.domain.environment import NativeEnvFile, SandboxInfo
 from sandboxspec.domain.errors import (
     AppError,
     BackupError,
+    Cancelled,
     ConfigError,
     ConflictError,
-    SecurityBlock,
 )
 from sandboxspec.domain.project import (
     BackupIndexEntry,
@@ -49,11 +49,11 @@ from sandboxspec.domain.project import (
     WorkspaceGitSpec,
 )
 from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import backup as backup_command
 from sandboxspec.services.backup_project import BackupProjectPorts, BackupProjectService
 from sandboxspec.services.ports import BackupArchiveGateway, StateRepository
 from sandboxspec.services.receipts import BackupReceiptUpdate
-from tests.fake_runner import FakeRunner, result
-from tests.support import repository
+from tests.support import new_backup_id, repository
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _FIXED = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
@@ -472,7 +472,7 @@ def test_backup_layer_import_boundaries() -> None:
         "sandboxspec.project",
     }
 
-    command_imports = _imports(_ROOT / "commands" / "backup.py")
+    command_imports = _imports(_ROOT / "entrypoints" / "commands" / "backup.py")
     assert "sandboxspec.bootstrap" in command_imports
     assert "sandboxspec.entrypoints" in command_imports
     assert "sandboxspec.recovery" not in command_imports
@@ -487,59 +487,86 @@ def test_backup_layer_import_boundaries() -> None:
 
 
 def test_recovery_shim_reexports_identities_and_signatures() -> None:
-    assert recovery.BACKUP_SCHEMA == backup_domain.BACKUP_SCHEMA == 1
-    assert recovery.MIN_STAGING_FREE_GIB == backup_domain.MIN_STAGING_FREE_GIB == 2
-    assert recovery.EXCLUDES is backup_domain.EXCLUDES
-    assert recovery.BackupPlan is backup_domain.BackupPlan
-    assert recovery.BackupResult is backup_domain.BackupResult
-    assert recovery.format_backup_plan is presentation.format_backup_plan
-    assert list(inspect.signature(recovery.new_backup_id).parameters) == ["project", "clock"]
-    assert list(inspect.signature(recovery.plan_backup).parameters) == [
-        "runner",
-        "state",
+    assert backup_domain.BACKUP_SCHEMA == 1
+    assert backup_domain.MIN_STAGING_FREE_GIB == 2
+    assert EXCLUDES is backup_domain.EXCLUDES
+    assert BackupPlan is backup_domain.BackupPlan
+    assert BackupResult is backup_domain.BackupResult
+    assert presentation.format_backup_plan is not None
+    assert list(inspect.signature(new_backup_id).parameters) == ["project", "clock"]
+    assert list(inspect.signature(BackupProjectService.plan).parameters) == [
+        "self",
         "project",
         "backup_id",
     ]
-    assert list(inspect.signature(recovery.create_backup).parameters) == [
-        "runner",
-        "state",
-        "project",
-        "files",
-        "platform",
-        "repo_root",
-        "confirmed",
-        "project_root",
-    ]
+    assert not (_ROOT / "recovery.py").exists()
 
 
 def test_recovery_new_backup_id_formats_offsets_and_rejects_naive() -> None:
-    assert recovery.new_backup_id("demo-api", clock=lambda: _FIXED) == _FIXED_BACKUP_ID
+    assert new_backup_id("demo-api", clock=lambda: _FIXED) == _FIXED_BACKUP_ID
     offset = datetime(2031, 2, 3, 6, 5, 6, tzinfo=timezone(timedelta(hours=2)))
-    assert recovery.new_backup_id("demo-api", clock=lambda: offset) == _FIXED_BACKUP_ID
+    assert new_backup_id("demo-api", clock=lambda: offset) == _FIXED_BACKUP_ID
     with pytest.raises(ConfigError) as excinfo:
-        recovery.new_backup_id("demo-api", clock=lambda: _NAIVE)
+        new_backup_id("demo-api", clock=lambda: _NAIVE)
     assert str(excinfo.value) == "clock must return a timezone-aware UTC datetime"
 
 
 def test_recovery_create_requires_confirmation_before_effects(
-    repo_root: Path, tmp_path: Path
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    project = repository(repo_root).project("demo-api")
-    platform = repository(repo_root).platform()
+    plan = _plan(host_mounted=False)
+    result_obj = BackupResult(
+        backup_id=_FIXED_BACKUP_ID,
+        directory=tmp_path / "state" / "backups" / _FIXED_BACKUP_ID,
+        manifest={"created_at": _FIXED_TIMESTAMP, "workspace_backup": "guest-archive"},
+        archive_sha256="c" * 64,
+        session_ids=[],
+    )
+    service = _StubBackupService(plan, result_obj)
     state = StateStore(tmp_path / "state")
-    runner = FakeRunner(lambda argv, _kwargs: result(argv))
-    with pytest.raises(SecurityBlock, match="explicit confirmation is required"):
-        recovery.create_backup(
-            runner,
-            state=state,
-            project=project,
-            files=[],
-            platform=platform,
-            repo_root=repo_root,
-            confirmed=False,
-        )
-    assert runner.calls == []
+    project = repository(repo_root).project("demo-api")
+    context = SimpleNamespace(
+        project=project,
+        files=["files"],
+        platform="platform",
+        state=state,
+        runner="runner",
+        root=repo_root,
+        project_root=None,
+    )
+    app = SimpleNamespace(
+        settings=bootstrap.load_settings({}),
+        project_from_environment=lambda: None,
+        project_context=lambda _name: context,
+    )
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
+    monkeypatch.setattr(
+        bootstrap,
+        "build_backup_project_service",
+        lambda active, *, settings=None: service,
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    with pytest.raises(Cancelled) as missing:
+        backup_command.main(["--project", "demo-api"])
+    assert str(missing.value) == (
+        "interactive confirmation is unavailable; rerun with the exact --confirm-hash"
+    )
+    assert service.create_calls == []
     assert list(state.path("backups").iterdir()) == []
+
+    with pytest.raises(Cancelled) as mismatch:
+        backup_command.main(["--project", "demo-api", "--confirm-hash", "b" * 64])
+    assert str(mismatch.value) == "confirmation hash does not match the current reviewed plan"
+    assert service.create_calls == []
+    assert list(state.path("backups").iterdir()) == []
+    assert len(service.plan_calls) == 2
+    output = capsys.readouterr().out
+    assert output.count("== Backup plan ==") == 2
+    assert "Backup plan (backup ID is generated at apply time)" in output
 
 
 def test_domain_backup_constants_rules_and_timestamp() -> None:
@@ -1368,16 +1395,24 @@ def _run_thin_backup_command(
     def fake_confirm(**kwargs: object) -> None:
         confirmed.append(kwargs)
 
-    def fake_build(active: object) -> _StubBackupService:
+    def fake_build(active: object, *, settings: object = None) -> _StubBackupService:
         built.append(active)
         return service
 
-    monkeypatch.setattr(cli, "project_context", lambda name: context)
+    app = SimpleNamespace(
+        settings=bootstrap.load_settings({}),
+        project_from_environment=lambda: None,
+        project_context=lambda _name: context,
+    )
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
     monkeypatch.setattr(bootstrap, "build_backup_project_service", fake_build)
-    monkeypatch.setattr(cli, "print_plan", fake_print)
-    monkeypatch.setattr(cli, "require_confirmation", fake_confirm)
-    monkeypatch.setattr(backup_command, "ReceiptService", _ReceiptStub)
-    monkeypatch.setattr(backup_command, "ConfigFileHasher", lambda: "hasher")
+    monkeypatch.setattr(presentation, "print_plan", fake_print)
+    monkeypatch.setattr(presentation, "require_confirmation", fake_confirm)
+    monkeypatch.setattr(
+        backup_command.bootstrap,
+        "build_receipt_service",
+        lambda _context: _ReceiptStub("state", "hasher"),
+    )
     exit_code = backup_command.main(["--project", "demo-api", "--confirm-hash", "digest"])
     expected_plan = plan_model.Plan.build(
         "Backup plan",
@@ -1415,7 +1450,7 @@ def test_thin_backup_command_delegates_plan_digest_receipt_and_output(
         archive_sha256="c" * 64,
         session_ids=["s1", "s2"],
     )
-    caplog.set_level(logging.INFO, logger="sandboxspec.commands.backup")
+    caplog.set_level(logging.INFO, logger="sandboxspec.entrypoints.commands.backup")
     run = _run_thin_backup_command(repo_root, monkeypatch, plan, result_obj)
     expected_plan = run.expected_plan
     assert run.exit_code == 0
@@ -1450,7 +1485,7 @@ def test_thin_backup_command_delegates_plan_digest_receipt_and_output(
     messages = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "sandboxspec.commands.backup"
+        if record.name == "sandboxspec.entrypoints.commands.backup"
     ]
     assert "prepared backup plan: project=demo-api" in messages
     assert f"backup command completed: project=demo-api backup_id={_FIXED_BACKUP_ID}" in messages

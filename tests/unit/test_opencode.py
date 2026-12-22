@@ -5,14 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import opencode, variables
-from sandboxspec.errors import ConfigError, SecurityBlock
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
+from sandboxspec.domain import opencode as opencode_domain
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import ConfigError, SecurityBlock
 from tests.fake_runner import FakeRunner, result
+from tests.support import compose_opencode_config
 
 
 def test_compose_actual_local_config(repo_root: Path) -> None:
     endpoint = "http://127.0.0.1:11434/v1"
-    composed = opencode.compose_config(
+    composed = compose_opencode_config(
         repo_root,
         ["config/opencode/base.json", "config/opencode/local.json"],
         local_endpoint=endpoint,
@@ -25,7 +28,7 @@ def test_compose_actual_local_config(repo_root: Path) -> None:
 
 def test_endpoint_mismatch_rejected(repo_root: Path) -> None:
     with pytest.raises(SecurityBlock, match="disagrees"):
-        opencode.compose_config(
+        compose_opencode_config(
             repo_root,
             ["config/opencode/base.json", "config/opencode/local.json"],
             local_endpoint="http://other:1234/v1",
@@ -52,7 +55,7 @@ def test_provider_settings_resolve_project_variables(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    composed = opencode.compose_config(
+    composed = compose_opencode_config(
         root,
         ["config/opencode/provider.json"],
         local_endpoint=None,
@@ -73,7 +76,7 @@ def test_provider_settings_undefined_variable_rejected(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="undefined variable: MISSING"):
-        opencode.compose_config(
+        compose_opencode_config(
             root,
             ["config/opencode/provider.json"],
             local_endpoint=None,
@@ -96,7 +99,7 @@ def test_secret_in_json_rejected(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(SecurityBlock, match="credential"):
-        opencode.compose_config(
+        compose_opencode_config(
             root,
             ["config/opencode/bad.json"],
             local_endpoint="http://x:1/v1",
@@ -107,7 +110,7 @@ def test_secret_in_json_rejected(tmp_path: Path) -> None:
 def test_merge_arrays_replace_and_objects_merge() -> None:
     base = {"a": {"b": 1, "c": [1, 2]}, "d": [1]}
     override = {"a": {"c": [3]}, "d": [2]}
-    assert opencode.merge_json(base, override) == {"a": {"b": 1, "c": [3]}, "d": [2]}
+    assert opencode_domain.merge_json(base, override) == {"a": {"b": 1, "c": [3]}, "d": [2]}
 
 
 def test_managed_subset_allows_preserved_native_keys() -> None:
@@ -119,8 +122,8 @@ def test_managed_subset_allows_preserved_native_keys() -> None:
         **desired,
         "mcp": {"mcp-gateway": {"type": "remote"}},
     }
-    assert opencode.managed_config_matches(desired, actual) == []
-    assert opencode.managed_config_matches(desired, {"model": "other"})
+    assert opencode_domain.managed_config_matches(desired, actual) == []
+    assert opencode_domain.managed_config_matches(desired, {"model": "other"})
 
 
 def test_deploy_config_normalizes_guest_ownership(tmp_path: Path) -> None:
@@ -134,7 +137,7 @@ def test_deploy_config_normalizes_guest_ownership(tmp_path: Path) -> None:
             return result(argv, stdout='{"$schema": "https://opencode.ai/config.json"}')
         return result(argv)
 
-    opencode.deploy_config(FakeRunner(handler), "demo-api", composed, confirmed=True)
+    SbxGuestGateway(FakeRunner(handler)).deploy_opencode_config("demo-api", composed)
     chown = next(call for call in calls if "chown" in call)
     assert "-u" in chown
     assert "root" in chown
@@ -150,10 +153,10 @@ def test_session_list_and_export(tmp_path: Path) -> None:
         return None
 
     runner = FakeRunner(handler)
-    sessions = opencode.list_sessions(runner, "demo-api", "/home/agent/workspace/demo-api")
+    sessions = SbxGuestGateway(runner).list_sessions("demo-api", "/home/agent/workspace/demo-api")
     assert sessions == ["s1", "s2"]
-    exported = opencode.export_sessions(
-        runner, "demo-api", "/home/agent/workspace/demo-api", tmp_path
+    exported = SbxGuestGateway(runner).export_sessions(
+        "demo-api", "/home/agent/workspace/demo-api", tmp_path
     )
     assert exported == ["s1", "s2"]
     assert (tmp_path / "session-s1.json").exists()

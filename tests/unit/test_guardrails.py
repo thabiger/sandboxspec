@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from sandboxspec import guardrails
+from sandboxspec.domain import guardrails
 from sandboxspec.domain import guardrails as domain_guardrails
+from sandboxspec.domain.errors import ConfigError, SecurityBlock
 from sandboxspec.domain.guardrails import SecurityMode
-from sandboxspec.errors import ConfigError, SecurityBlock
 
 
 def test_mode_defaults_to_enforced_and_rejects_unknown() -> None:

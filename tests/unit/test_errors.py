@@ -6,7 +6,8 @@ from collections.abc import Callable, Sequence
 
 import pytest
 
-from sandboxspec import cli, errors
+from sandboxspec import errors
+from sandboxspec.entrypoints import cli
 from sandboxspec.errors import (
     AppError,
     BackupError,

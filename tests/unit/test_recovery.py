@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import recovery
-from sandboxspec.errors import BackupError
-from sandboxspec.state import BackupIndex, StateStore
+from sandboxspec.adapters.archive_store import ArchiveStore
+from sandboxspec.adapters.state_store import BackupIndex, StateStore
+from sandboxspec.domain.errors import BackupError
 
 
 def _tar(path: Path, entries: list[tuple[tarfile.TarInfo, bytes | None]]) -> Path:
@@ -31,13 +31,13 @@ def _file(name: str, data: bytes = b"hello") -> tuple[tarfile.TarInfo, bytes]:
 
 def test_valid_archive_passes(tmp_path: Path) -> None:
     archive = _tar(tmp_path / "ok.tar.gz", [_file("workspace/a.txt")])
-    members = recovery.validate_archive(archive, max_uncompressed_gib=1)
+    members = ArchiveStore().validate_archive(archive, max_uncompressed_gib=1)
     assert members[0].name == "workspace/a.txt"
 
 
 def test_archive_root_entry_is_allowed(tmp_path: Path) -> None:
     archive = _tar(tmp_path / "root.tar.gz", [(tarfile.TarInfo("."), b"")])
-    members = recovery.validate_archive(archive, max_uncompressed_gib=1)
+    members = ArchiveStore().validate_archive(archive, max_uncompressed_gib=1)
     assert members[0].name == "."
 
 
@@ -45,7 +45,7 @@ def test_archive_root_entry_is_allowed(tmp_path: Path) -> None:
 def test_traversal_and_absolute_entries_rejected(tmp_path: Path, name: str) -> None:
     archive = _tar(tmp_path / "bad.tar.gz", [_file(name)])
     with pytest.raises(BackupError):
-        recovery.validate_archive(archive, max_uncompressed_gib=1)
+        ArchiveStore().validate_archive(archive, max_uncompressed_gib=1)
 
 
 def test_symlink_escape_rejected(tmp_path: Path) -> None:
@@ -54,7 +54,7 @@ def test_symlink_escape_rejected(tmp_path: Path) -> None:
     info.linkname = "/etc/passwd"
     archive = _tar(tmp_path / "link.tar.gz", [(info, None)])
     with pytest.raises(BackupError, match="link escapes"):
-        recovery.validate_archive(archive, max_uncompressed_gib=1)
+        ArchiveStore().validate_archive(archive, max_uncompressed_gib=1)
 
 
 def test_special_file_rejected(tmp_path: Path) -> None:
@@ -62,7 +62,7 @@ def test_special_file_rejected(tmp_path: Path) -> None:
     info.type = tarfile.FIFOTYPE
     archive = _tar(tmp_path / "fifo.tar.gz", [(info, None)])
     with pytest.raises(BackupError, match="special file"):
-        recovery.validate_archive(archive, max_uncompressed_gib=1)
+        ArchiveStore().validate_archive(archive, max_uncompressed_gib=1)
 
 
 def test_manifest_hash_mismatch_rejected(tmp_path: Path) -> None:
@@ -76,11 +76,11 @@ def test_manifest_hash_mismatch_rejected(tmp_path: Path) -> None:
         "archive": {"path": "backup.tar.gz", "sha256": digest},
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    assert recovery.validate_backup(tmp_path, max_uncompressed_gib=1)["backup_id"] == "demo-1"
+    assert ArchiveStore().validate_backup(tmp_path, max_uncompressed_gib=1)["backup_id"] == "demo-1"
     manifest["archive"]["sha256"] = "0" * 64
     (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(BackupError, match="checksum"):
-        recovery.validate_backup(tmp_path, max_uncompressed_gib=1)
+        ArchiveStore().validate_backup(tmp_path, max_uncompressed_gib=1)
 
 
 def test_backup_index_prune_keeps_newest(tmp_path: Path) -> None:

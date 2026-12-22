@@ -9,11 +9,22 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import environment, guest, opencode, policy, scaffold, settings, variables
 from sandboxspec.adapters.native_runner import CommandResult
-from sandboxspec.errors import ConfigError, RuntimeFailure, SecurityBlock
+from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.domain import network, settings, variables
+from sandboxspec.domain.errors import ConfigError, RuntimeFailure, SecurityBlock
 from tests.fake_runner import FakeRunner, result, settings_payload
-from tests.support import repository
+from tests.support import (
+    compose_opencode_config,
+    compose_profiles,
+    load_composition,
+    load_native_env,
+    plan_environment,
+    repository,
+    resolve_template,
+    scaffold_project,
+)
 
 
 def _temp_repo(repo_root: Path, tmp_path: Path) -> Path:
@@ -25,7 +36,7 @@ def _temp_repo(repo_root: Path, tmp_path: Path) -> Path:
 
 def _metadata(records: list[dict[str, Any]]) -> dict[str, settings.SettingMeta]:
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout=json.dumps(records)))
-    return settings.load_metadata(runner)
+    return SbxSettingsGateway(runner).load_metadata()
 
 
 def _env_file(path: Path, data: dict[str, Any]) -> Path:
@@ -113,9 +124,9 @@ def test_e06_safe_native_option_passes_through(repo_root: Path, tmp_path: Path) 
             "sandboxOptions": {"cpus": 2, "memory": "4g", "pullPolicy": "missing"},
         },
     )
-    loaded = environment.load_native_env(root, "config/environments/custom.sbxenv.yaml")
+    loaded = load_native_env(root, "config/environments/custom.sbxenv.yaml")
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="plan"))
-    argv, _ = environment.plan_environment(runner, [loaded], "demo-api")
+    argv, _ = plan_environment(runner, [loaded], "demo-api")
     assert str(path) in argv
     assert "pullPolicy" not in " ".join(argv)
 
@@ -123,10 +134,10 @@ def test_e06_safe_native_option_passes_through(repo_root: Path, tmp_path: Path) 
 def test_e07_resource_and_port_changes_use_native_plan(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
     project = repository(root).project("demo-api")
-    files = environment.load_composition(root, project)
+    files = load_composition(root, project)
     assert len(files) == 3
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="plan"))
-    argv, _ = environment.plan_environment(runner, files, "demo-api")
+    argv, _ = plan_environment(runner, files, "demo-api")
     assert argv[1:4] == ["env", "plan", "--name"]
     assert "--force" not in argv
     assert str(files[0].path) in argv
@@ -142,7 +153,7 @@ def test_e08_native_opencode_property_preserved(repo_root: Path, tmp_path: Path)
         "model": "local/llama",
     }
     (root / "config/opencode/extra.json").write_text(json.dumps(extra), encoding="utf-8")
-    composed = opencode.compose_config(
+    composed = compose_opencode_config(
         root,
         ["config/opencode/extra.json"],
         local_endpoint="http://192.0.2.10:1234/v1",
@@ -158,7 +169,7 @@ def test_e09_add_template_package_and_check(repo_root: Path, tmp_path: Path) -> 
     data["packages"]["apt"].append("sqlite3")
     data["checks"].append({"argv": ["sqlite3", "--version"]})
     template.write_text(yaml.safe_dump(data), encoding="utf-8")
-    chain = guest.resolve_template(root, "python")
+    chain = resolve_template(root, "python")
     assert "sqlite3" in chain.packages
     assert any(check.argv[0] == "sqlite3" for check in chain.checks)
 
@@ -169,7 +180,7 @@ def test_e10_new_template_extends_and_cycle(repo_root: Path, tmp_path: Path) -> 
         "schema_version: 1\nextends: [python]\npackages:\n  apt: [sqlite3]\n",
         encoding="utf-8",
     )
-    chain = guest.resolve_template(root, "extra")
+    chain = resolve_template(root, "extra")
     assert chain.order == ["base", "python", "extra"]
     assert "sqlite3" in chain.packages
     (root / "config/templates/loop-a.yaml").write_text(
@@ -179,7 +190,7 @@ def test_e10_new_template_extends_and_cycle(repo_root: Path, tmp_path: Path) -> 
         "schema_version: 1\nextends: [loop-a]\n", encoding="utf-8"
     )
     with pytest.raises(ConfigError, match="cycle"):
-        guest.resolve_template(root, "loop-a")
+        resolve_template(root, "loop-a")
 
 
 def test_e11_new_exact_profile_destination(repo_root: Path, tmp_path: Path) -> None:
@@ -193,7 +204,7 @@ def test_e11_new_exact_profile_destination(repo_root: Path, tmp_path: Path) -> N
         "        - destination: extra.example.com:443\n",
         encoding="utf-8",
     )
-    composed = policy.compose_profiles(root, ["extra"], [], [])
+    composed = compose_profiles(root, ["extra"], [], [])
     assert [rule.destination for rule in composed.allows] == ["extra.example.com:443"]
 
 
@@ -220,7 +231,7 @@ def test_e13_vault_reference_layer_no_fetch(repo_root: Path, tmp_path: Path) -> 
             "secrets": {"anthropic": {"ref": "op://vault/item/api-key"}},
         },
     )
-    loaded = environment.load_native_env(root, reference)
+    loaded = load_native_env(root, reference)
     assert loaded.data["secrets"]["anthropic"]["ref"].startswith("op://")
     assert "value" not in loaded.data["secrets"]["anthropic"]
 
@@ -238,7 +249,7 @@ def test_e14_forbidden_host_hook_blocked(repo_root: Path, tmp_path: Path) -> Non
         },
     )
     with pytest.raises(SecurityBlock, match="lifecycle"):
-        environment.load_native_env(root, reference)
+        load_native_env(root, reference)
 
 
 def test_e17_native_kits_pass_through_without_custom_source_restrictions(
@@ -254,11 +265,11 @@ def test_e17_native_kits_pass_through_without_custom_source_restrictions(
         "git+https://github.com/example/kits?ref=main",
     ]
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    loaded = environment.load_native_env(root, reference)
+    loaded = load_native_env(root, reference)
     assert loaded.data["kits"] == data["kits"]
     assert loaded.warnings == ()
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="plan"))
-    argv, _ = environment.plan_environment(runner, [loaded], "demo-api")
+    argv, _ = plan_environment(runner, [loaded], "demo-api")
     assert str(path) in argv
     assert "--skip-host-commands" not in argv
 
@@ -275,11 +286,11 @@ def test_e18_warn_mode_accepts_host_exposing_fields(repo_root: Path, tmp_path: P
     project = dataclasses.replace(
         project, security=dataclasses.replace(project.security, mode="warn")
     )
-    files = environment.load_composition(root, project)
+    files = load_composition(root, project)
     warnings = [finding for env in files for finding in env.warnings]
     assert {finding.field for finding in warnings} == {"workspace", "lifecycle"}
     with pytest.raises(SecurityBlock, match="lifecycle"):
-        environment.load_native_env(root, reference, mode="enforced")
+        load_native_env(root, reference, mode="enforced")
 
 
 def test_e19_host_workspace_contract_accepted_under_enforced(
@@ -288,12 +299,12 @@ def test_e19_host_workspace_contract_accepted_under_enforced(
     root = _temp_repo(repo_root, tmp_path)
     project_dir = tmp_path / "host-workspace"
     project_dir.mkdir()
-    scaffold.scaffold_project(project_dir, catalog_root=root, host_workspace=True)
+    scaffold_project(project_dir, catalog_root=root, host_workspace=True)
     project = repository(root).project(None, project_root=project_dir)
     assert project.security.mode == "enforced"
     assert project.workspace.mount == "host"
     assert project.workspace.directory == str(project_dir.resolve())
-    files = environment.load_composition(root, project, project_root=project_dir)
+    files = load_composition(root, project, project_root=project_dir)
     assert [finding for env in files for finding in env.warnings] == []
     assert files[-1].data["workspace"] == ".."
 
@@ -301,12 +312,12 @@ def test_e19_host_workspace_contract_accepted_under_enforced(
 def test_e15_native_failure_is_clear_and_no_fallback(repo_root: Path, tmp_path: Path) -> None:
     root = _temp_repo(repo_root, tmp_path)
     project = repository(root).project("demo-api")
-    files = environment.load_composition(root, project)
+    files = load_composition(root, project)
     runner = FakeRunner(
         lambda argv, _kwargs: CommandResult(tuple(argv), 1, "", "unsupported option", 0.0)
     )
     with pytest.raises(RuntimeFailure, match="unsupported option"):
-        environment.plan_environment(runner, files, "demo-api")
+        plan_environment(runner, files, "demo-api")
     assert all("--cloud" not in call for call in runner.calls)
 
 
@@ -314,7 +325,7 @@ def test_e16_direct_native_rule_is_drift_not_adopted(repo_root: Path, tmp_path: 
     root = _temp_repo(repo_root, tmp_path)
     project = repository(root).project("demo-api")
     assert project.inference.local is not None
-    composed = policy.compose_profiles(
+    composed = compose_profiles(
         root,
         project.network.profiles,
         [],
@@ -343,10 +354,10 @@ def test_e16_direct_native_rule_is_drift_not_adopted(repo_root: Path, tmp_path: 
             "actions": ["net:connect:tcp"],
         }
     ]
-    rules = policy.load_native_rules(
+    rules = SbxPolicyGateway(
         FakeRunner(lambda argv, _kwargs: result(argv, stdout=json.dumps({"rules": native})))
-    )
-    plan = policy.plan_policy(
+    ).list_rules()
+    plan = network.plan_policy(
         sandbox="demo-api", desired=composed, native_rules=rules, owned_rule_ids=[]
     )
     assert [rule.id for rule in plan.unmanaged] == ["manual"]

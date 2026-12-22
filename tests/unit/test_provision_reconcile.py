@@ -12,11 +12,9 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, project
+from sandboxspec import bootstrap
 from sandboxspec.adapters.sbx_settings import _parse_metadata
 from sandboxspec.adapters.state_store import StateStore
-from sandboxspec.commands import provision as provision_command
-from sandboxspec.commands import reconcile as reconcile_command
 from sandboxspec.domain.environment import SandboxInfo
 from sandboxspec.domain.errors import Cancelled, ConflictError
 from sandboxspec.domain.network import (
@@ -28,6 +26,11 @@ from sandboxspec.domain.network import (
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.templates import BootstrapResult, GuestCommandResult, GuestInfo
 from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import provision as provision_command
+from sandboxspec.entrypoints.commands import reconcile as reconcile_command
+from sandboxspec.services import project_commissioning
+from sandboxspec.services import provision_project as provision_service
+from sandboxspec.services import reconcile_project as reconcile_service
 from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
 from sandboxspec.services.provision_project import (
     ProvisionProjectService,
@@ -43,6 +46,12 @@ from tests.fake_runner import (
     result,
     settings_payload,
 )
+from tests.support import (
+    load_project_context,
+    write_receipt,
+)
+from tests.support import provision_plan as build_provision_plan
+from tests.support import reconcile_plan as build_reconcile_plan
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _DIGEST = "a" * 64
@@ -281,7 +290,7 @@ def _context_with_ports(
     sandbox_exists: bool = False,
 ) -> tuple[Any, StateStore, ProjectCommissioningPorts]:
     state = StateStore(tmp_path / "state")
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=_runner())
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=_runner())
     context.composed = ComposedRules(allows=[NetworkRule("127.0.0.1:11434", "allow")])
     context.state = _RecordingState(state, events)
     ports = _fake_ports(events, sandbox_exists=sandbox_exists)
@@ -290,20 +299,20 @@ def _context_with_ports(
 
 def test_provision_plan_and_reconcile_plan_shim_parity(repo_root: Path, tmp_path: Path) -> None:
     state = StateStore(tmp_path / "state")
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=_runner())
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=_runner())
     provision_service = bootstrap.build_provision_project_service(context)
     provision_plan = presentation.build_provision_plan(provision_service.plan(context))
-    assert provision_plan == project.provision_plan(context)
-    assert provision_plan.digest == project.provision_plan(context).digest
+    assert provision_plan == build_provision_plan(context)
+    assert provision_plan.digest == build_provision_plan(context).digest
     assert "== Project provisioning plan ==" not in provision_plan.body
     assert "Project: demo-api" in provision_plan.body
     assert "Existing sandbox: no" in provision_plan.body
 
     reconcile_service = bootstrap.build_reconcile_project_service(context)
     reconcile_plan, reasons = presentation.build_reconcile_plan(reconcile_service.plan(context))
-    legacy_plan, legacy_reasons = project.reconcile_plan(context)
-    assert reconcile_plan == legacy_plan
-    assert reasons == legacy_reasons
+    composition_plan, composition_reasons = build_reconcile_plan(context)
+    assert reconcile_plan == composition_plan
+    assert reasons == composition_reasons
     assert reconcile_plan.title == "Project reconciliation plan"
     assert reasons
 
@@ -374,7 +383,7 @@ def test_provision_service_orchestrates_commissioning_order(
 def test_reconcile_service_orchestrates_mutable_order(repo_root: Path, tmp_path: Path) -> None:
     events: list[str] = []
     context, state, _ports = _context_with_ports(repo_root, tmp_path, events, sandbox_exists=True)
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
@@ -453,7 +462,10 @@ def test_provision_command_delegates_confirmation_and_result_output(
 ) -> None:
     service = _FakeProvisionService()
     confirmations: list[dict[str, object]] = []
-    monkeypatch.setattr(cli, "project_context", lambda _name: _fake_context())
+    settings = bootstrap.load_settings({})
+    app = bootstrap.build_app(settings)
+    monkeypatch.setattr(app, "project_context", lambda _name: _fake_context())
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
     monkeypatch.setattr(bootstrap, "build_provision_project_service", lambda _context: service)
     monkeypatch.setattr(
         presentation,
@@ -490,7 +502,7 @@ def test_provision_command_delegates_confirmation_and_result_output(
     assert "Live GUI and functional acceptance remain operator-run steps." in output
 
     monkeypatch.setattr(
-        cli,
+        app,
         "project_context",
         lambda _name: pytest.fail("context must not load without confirm hash"),
     )
@@ -524,7 +536,10 @@ def test_reconcile_command_confirms_and_refuses_recreation_reasons(
 ) -> None:
     service = _FakeReconcileService()
     confirmations: list[dict[str, object]] = []
-    monkeypatch.setattr(cli, "project_context", lambda _name: _fake_context())
+    settings = bootstrap.load_settings({})
+    app = bootstrap.build_app(settings)
+    monkeypatch.setattr(app, "project_context", lambda _name: _fake_context())
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
     monkeypatch.setattr(bootstrap, "build_reconcile_project_service", lambda _context: service)
     monkeypatch.setattr(
         presentation,
@@ -553,7 +568,10 @@ def test_reconcile_command_confirms_and_refuses_recreation_reasons(
 
 
 def test_thin_project_commands_import_bootstrap_and_presentation_only() -> None:
-    for relative in ("commands/provision.py", "commands/reconcile.py"):
+    for relative in (
+        "entrypoints/commands/provision.py",
+        "entrypoints/commands/reconcile.py",
+    ):
         imports = _imports(_ROOT / relative)
         assert "sandboxspec.bootstrap" in imports
         assert "sandboxspec.entrypoints" in imports
@@ -562,49 +580,48 @@ def test_thin_project_commands_import_bootstrap_and_presentation_only() -> None:
         assert not any(name.startswith("sandboxspec.adapters.") for name in imports)
 
 
-def test_project_shim_reexports_and_delegates_to_services(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assert project.ProvisionResult is ProvisionResult
-    assert project.ReconcileResult is ReconcileResult
-    assert callable(project._init_workspace)
-    assert callable(project._workspace_preflight)
-    calls: list[tuple[str, bool, bool]] = []
-    reconcile_calls: list[str] = []
-
-    class _ShimProvisionService:
-        def provision(
-            self,
-            context: Any,
-            *,
-            native_plan_approved: bool = False,
-            resume: bool = False,
-        ) -> Any:
-            calls.append((context.project.name, native_plan_approved, resume))
-            return ProvisionResult(
-                sandbox_id="sandbox-id-123",
-                policy_result=None,
-                bootstrap=BootstrapResult(guest=_guest_info()),
-            )
-
-    class _ShimReconcileService:
-        def reconcile(self, context: Any) -> Any:
-            reconcile_calls.append(context.project.name)
-            return ReconcileResult(
-                sandbox_id="sandbox-id-123",
-                policy_result=None,
-                bootstrap=BootstrapResult(guest=_guest_info()),
-            )
-
-    context = _fake_context()
-    monkeypatch.setattr(project, "_provision_service", lambda _ctx: _ShimProvisionService())
-    monkeypatch.setattr(project, "_reconcile_service", lambda _ctx: _ShimReconcileService())
-    provisioned = project.provision(context, native_plan_approved=True, resume=True)
-    reconciled = project.reconcile(context)
-    assert provisioned.sandbox_id == "sandbox-id-123"
-    assert reconciled.sandbox_id == "sandbox-id-123"
-    assert calls == [("demo-api", True, True)]
-    assert reconcile_calls == ["demo-api"]
+def test_project_shim_reexports_and_delegates_to_services() -> None:
+    assert ProvisionResult is provision_service.ProvisionResult
+    assert ReconcileResult is reconcile_service.ReconcileResult
+    assert ProvisionProjectService is provision_service.ProvisionProjectService
+    assert ReconcileProjectService is reconcile_service.ReconcileProjectService
+    bootstrap_result = BootstrapResult(guest=_guest_info())
+    provisioned = ProvisionResult(
+        sandbox_id="sandbox-id-123",
+        policy_result=None,
+        bootstrap=bootstrap_result,
+    )
+    assert provisioned.status == "commissioned"
+    assert provisioned.adopted_rule_ids == []
+    assert provisioned.warnings == []
+    assert provisioned.inherited_rule_ids == []
+    reconciled = ReconcileResult(
+        sandbox_id="sandbox-id-123",
+        policy_result=None,
+        bootstrap=bootstrap_result,
+    )
+    assert reconciled.status == "reconciled"
+    assert reconciled.adopted_rule_ids == []
+    assert reconciled.warnings == []
+    assert reconciled.inherited_rule_ids == []
+    assert (
+        project_commissioning.initialize_workspace.__module__
+        == "sandboxspec.services.project_commissioning"
+    )
+    assert (
+        project_commissioning.workspace_preflight.__module__
+        == "sandboxspec.services.project_commissioning"
+    )
+    assert not (_ROOT / "project.py").exists()
+    for relative in (
+        "services/provision_project.py",
+        "services/reconcile_project.py",
+        "entrypoints/commands/provision.py",
+        "entrypoints/commands/reconcile.py",
+        "bootstrap.py",
+    ):
+        imports = _imports(_ROOT / relative)
+        assert "sandboxspec.project" not in imports, relative
 
 
 def _imports(path: Path) -> set[str]:

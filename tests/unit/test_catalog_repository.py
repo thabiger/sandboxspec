@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from sandboxspec import config, policy, security
+from sandboxspec import config
 from sandboxspec.adapters.catalog_repository import CatalogRepository
+from sandboxspec.domain import security
 from sandboxspec.domain.catalog import (
     CatalogEntry,
     CatalogLayer,
@@ -21,7 +22,7 @@ from sandboxspec.domain.catalog import (
 )
 from sandboxspec.domain.errors import ConfigError
 from sandboxspec.domain.project import ProjectSpec, SecretsSpec
-from tests.support import repository
+from tests.support import compose_profiles, repository
 
 
 def _write(path: Path, data: object) -> Path:
@@ -268,7 +269,7 @@ def test_typed_secret_catalog_drives_local_only_security_checks(
     project = dataclasses.replace(
         project, secrets=SecretsSpec(references=("local-gateway-example",))
     )
-    composed = policy.compose_profiles(repo_root, ["opencode", "local-only"], [], [])
+    composed = compose_profiles(repo_root, ["opencode", "local-only"], [], [])
     catalog = repository(repo_root).secrets_catalog()
     assert security.check_local_only(project, composed, secrets_catalog=catalog) == []
 

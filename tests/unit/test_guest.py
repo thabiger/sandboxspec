@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import io
+import sys
 from pathlib import Path
 
 import pytest
 
-from sandboxspec import guest
-from sandboxspec.errors import SecurityBlock
+from sandboxspec.adapters import sbx_guest
+from sandboxspec.adapters.sbx_guest import SbxGuestGateway
+from sandboxspec.domain import templates as guest_domain
+from sandboxspec.domain.errors import Cancelled, SecurityBlock
+from sandboxspec.entrypoints import presentation
+from sandboxspec.services.guest_bootstrap import GuestBootstrapService
 from tests.fake_runner import FakeRunner, result
+from tests.support import resolve_template
 
 PROBE = """USER=agent
 UID=1000
@@ -25,12 +32,12 @@ GIT=/usr/bin/git
 
 
 def test_resolve_python_and_golang_templates(repo_root: Path) -> None:
-    python = guest.resolve_template(repo_root, "python")
+    python = resolve_template(repo_root, "python")
     assert python.order == ["base", "python"]
     assert "python3" in python.packages
-    base = guest.resolve_template(repo_root, "base")
+    base = resolve_template(repo_root, "base")
     assert any("update-alternatives" in " ".join(recipe.argv) for recipe in base.recipes)
-    golang = guest.resolve_template(repo_root, "golang")
+    golang = resolve_template(repo_root, "golang")
     assert golang.order == ["base", "golang"]
     assert "golang-go" in golang.packages
     assert any("delve" in " ".join(recipe.argv) for recipe in golang.recipes)
@@ -38,16 +45,16 @@ def test_resolve_python_and_golang_templates(repo_root: Path) -> None:
 
 def test_probe_and_validate_debian_agent() -> None:
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout=PROBE))
-    info = guest.probe_guest(runner, "demo-api")
+    info = SbxGuestGateway(runner).probe("demo-api")
     assert info.user == "agent"
     assert info.is_debian
     assert info.is_arm64
-    guest.validate_guest_platform(info)
+    guest_domain.validate_guest_platform(info)
     assert info.tools["docker"] == "/usr/bin/docker"
 
 
 def test_validate_guest_rejects_wrong_os_and_user() -> None:
-    info = guest.GuestInfo(
+    info = guest_domain.GuestInfo(
         user="root",
         uid="0",
         home="/root",
@@ -59,24 +66,66 @@ def test_validate_guest_rejects_wrong_os_and_user() -> None:
         tools={},
     )
     with pytest.raises(SecurityBlock):
-        guest.validate_guest_platform(info)
+        guest_domain.validate_guest_platform(info)
 
 
 def test_bootstrap_plan_includes_apt_and_recipes(repo_root: Path) -> None:
-    template = guest.resolve_template(repo_root, "golang")
+    template = resolve_template(repo_root, "golang")
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout=PROBE))
-    plan = guest.plan_bootstrap(runner, "demo-api", template)
+    plan = GuestBootstrapService(SbxGuestGateway(runner)).plan_bootstrap("demo-api", template)
     assert plan.packages
-    rendered = guest.format_bootstrap_plan(plan)
+    rendered = presentation.format_bootstrap_plan(plan)
     assert "apt-get install" in rendered
     assert "delve" in rendered
     assert all(command[0] == "sbx" for command in plan.commands)
 
 
-def test_bootstrap_requires_confirmation(repo_root: Path) -> None:
-    template = guest.resolve_template(repo_root, "base")
-    with pytest.raises(SecurityBlock):
-        guest.bootstrap_guest(FakeRunner(), "demo-api", template, confirmed=False)
+def test_bootstrap_requires_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    digest = "a" * 64
+    with pytest.raises(Cancelled) as missing:
+        presentation.require_confirmation(
+            digest=digest,
+            provided_hash=None,
+            prompt="Apply this guest bootstrap plan?",
+            typed_value="demo-api",
+        )
+    assert str(missing.value) == (
+        "interactive confirmation is unavailable; rerun with the exact --confirm-hash"
+    )
+    with pytest.raises(Cancelled) as mismatch:
+        presentation.require_confirmation(
+            digest=digest,
+            provided_hash="b" * 64,
+            prompt="Apply this guest bootstrap plan?",
+            typed_value="demo-api",
+        )
+    assert str(mismatch.value) == "confirmation hash does not match the current reviewed plan"
+
+
+def test_bootstrap_guest_runs_gateway_commands(repo_root: Path) -> None:
+    template = resolve_template(repo_root, "python")
+
+    def handler(argv: list[str], _kwargs: dict):
+        if argv[-2:] == ["-c", sbx_guest._PROBE_SCRIPT]:
+            return result(argv, stdout=PROBE)
+        return result(argv, stdout="ok")
+
+    runner = FakeRunner(handler)
+    service = GuestBootstrapService(SbxGuestGateway(runner))
+    plan = service.plan_bootstrap("demo-api", template)
+    runner.calls.clear()
+    outcome = service.bootstrap_guest("demo-api", template)
+
+    assert outcome.guest == plan.guest
+    assert outcome.checks == [
+        {"argv": " ".join(check.argv), "output": "ok"} for check in plan.checks
+    ]
+    assert runner.calls == [
+        guest_domain.guest_argv("demo-api", ["/bin/sh", "-c", sbx_guest._PROBE_SCRIPT]),
+        *plan.commands,
+        *(guest_domain.guest_argv("demo-api", check.argv) for check in plan.checks),
+    ]
 
 
 def test_diagnose_vim_is_read_only_report() -> None:
@@ -87,6 +136,6 @@ def test_diagnose_vim_is_read_only_report() -> None:
             return result(argv, stdout="/usr/bin/vim.basic")
         return result(argv, stdout="")
 
-    report = guest.diagnose_vim(FakeRunner(handler), "demo-api")
+    report = SbxGuestGateway(FakeRunner(handler)).diagnose_vim("demo-api")
     assert report["command"] == "/usr/bin/vim"
     assert "alternatives" in report

@@ -7,9 +7,9 @@ from contextlib import contextmanager
 
 import pytest
 
-from sandboxspec import tui
+from sandboxspec.domain.errors import Cancelled
+from sandboxspec.entrypoints import tui
 from sandboxspec.entrypoints import tui as entrypoint_tui
-from sandboxspec.errors import Cancelled
 
 
 @contextmanager

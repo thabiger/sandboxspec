@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import project
 from sandboxspec.adapters import config_files
 from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.opencode_store import OpenCodeStore
@@ -75,7 +74,11 @@ from sandboxspec.services.receipts import (
     safe_receipt_value,
 )
 from tests.fake_runner import FakeRunner, result
-from tests.support import repository
+from tests.support import (
+    load_project_context,
+    provision_plan,
+    repository,
+)
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _FIXED_NOW = "2026-01-02T03:04:05Z"
@@ -150,7 +153,7 @@ def _runner() -> FakeRunner:
 
 def _loaded_context(repo_root: Path, tmp_path: Path) -> ProjectContext:
     state = StateStore(tmp_path / "state")
-    return project.load_context("demo-api", root=repo_root, state=state, runner=_runner())
+    return load_project_context("demo-api", root=repo_root, state=state, runner=_runner())
 
 
 def _warning() -> GuardrailFinding:
@@ -422,7 +425,7 @@ def test_service_context_matches_legacy_shim_plan_and_hashes(
     repo_root: Path, tmp_path: Path
 ) -> None:
     legacy_state = StateStore(tmp_path / "legacy-state")
-    legacy = project.load_context(
+    legacy = load_project_context(
         "demo-api",
         root=repo_root,
         state=legacy_state,
@@ -433,13 +436,11 @@ def test_service_context_matches_legacy_shim_plan_and_hashes(
     direct = service.load("demo-api")
     hasher = ConfigFileHasher()
     assert config_hashes(direct, hasher) == config_hashes(legacy, hasher)
-    assert project.provision_plan(direct) == project.provision_plan(legacy)
-    assert project.opencode_json(direct) == project.opencode_json(legacy)
-    assert project.template_fingerprint(direct) == project.template_fingerprint(legacy)
-    assert project.kits_fingerprint(direct) == project.kits_fingerprint(legacy)
-    assert project.warnings_fingerprint(direct.warnings) == project.warnings_fingerprint(
-        legacy.warnings
-    )
+    assert provision_plan(direct) == provision_plan(legacy)
+    assert opencode_json(direct) == opencode_json(legacy)
+    assert template_fingerprint(direct) == template_fingerprint(legacy)
+    assert kits_fingerprint(direct) == kits_fingerprint(legacy)
+    assert warnings_fingerprint(direct.warnings) == warnings_fingerprint(legacy.warnings)
     assert recreation_reasons(direct) == recreation_reasons(legacy)
 
 
@@ -759,13 +760,14 @@ def test_receipt_service_persists_backup_and_remove(repo_root: Path, tmp_path: P
     assert removed["sandbox"] == {"name": "demo-api", "id": "sandbox-9"}
 
 
-def test_project_shim_exports_services_and_removes_private_helpers() -> None:
-    assert project.ProjectContext is ProjectContext
-    assert project.ProjectContextPorts is ProjectContextPorts
-    assert project.ProjectContextService is ProjectContextService
+def test_project_context_exports_and_removed_legacy_shim() -> None:
+    assert ProjectContext is context_service.ProjectContext
+    assert ProjectContextPorts is context_service.ProjectContextPorts
+    assert ProjectContextService is context_service.ProjectContextService
     for name in (
         "config_hashes",
         "kits_fingerprint",
+        "network_fingerprint",
         "opencode_json",
         "project_path",
         "project_source",
@@ -773,23 +775,20 @@ def test_project_shim_exports_services_and_removes_private_helpers() -> None:
         "template_fingerprint",
         "warnings_fingerprint",
     ):
-        assert callable(getattr(project, name))
-    for name in ("receipt_owned_rule_ids", "receipt_sandbox_id"):
-        assert getattr(project, name) is getattr(project_domain, name)
-    for removed in (
-        "_receipt_safe",
-        "_receipt_kits",
-        "_receipt_warnings",
-        "_workspace_contract",
-        "_template_fingerprint",
-        "_kits_fingerprint",
-        "_warnings_fingerprint",
-        "_source_for",
-        "_network_fingerprint",
-        "_receipt_hashes",
+        assert getattr(context_service, name) is globals()[name]
+        assert getattr(context_service, name).__module__ == "sandboxspec.services.project_context"
+    assert receipt_owned_rule_ids is project_domain.receipt_owned_rule_ids
+    assert receipt_sandbox_id is project_domain.receipt_sandbox_id
+    assert receipt_config_hashes is project_domain.receipt_config_hashes
+    assert receipt_workspace is project_domain.receipt_workspace
+    assert not (_ROOT / "project.py").exists()
+    for relative in (
+        "services/project_context.py",
+        "services/receipts.py",
+        "services/verify_project.py",
+        "bootstrap.py",
     ):
-        assert not hasattr(project, removed), removed
-    assert "sandboxspec.project" not in _imports(_ROOT / "verify.py")
+        assert "sandboxspec.project" not in _imports(_ROOT / relative), relative
 
 
 def test_sources_use_shared_receipt_builder_and_no_private_project_access() -> None:
@@ -815,12 +814,14 @@ def test_sources_use_shared_receipt_builder_and_no_private_project_access() -> N
     assert sorted(set(receipt_callers)) == ["services/receipts.py"]
     assert private_accesses == []
     for relative in (
-        "commands/backup.py",
         "services/remove_project.py",
         "services/restore_project.py",
-        "project.py",
+        "bootstrap.py",
     ):
         assert "ReceiptService" in (_ROOT / relative).read_text(encoding="utf-8")
+    assert "build_receipt_service" in (_ROOT / "entrypoints" / "commands" / "backup.py").read_text(
+        encoding="utf-8"
+    )
     for path in sorted(_ROOT.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         assert "_receipt_safe" not in source
@@ -1223,11 +1224,11 @@ def test_hash_helpers_goldens_and_fingerprint_payloads(repo_root: Path, tmp_path
         "template": "8d6cf5ccbcbccd1824bdacb513db9045edd31f36d0df51f0ea0365274ff1243c",
         "network": "841126a069c461ce622dabe0279f041acbfb726cb59ef9a71b54430baebb9761",
     }
-    assert project.config_hashes(context) == hashes
-    assert project.opencode_json(context) == opencode_json(context)
-    assert project.project_path(context) == project_path(context)
+    assert config_hashes(context, ConfigFileHasher()) == hashes
+    assert opencode_json(context) == opencode_json(context)
+    assert project_path(context) == project_path(context)
     assert (
-        project.project_source(context)
+        project_source(context)
         == project_source(context)
         == {
             "layout": "legacy",
@@ -1285,32 +1286,48 @@ def test_receipt_service_real_state_fixed_clock_and_project_logging(
 ) -> None:
     fixed = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
     state = StateStore(tmp_path / "state", clock=lambda: fixed)
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=_runner())
-    bootstrap = _bootstrap()
-    with caplog.at_level(logging.INFO, logger="sandboxspec.project"):
-        project.write_receipt(
-            context,
-            sandbox_id="sandbox-id-123",
-            policy_result=None,
-            bootstrap=bootstrap,
-            status="commissioned",
-            warnings=(),
-        )
-    names = [record.name for record in caplog.records if "wrote receipt" in record.getMessage()]
-    assert names == ["sandboxspec.project"]
+    expected_root = str(Path(repo_root).resolve())
+    expected_absent = (
+        "loaded project context: project=demo-api mode=enforced "
+        f"root={expected_root} receipt=absent"
+    )
+    with caplog.at_level(logging.INFO, logger="sandboxspec.bootstrap"):
+        context = load_project_context("demo-api", root=repo_root, state=state, runner=_runner())
+    assert [
+        record.getMessage() for record in caplog.records if record.name == "sandboxspec.bootstrap"
+    ] == [expected_absent]
+    bootstrap_result = _bootstrap()
+    service = ReceiptService(state, ConfigFileHasher())
+    request = ProvisionReceiptRequest(
+        sandbox_id="sandbox-id-123",
+        policy_result=None,
+        bootstrap=bootstrap_result,
+        status="commissioned",
+        warnings=(),
+    )
+    with caplog.at_level(logging.INFO, logger="sandboxspec.services.receipts"):
+        service.write_commissioned(context, request=request)
     stored = state.read_receipt("demo-api")
     assert stored is not None
     assert stored["updated_at"] == "2031-02-03T04:05:06Z"
     assert stored["status"] == "commissioned"
-    assert stored["template"]["checks"] == bootstrap.checks
+    assert stored["template"]["checks"] == bootstrap_result.checks
 
-    reloaded = project.load_context("demo-api", root=repo_root, state=state, runner=_runner())
-    service = ReceiptService(state, ConfigFileHasher())
+    caplog.clear()
+    expected_present = (
+        "loaded project context: project=demo-api mode=enforced "
+        f"root={expected_root} receipt=present"
+    )
+    with caplog.at_level(logging.INFO, logger="sandboxspec.bootstrap"):
+        reloaded = load_project_context("demo-api", root=repo_root, state=state, runner=_runner())
+    assert [
+        record.getMessage() for record in caplog.records if record.name == "sandboxspec.bootstrap"
+    ] == [expected_present]
     reconciled = service.write_reconciled(
         reloaded,
         request=ReconcileReceiptRequest(
             policy_result=None,
-            bootstrap=bootstrap,
+            bootstrap=bootstrap_result,
             adopted_rule_ids=(),
             warnings=(),
         ),
@@ -1336,15 +1353,15 @@ def test_adapters_and_entry_helpers_accept_runner_and_state_ports() -> None:
         assert "from sandboxspec.adapters.native_runner import Runner" not in text
     assert "CommandRunner" in (_ROOT / "bootstrap.py").read_text(encoding="utf-8")
     assert "CommandRunner" in (_ROOT / "adapters" / "ssh_config.py").read_text(encoding="utf-8")
-    assert "CommandRunner" not in (_ROOT / "commands" / "connect.py").read_text(encoding="utf-8")
+    assert "CommandRunner" not in (_ROOT / "entrypoints" / "commands" / "connect.py").read_text(
+        encoding="utf-8"
+    )
     assert "StateRepository" in (_ROOT / "services" / "verify_project.py").read_text(
         encoding="utf-8"
     )
-    assert "CommandRunner" in (_ROOT / "recovery.py").read_text(encoding="utf-8")
     assert "StateRepository" in (_ROOT / "services" / "restore_project.py").read_text(
         encoding="utf-8"
     )
-    assert "StateRepository" in (_ROOT / "recovery.py").read_text(encoding="utf-8")
     assert "ReceiptService" in (_ROOT / "services" / "remove_project.py").read_text(
         encoding="utf-8"
     )
@@ -1353,10 +1370,8 @@ def test_adapters_and_entry_helpers_accept_runner_and_state_ports() -> None:
     )
     assert "FileHasher" in (_ROOT / "services" / "remove_project.py").read_text(encoding="utf-8")
     assert "ConfigFileHasher" in (_ROOT / "bootstrap.py").read_text(encoding="utf-8")
-    for relative in (
-        "commands/backup.py",
-        "project.py",
-    ):
-        text = (_ROOT / relative).read_text(encoding="utf-8")
-        assert "ReceiptService" in text
-        assert "ConfigFileHasher" in text
+    assert "ReceiptService" in (_ROOT / "bootstrap.py").read_text(encoding="utf-8")
+    assert "ConfigFileHasher" in (_ROOT / "bootstrap.py").read_text(encoding="utf-8")
+    assert "build_receipt_service" in (_ROOT / "entrypoints" / "commands" / "backup.py").read_text(
+        encoding="utf-8"
+    )

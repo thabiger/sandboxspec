@@ -14,20 +14,21 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, project
+from sandboxspec import bootstrap
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.adapters.ssh_config import SshConfigAdapter, parse_ssh_config
 from sandboxspec.adapters.state_store import StateStore
-from sandboxspec.commands import connect as connect_command
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.environment import SandboxInfo
 from sandboxspec.domain.errors import Cancelled, ConflictError, SecurityBlock
 from sandboxspec.domain.guardrails import GuardrailFinding
+from sandboxspec.domain.plan import digest_for
 from sandboxspec.domain.settings import SettingMeta, SettingType
 from sandboxspec.domain.templates import GuestCommandResult
 from sandboxspec.entrypoints import presentation
+from sandboxspec.entrypoints.commands import connect as connect_command
 from sandboxspec.services.connect_project import (
     STRATEGY_DESKTOP,
     STRATEGY_MANAGED,
@@ -44,7 +45,7 @@ from sandboxspec.services.ports import (
 )
 from sandboxspec.services.project_context import ProjectContext
 from tests.fake_runner import FakeRunner, result
-from tests.support import repository
+from tests.support import load_project_context, repository
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _UNSET = object()
@@ -128,7 +129,7 @@ def _passing_metadata() -> dict[str, SettingMeta]:
 def _context(repo_root: Path, tmp_path: Path) -> ProjectContext:
     state = StateStore(tmp_path / "state")
     runner = FakeRunner(lambda argv, _kwargs: result(argv))
-    return project.load_context("demo-api", root=repo_root, state=state, runner=runner)
+    return load_project_context("demo-api", root=repo_root, state=state, runner=runner)
 
 
 class _FakeEnvironment:
@@ -368,8 +369,10 @@ def _wire_command(
         context_calls.append(name)
         return context
 
-    monkeypatch.setattr(cli, "project_from_environment", lambda: "demo-api")
-    monkeypatch.setattr(cli, "project_context", load_context)
+    settings = bootstrap.load_settings({"PROJECT": "demo-api"})
+    app = bootstrap.build_app(settings)
+    monkeypatch.setattr(app, "project_context", load_context)
+    monkeypatch.setattr(bootstrap, "build_app", lambda *args, **kwargs: app)
     monkeypatch.setattr(bootstrap, "build_connect_project_service", lambda _ctx: service)
     return context, context_calls
 
@@ -416,14 +419,16 @@ def test_service_adapter_presentation_and_command_import_boundaries() -> None:
         for name in presentation_imports
     )
 
-    command_imports = _imports(_ROOT / "commands" / "connect.py")
+    command_path = _ROOT / "entrypoints" / "commands" / "connect.py"
+    command_imports = _imports(command_path)
     command_sandbox = {name for name in command_imports if name.startswith("sandboxspec.")}
     assert command_sandbox == {
         "sandboxspec.bootstrap",
-        "sandboxspec.cli",
+        "sandboxspec.domain.plan",
         "sandboxspec.entrypoints",
+        "sandboxspec.entrypoints.cli",
     }
-    text = (_ROOT / "commands" / "connect.py").read_text(encoding="utf-8")
+    text = command_path.read_text(encoding="utf-8")
     assert "Sbx" not in text
     assert "ConflictError" not in text
     assert "configure_opencode_service" not in text
@@ -749,7 +754,7 @@ def test_thin_connect_command_flags_defaults_and_desktop_apply_ignored(
     )
     context, context_calls = _wire_command(monkeypatch, service)
     confirm = _ConfirmRecorder()
-    monkeypatch.setattr(cli, "require_confirmation", confirm)
+    monkeypatch.setattr(presentation, "require_confirmation", confirm)
     assert connect_command.main(["--apply"]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
@@ -827,8 +832,8 @@ def test_thin_connect_command_managed_preview_no_confirmation_or_guest(
     service = _StubConnectService(inspection, _managed_plan())
     _wire_command(monkeypatch, service)
     confirm = _ConfirmRecorder()
-    monkeypatch.setattr(cli, "require_confirmation", confirm)
-    caplog.set_level(logging.INFO, logger="sandboxspec.commands.connect")
+    monkeypatch.setattr(presentation, "require_confirmation", confirm)
+    caplog.set_level(logging.INFO, logger="sandboxspec.entrypoints.commands.connect")
     assert connect_command.main(["--project", "demo-api", "--managed-service"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "\n".join(
@@ -854,7 +859,7 @@ def test_thin_connect_command_managed_preview_no_confirmation_or_guest(
     assert [
         record.getMessage()
         for record in caplog.records
-        if record.name == "sandboxspec.commands.connect"
+        if record.name == "sandboxspec.entrypoints.commands.connect"
         and "connect requested" in record.getMessage()
     ] == ["connect requested: sandbox=demo-api managed_service=True apply=False"]
 
@@ -869,8 +874,8 @@ def test_thin_connect_command_managed_apply_confirms_and_prints_status(
     service = _StubConnectService(inspection, plan, status_text="running")
     context, context_calls = _wire_command(monkeypatch, service)
     confirm = _ConfirmRecorder()
-    monkeypatch.setattr(cli, "require_confirmation", confirm)
-    caplog.set_level(logging.INFO, logger="sandboxspec.commands.connect")
+    monkeypatch.setattr(presentation, "require_confirmation", confirm)
+    caplog.set_level(logging.INFO, logger="sandboxspec.entrypoints.commands.connect")
     assert connect_command.main(["--project", "demo-api", "--managed-service", "--apply"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "\n".join(
@@ -891,7 +896,7 @@ def test_thin_connect_command_managed_apply_confirms_and_prints_status(
     assert service.apply_calls == [(context, plan)]
     assert confirm.calls == [
         {
-            "digest": cli.plan_hash("demo-api", "managed-service"),
+            "digest": digest_for("demo-api", "managed-service"),
             "provided_hash": None,
             "prompt": _SERVICE_PROMPT,
             "typed_value": "demo-api",
@@ -900,7 +905,7 @@ def test_thin_connect_command_managed_apply_confirms_and_prints_status(
     assert [
         record.getMessage()
         for record in caplog.records
-        if record.name == "sandboxspec.commands.connect"
+        if record.name == "sandboxspec.entrypoints.commands.connect"
         and "configured managed" in record.getMessage()
     ] == ["configured managed OpenCode service: sandbox=demo-api"]
 

@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import environment
 from sandboxspec.adapters.sbx_environment import SbxEnvironmentGateway
 from sandboxspec.domain import environment as domain_environment
 from sandboxspec.domain.environment import (
@@ -40,7 +39,7 @@ from sandboxspec.domain.errors import (
 from sandboxspec.domain.project import WorkspaceContract, WorkspaceGitSpec
 from sandboxspec.services.ports import CatalogReferenceResolver, NativeEnvironmentGateway
 from tests.fake_runner import FakeRunner, inspect_payload, result, sandbox_list
-from tests.support import repository
+from tests.support import load_composition, load_native_env, plan_environment, repository
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _NON_LOOPBACK = "192.0.2.1"
@@ -430,13 +429,13 @@ def test_adapter_load_native_env_uses_resolver_and_domain_validation(tmp_path: P
     assert len(resolver.calls) == 1
 
 
-def test_adapter_load_composition_and_shim_match(repo_root: Path) -> None:
+def test_adapter_load_composition_matches_composition_helper(repo_root: Path) -> None:
     project = repository(repo_root).project("demo-api")
     gateway = SbxEnvironmentGateway(catalog=repository(repo_root))
     gateway_files = gateway.load_composition(project)
-    shim_files = environment.load_composition(repo_root, project)
-    assert [env.reference for env in gateway_files] == [env.reference for env in shim_files]
-    assert [env.sha256 for env in gateway_files] == [env.sha256 for env in shim_files]
+    helper_files = load_composition(repo_root, project)
+    assert [env.reference for env in gateway_files] == [env.reference for env in helper_files]
+    assert [env.sha256 for env in gateway_files] == [env.sha256 for env in helper_files]
     assert all(env.warnings == () for env in gateway_files)
     with pytest.raises(CapabilityError, match="requires a catalog resolver"):
         SbxEnvironmentGateway().load_composition(project)
@@ -612,48 +611,49 @@ def test_adapter_remove_environment_stops_and_checks_presence(tmp_path: Path) ->
         still_present.remove_environment(files, "demo-api", confirmed=True)
 
 
-def test_shim_reexports_and_delegates(repo_root: Path) -> None:
-    assert environment.NativeEnvFile is domain_environment.NativeEnvFile
-    assert environment.SandboxInfo is domain_environment.SandboxInfo
-    assert environment.validate_native_environment is domain_environment.validate_native_environment
-    assert environment.assert_mountless is domain_environment.assert_mountless
-    assert environment._collect_port_findings is domain_environment._collect_port_findings
-    assert (
-        environment._validate_host_workspace_declaration
-        is domain_environment._validate_host_workspace_declaration
-    )
-    assert environment.LOOPBACK_HOSTS == LOOPBACK_HOSTS
-    loaded = environment.load_native_env(repo_root, "config/environments/base.sbxenv.yaml")
+def test_domain_and_adapter_exports_and_delegates(repo_root: Path) -> None:
+    assert domain_environment.NativeEnvFile is NativeEnvFile
+    assert domain_environment.SandboxInfo is SandboxInfo
+    assert domain_environment.validate_native_environment is validate_native_environment
+    assert domain_environment.assert_mountless is assert_mountless
+    assert callable(domain_environment._collect_port_findings)
+    assert callable(domain_environment._validate_host_workspace_declaration)
+    assert domain_environment.LOOPBACK_HOSTS == LOOPBACK_HOSTS
+    assert not (_ROOT / "environment.py").exists()
+    loaded = load_native_env(repo_root, "config/environments/base.sbxenv.yaml")
     assert loaded.reference == "config/environments/base.sbxenv.yaml"
     project = repository(repo_root).project("demo-api")
-    files = environment.load_composition(repo_root, project)
+    files = load_composition(repo_root, project)
     assert len(files) == 3
     runner = FakeRunner(lambda argv, _kwargs: result(argv, stdout="native plan"))
-    assert environment.plan_environment(runner, files, "demo-api")[1] == "native plan"
+    assert plan_environment(runner, files, "demo-api")[1] == "native plan"
     assert (
-        environment.list_sandboxes(FakeRunner(lambda argv, _kwargs: result(argv, stdout="[]")))
+        SbxEnvironmentGateway(
+            FakeRunner(lambda argv, _kwargs: result(argv, stdout="[]"))
+        ).list_sandboxes()
         == []
     )
 
 
 def test_consumers_use_domain_adapter_not_environment_shim() -> None:
-    consumers = [
-        "project.py",
-        "verify.py",
-        "recovery.py",
-        "bootstrap.py",
-    ]
-    for relative in consumers:
-        imports = _imports(_ROOT / relative)
-        assert "sandboxspec.environment" not in imports, relative
-        assert "sandboxspec.adapters.sbx_environment" in imports, relative
+    bootstrap_imports = _imports(_ROOT / "bootstrap.py")
+    assert "sandboxspec.environment" not in bootstrap_imports
+    assert "sandboxspec.adapters.sbx_environment" in bootstrap_imports
     for relative in (
+        "services/backup_project.py",
         "services/connect_project.py",
-        "services/restore_project.py",
+        "services/project_commissioning.py",
+        "services/project_context.py",
+        "services/provision_project.py",
+        "services/reconcile_project.py",
         "services/remove_project.py",
-        "commands/connect.py",
-        "commands/remove.py",
-        "commands/restore.py",
+        "services/restore_project.py",
+        "services/verify_project.py",
+        "entrypoints/commands/backup.py",
+        "entrypoints/commands/connect.py",
+        "entrypoints/commands/init.py",
+        "entrypoints/commands/remove.py",
+        "entrypoints/commands/restore.py",
     ):
         imports = _imports(_ROOT / relative)
         assert "sandboxspec.environment" not in imports, relative

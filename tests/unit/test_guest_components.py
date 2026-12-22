@@ -12,7 +12,6 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from sandboxspec import guest, opencode
 from sandboxspec.adapters import sbx_guest
 from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.domain import opencode as opencode_domain
@@ -246,20 +245,36 @@ def test_service_adapter_and_presentation_import_boundaries() -> None:
 
 def test_production_consumers_no_longer_import_guest_shim() -> None:
     consumers = [
-        "project.py",
-        "recovery.py",
-        "opencode.py",
-        "verify.py",
-        "scaffold.py",
-        "commands/connect.py",
-        "commands/restore.py",
-        "services/connect_project.py",
-        "services/restore_project.py",
+        "bootstrap.py",
+        "adapters/opencode_store.py",
         "adapters/ssh_config.py",
+        "services/backup_project.py",
+        "services/connect_project.py",
+        "services/project_commissioning.py",
+        "services/provision_project.py",
+        "services/reconcile_project.py",
+        "services/restore_project.py",
+        "services/verify_project.py",
+        "entrypoints/commands/connect.py",
+        "entrypoints/commands/init.py",
+        "entrypoints/commands/restore.py",
     ]
     for relative in consumers:
         imports = _imports(_ROOT / relative)
         assert "sandboxspec.guest" not in imports, relative
+    assert "sandboxspec.adapters.sbx_guest" in _imports(_ROOT / "bootstrap.py")
+    for relative in (
+        "services/backup_project.py",
+        "services/connect_project.py",
+        "services/project_commissioning.py",
+        "services/provision_project.py",
+        "services/reconcile_project.py",
+        "services/restore_project.py",
+        "services/verify_project.py",
+        "entrypoints/commands/connect.py",
+        "entrypoints/commands/restore.py",
+    ):
+        assert "sandboxspec.adapters.sbx_guest" not in _imports(_ROOT / relative), relative
 
 
 def test_domain_template_chain_order_dedup_and_cycle() -> None:
@@ -309,7 +324,10 @@ def test_domain_template_chain_order_dedup_and_cycle() -> None:
     ]
     assert chain.recommended_profiles == ["p1", "shared", "p2", "p3"]
     assert catalog.project_roots[0] == ("child", "/workspace/project")
-    assert guest._load_chain(catalog, "child") == chain
+    assert (
+        template_domain.load_template_chain(catalog, "child", project_root="/workspace/project")
+        == chain
+    )
     with pytest.raises(ConfigError) as exc:
         template_domain.load_template_chain(catalog, "a")
     assert str(exc.value) == "template extends cycle: a -> b -> a"
@@ -341,17 +359,53 @@ def test_guest_models_properties_and_identities() -> None:
         command.returncode = 1  # type: ignore[misc]
 
 
-def test_shim_model_and_helper_identities() -> None:
-    assert guest.GuestInfo is template_domain.GuestInfo
-    assert guest.TemplateChain is template_domain.TemplateChain
-    assert guest.BootstrapPlan is template_domain.BootstrapPlan
-    assert guest.BootstrapResult is template_domain.BootstrapResult
-    assert guest.GuestCommandResult is template_domain.GuestCommandResult
-    assert guest.guest_argv is template_domain.guest_argv
-    assert guest.validate_guest_platform is template_domain.validate_guest_platform
-    assert guest.format_bootstrap_plan is presentation.format_bootstrap_plan
-    assert guest._PROBE_SCRIPT is sbx_guest._PROBE_SCRIPT
-    assert opencode.merge_json is opencode_domain.merge_json
+def test_domain_template_and_presentation_exports() -> None:
+    guest = _valid_guest()
+    chain = template_domain.TemplateChain(
+        name="base",
+        packages=["pkg"],
+        checks=[_check("check")],
+        recipes=[_recipe("root", "echo", "recipe")],
+    )
+    plan = template_domain.build_bootstrap_plan("demo", guest, chain)
+    assert isinstance(plan, template_domain.BootstrapPlan)
+    assert plan.sandbox == "demo"
+    assert plan.guest == guest
+    assert plan.packages == ["pkg"]
+    assert plan.commands[0] == template_domain.guest_argv(
+        "demo", ["apt-get", "update"], user="root"
+    )
+    assert plan.commands[-1] == template_domain.guest_argv("demo", ["echo", "recipe"], user="root")
+    assert plan.checks == [_check("check")]
+    rendered = presentation.format_bootstrap_plan(plan)
+    assert rendered.startswith("Guest bootstrap plan for demo:")
+    assert "  Packages: pkg" in rendered
+    assert "    [root] echo recipe" in rendered
+    assert "    sbx exec --no-progress -u root demo -- echo recipe" in rendered
+    outcome = template_domain.BootstrapResult(guest=guest)
+    assert outcome.guest is guest
+    assert outcome.checks == []
+    command = template_domain.GuestCommandResult(("sbx",), 0, "out", "")
+    assert (command.argv, command.returncode, command.stdout, command.stderr) == (
+        ("sbx",),
+        0,
+        "out",
+        "",
+    )
+    assert template_domain.guest_argv("demo", ["true"]) == [
+        "sbx",
+        "exec",
+        "--no-progress",
+        "demo",
+        "--",
+        "true",
+    ]
+    assert template_domain.validate_guest_platform(guest) is None
+    assert opencode_domain.merge_json({"a": {"b": 1}}, {"a": {"c": 2}}) == {"a": {"b": 1, "c": 2}}
+    assert isinstance(sbx_guest._PROBE_SCRIPT, str)
+    assert "OS_ID=" in sbx_guest._PROBE_SCRIPT
+    assert not (_ROOT / "guest.py").exists()
+    assert not (_ROOT / "opencode.py").exists()
 
 
 def test_guest_argv_and_platform_validation_exact_errors() -> None:
@@ -529,7 +583,12 @@ def test_format_bootstrap_plan_exact_text_and_redaction() -> None:
         ]
     )
     assert presentation.format_bootstrap_plan(plan) == expected
-    assert guest.format_bootstrap_plan(plan) == expected
+    assert (
+        presentation.format_bootstrap_plan(
+            template_domain.build_bootstrap_plan("demo-api", _valid_guest(), chain)
+        )
+        == expected
+    )
     plan.commands = [["sbx", "exec", "demo-api", "--", "echo", _SAMPLE_VALUE]]
     redacted = presentation.format_bootstrap_plan(plan)
     assert _SAMPLE_VALUE not in redacted
@@ -1221,44 +1280,49 @@ def test_adapter_configure_opencode_service_and_diagnose_vim() -> None:
     assert _SAMPLE_VALUE not in report["alternatives"]
 
 
-def test_shim_legacy_wrapper_signatures() -> None:
-    assert list(inspect.signature(guest.probe_guest).parameters) == ["runner", "sandbox"]
-    assert list(inspect.signature(guest.plan_bootstrap).parameters) == [
-        "runner",
+def test_service_and_adapter_signatures() -> None:
+    assert list(inspect.signature(SbxGuestGateway.probe).parameters) == ["self", "sandbox"]
+    assert list(inspect.signature(GuestBootstrapService.plan_bootstrap).parameters) == [
+        "self",
         "sandbox",
         "template",
     ]
-    assert list(inspect.signature(guest.diagnose_vim).parameters) == ["runner", "sandbox"]
-    run_sig = inspect.signature(guest.run_guest)
-    assert list(run_sig.parameters) == ["runner", "sandbox", "argv", "user"]
-    assert run_sig.parameters["user"].kind is inspect.Parameter.KEYWORD_ONLY
-    resolve_sig = inspect.signature(guest.resolve_template)
-    assert list(resolve_sig.parameters) == ["repo_root", "name", "project_root"]
-    assert resolve_sig.parameters["project_root"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert list(inspect.signature(guest._load_chain).parameters) == [
-        "repository",
-        "name",
-        "project_root",
-        "stack",
+    assert list(inspect.signature(SbxGuestGateway.diagnose_vim).parameters) == [
+        "self",
+        "sandbox",
     ]
+    run_sig = inspect.signature(SbxGuestGateway.run)
+    assert list(run_sig.parameters) == ["self", "sandbox", "argv", "user"]
+    assert run_sig.parameters["user"].kind is inspect.Parameter.KEYWORD_ONLY
+    resolve_sig = inspect.signature(template_domain.load_template_chain)
+    assert list(resolve_sig.parameters) == ["catalog", "name", "project_root", "stack"]
+    assert resolve_sig.parameters["project_root"].default is None
+    bootstrap_sig = inspect.signature(GuestBootstrapService.bootstrap_guest)
+    assert list(bootstrap_sig.parameters) == ["self", "sandbox", "template"]
+    assert "confirmed" not in bootstrap_sig.parameters
 
 
-def test_shim_confirmation_precedes_logging_and_probe(
+def test_bootstrap_service_validation_failure_after_logging_and_probe(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     template = template_domain.TemplateChain(name="base")
-    runner = FakeRunner()
+    gateway = _FakeGateway(_valid_guest(os_id="ubuntu"))
     caplog.set_level(logging.INFO, logger="sandboxspec.services.guest_bootstrap")
     with pytest.raises(SecurityBlock) as exc:
-        guest.bootstrap_guest(runner, "demo-api", template, confirmed=False)
-    assert str(exc.value) == "explicit confirmation is required before guest bootstrap"
-    assert runner.calls == []
-    assert [record.getMessage() for record in caplog.records] == []
-    signature = inspect.signature(guest.bootstrap_guest)
-    assert signature.parameters["confirmed"].kind is inspect.Parameter.KEYWORD_ONLY
+        GuestBootstrapService(gateway).bootstrap_guest("demo-api", template)
+    assert str(exc.value) == (
+        "guest OS is 'ubuntu'; this release supports the Debian-based sbx image only"
+    )
+    assert gateway.events == [("probe", "demo-api")]
+    assert gateway.plans == []
+    assert [record.getMessage() for record in caplog.records] == [
+        "bootstrapping guest: sandbox=demo-api packages=0 checks=0"
+    ]
+    signature = inspect.signature(GuestBootstrapService.bootstrap_guest)
+    assert "confirmed" not in signature.parameters
 
 
-def test_shim_wrappers_delegate_to_service_and_adapter() -> None:
+def test_service_and_adapter_delegate_through_gateway() -> None:
     template = template_domain.TemplateChain(name="base", checks=[_check("check")])
     captured: list[list[str]] = []
 
@@ -1272,21 +1336,22 @@ def test_shim_wrappers_delegate_to_service_and_adapter() -> None:
         return result(argv)
 
     runner = FakeRunner(handler)
-    plan = guest.plan_bootstrap(runner, "demo-api", template)
+    service = GuestBootstrapService(SbxGuestGateway(runner))
+    plan = service.plan_bootstrap("demo-api", template)
     assert isinstance(plan, template_domain.BootstrapPlan)
     assert plan.guest == _valid_guest()
     assert list(captured) == [
         template_domain.guest_argv("demo-api", ["/bin/sh", "-c", sbx_guest._PROBE_SCRIPT])
     ]
     captured.clear()
-    outcome = guest.bootstrap_guest(runner, "demo-api", template, confirmed=True)
+    outcome = GuestBootstrapService(SbxGuestGateway(runner)).bootstrap_guest("demo-api", template)
     assert isinstance(outcome, template_domain.BootstrapResult)
     assert outcome.checks == [{"argv": "check", "output": "ok"}]
     assert captured == [
         template_domain.guest_argv("demo-api", ["/bin/sh", "-c", sbx_guest._PROBE_SCRIPT]),
         template_domain.guest_argv("demo-api", ["check"]),
     ]
-    command = guest.run_guest(runner, "demo-api", ["echo", "hi"])
+    command = SbxGuestGateway(runner).run("demo-api", ["echo", "hi"])
     assert isinstance(command, template_domain.GuestCommandResult)
     assert command.argv == tuple(template_domain.guest_argv("demo-api", ["echo", "hi"]))
-    assert guest.probe_guest(runner, "demo-api") == _valid_guest()
+    assert SbxGuestGateway(runner).probe("demo-api") == _valid_guest()

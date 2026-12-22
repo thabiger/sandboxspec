@@ -5,8 +5,10 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import settings
-from sandboxspec.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.domain import settings
+from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
+from sandboxspec.services.host_baseline import apply_settings_with_gateway
 from tests.fake_runner import FakeRunner, result, settings_payload
 
 
@@ -54,7 +56,7 @@ class SettingsState:
 def test_metadata_parse_and_types() -> None:
     state = SettingsState()
     runner = FakeRunner(state.handler)
-    metadata = settings.load_metadata(runner)
+    metadata = SbxSettingsGateway(runner).load_metadata()
     assert metadata["feature.ssh"].type == "json"
     assert metadata["feature.ssh"].value["enabled"] is True
     assert metadata["ssh.agentForwardingEnabled"].requires_restart is True
@@ -62,12 +64,12 @@ def test_metadata_parse_and_types() -> None:
 
 def test_missing_hidden_setting_metadata_is_skipped() -> None:
     state = SettingsState()
-    metadata = settings.load_metadata(FakeRunner(state.handler), ["hidden.missing"])
+    metadata = SbxSettingsGateway(FakeRunner(state.handler)).load_metadata(["hidden.missing"])
     assert "hidden.missing" not in metadata
 
 
 def test_serialize_native_types() -> None:
-    metadata = settings.load_metadata(FakeRunner(SettingsState().handler))
+    metadata = SbxSettingsGateway(FakeRunner(SettingsState().handler)).load_metadata()
     assert settings.serialize_value(metadata["ssh.autoCreate"], value=False) == "false"
     assert settings.serialize_value(metadata["new.setting"], 4) == "4"
     assert settings.serialize_value(metadata["skills.defaultMode"], "off") == "off"
@@ -81,7 +83,7 @@ def test_serialize_native_types() -> None:
 
 
 def test_plan_set_and_unset() -> None:
-    metadata = settings.load_metadata(FakeRunner(SettingsState().handler))
+    metadata = SbxSettingsGateway(FakeRunner(SettingsState().handler)).load_metadata()
     changes = settings.plan_settings(
         metadata,
         {"skills.defaultMode": "off", "new.setting": 2},
@@ -98,19 +100,21 @@ def test_plan_env_override_blocks() -> None:
     state = SettingsState()
     state.records["new.setting"]["source"] = "envvar"
     state.records["new.setting"]["value"] = 1
-    metadata = settings.load_metadata(FakeRunner(state.handler))
+    metadata = SbxSettingsGateway(FakeRunner(state.handler)).load_metadata()
     plan = settings.plan_settings(metadata, {"new.setting": 2}, [])
     assert plan[0].blocked_reason
     with pytest.raises(SecurityBlock):
-        settings.apply_settings(FakeRunner(state.handler), plan, confirmed=True)
+        apply_settings_with_gateway(
+            SbxSettingsGateway(FakeRunner(state.handler)), plan, confirmed=True
+        )
 
 
 def test_apply_converges_and_unset() -> None:
     state = SettingsState()
     runner = FakeRunner(state.handler)
-    metadata = settings.load_metadata(runner)
+    metadata = SbxSettingsGateway(runner).load_metadata()
     plan = settings.plan_settings(metadata, {"new.setting": 5}, ["ssh.agentForwardingEnabled"])
-    applied = settings.apply_settings(runner, plan, confirmed=True)
+    applied = apply_settings_with_gateway(SbxSettingsGateway(runner), plan, confirmed=True)
     assert applied.applied
     assert state.records["new.setting"]["value"] == 5
     assert state.records["ssh.agentForwardingEnabled"]["source"] == "default"
@@ -119,21 +123,21 @@ def test_apply_converges_and_unset() -> None:
 def test_stale_plan_is_rejected() -> None:
     state = SettingsState()
     runner = FakeRunner(state.handler)
-    metadata = settings.load_metadata(runner)
+    metadata = SbxSettingsGateway(runner).load_metadata()
     plan = settings.plan_settings(metadata, {"new.setting": 5}, [])
     state.records["new.setting"]["value"] = 4
     with pytest.raises(ConflictError, match="stale"):
-        settings.apply_settings(runner, plan, confirmed=True)
+        apply_settings_with_gateway(SbxSettingsGateway(runner), plan, confirmed=True)
 
 
 def test_missing_setting_is_capability_error() -> None:
-    metadata = settings.load_metadata(FakeRunner(SettingsState().handler))
+    metadata = SbxSettingsGateway(FakeRunner(SettingsState().handler)).load_metadata()
     with pytest.raises(CapabilityError):
         settings.plan_settings(metadata, {"not.installed": 1}, [])
 
 
 def test_assertions_report_env_override() -> None:
-    metadata = settings.load_metadata(FakeRunner(SettingsState().handler))
+    metadata = SbxSettingsGateway(FakeRunner(SettingsState().handler)).load_metadata()
     violations = settings.check_assertions(metadata, {"new.setting": 2})
     assert violations
     assert violations[0].key == "new.setting"

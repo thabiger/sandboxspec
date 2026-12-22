@@ -1,1 +1,3 @@
-"""Command implementations for the sandboxspec CLI."""
+"""CLI contract compatibility facades for legacy command imports."""
+
+from __future__ import annotations

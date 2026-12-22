@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import policy, security
 from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.domain import network
 from sandboxspec.domain import security as domain_security
@@ -21,7 +20,6 @@ from sandboxspec.domain.errors import (
     CapabilityError,
     ConfigError,
     ConflictError,
-    SecurityBlock,
 )
 from sandboxspec.domain.network import (
     ComposedRules,
@@ -36,6 +34,8 @@ from sandboxspec.domain.network import (
     RuleDecision,
     RuleOrigin,
 )
+from sandboxspec.domain.security import SecurityIssue
+from sandboxspec.domain.verification import Check, CheckStatus, effective_policy_check
 from sandboxspec.entrypoints import presentation
 from sandboxspec.services import policy_reconciliation
 from sandboxspec.services.policy_reconciliation import (
@@ -183,21 +183,21 @@ def test_domain_network_models_preserve_frozen_and_mutable_shapes() -> None:
 
 
 def test_domain_network_destination_helpers_and_probe_targets() -> None:
-    assert policy._normalize_destination("  Example.COM. ") == "example.com"
-    assert policy._split_target("api.example.com:443.") == ("api.example.com", "443")
-    assert policy._split_target("[::1]:8443") == ("::1", "8443")
-    assert policy._split_target("[::1]") == ("::1", None)
-    assert policy._split_target("[broken") == ("[broken", None)
-    assert policy._split_target("example.com") == ("example.com", None)
-    assert policy.destination_covers("*.example.com:443", "api.example.com:443")
-    assert not policy.destination_covers("*.example.com:443", "example.com:443")
-    assert not policy.destination_covers("*.example.com:443", "api.example.com:80")
-    assert policy.destination_covers("**.example.com:443", "a.b.example.com:443")
-    assert policy.destination_covers("example.com:443", "EXAMPLE.com:443.")
-    assert not policy.destination_covers("example.com:443", "other.example.com:443")
-    assert policy._probe_target("*.example.com:443") == "probe.example.com:443"
-    assert policy._probe_target("**.example.com") == "probe.example.com"
-    assert policy._probe_target("pypi.org:443") == "pypi.org:443"
+    assert network._normalize_destination("  Example.COM. ") == "example.com"
+    assert network._split_target("api.example.com:443.") == ("api.example.com", "443")
+    assert network._split_target("[::1]:8443") == ("::1", "8443")
+    assert network._split_target("[::1]") == ("::1", None)
+    assert network._split_target("[broken") == ("[broken", None)
+    assert network._split_target("example.com") == ("example.com", None)
+    assert network.destination_covers("*.example.com:443", "api.example.com:443")
+    assert not network.destination_covers("*.example.com:443", "example.com:443")
+    assert not network.destination_covers("*.example.com:443", "api.example.com:80")
+    assert network.destination_covers("**.example.com:443", "a.b.example.com:443")
+    assert network.destination_covers("example.com:443", "EXAMPLE.com:443.")
+    assert not network.destination_covers("example.com:443", "other.example.com:443")
+    assert network._probe_target("*.example.com:443") == "probe.example.com:443"
+    assert network._probe_target("**.example.com") == "probe.example.com"
+    assert network._probe_target("pypi.org:443") == "pypi.org:443"
 
 
 def test_domain_plan_policy_preserves_ordering_and_observations() -> None:
@@ -732,58 +732,65 @@ def test_service_plan_and_verify_use_gateway_and_preserve_probe_protocols() -> N
     assert service.check_network("demo-api", "pypi.org:443") == checks[("pypi.org:443", "tcp")]
 
 
-def test_policy_shim_reexports_domain_models_helpers_and_formatter() -> None:
-    assert policy.NetworkRule is network.NetworkRule
-    assert policy.ComposedRules is network.ComposedRules
-    assert policy.NativeRule is network.NativeRule
-    assert policy.PolicyOperation is network.PolicyOperation
-    assert policy.PolicyPlan is network.PolicyPlan
-    assert policy.PolicyApplyResult is network.PolicyApplyResult
-    assert policy.PolicyCheck is network.PolicyCheck
-    assert policy.PolicyViolation is network.PolicyViolation
-    assert policy.RuleDecision is network.RuleDecision
-    assert policy.RuleOrigin is network.RuleOrigin
-    assert policy.PolicyAction is network.PolicyAction
-    assert policy._normalize_destination is network._normalize_destination
-    assert policy._split_target is network._split_target
-    assert policy._rule_from_config is network._rule_from_config
-    assert policy._rule_mapping is network._rule_mapping
-    assert policy._resolve_rule_entry is network._resolve_rule_entry
-    assert policy._probe_target is network._probe_target
-    assert policy.destination_covers is network.destination_covers
-    assert policy.plan_policy is network.plan_policy
-    assert policy.matching_owned_rule_ids is network.matching_owned_rule_ids
-    assert policy.format_policy_plan is presentation.format_policy_plan
+def test_policy_domain_exports_models_helpers_and_formatter() -> None:
+    assert network.NetworkRule is NetworkRule
+    assert network.ComposedRules is ComposedRules
+    assert network.NativeRule is NativeRule
+    assert network.PolicyOperation is PolicyOperation
+    assert network.PolicyPlan is PolicyPlan
+    assert network.PolicyApplyResult is PolicyApplyResult
+    assert network.PolicyCheck is PolicyCheck
+    assert network.PolicyViolation is PolicyViolation
+    assert network.RuleDecision is RuleDecision
+    assert network.RuleOrigin is RuleOrigin
+    assert network.PolicyAction is PolicyAction
+    for name in (
+        "_normalize_destination",
+        "_split_target",
+        "_rule_from_config",
+        "_rule_mapping",
+        "_resolve_rule_entry",
+        "_probe_target",
+        "destination_covers",
+        "plan_policy",
+        "matching_owned_rule_ids",
+    ):
+        assert callable(getattr(network, name))
+    assert callable(presentation.format_policy_plan)
+    assert not (_ROOT / "policy.py").exists()
 
 
-def test_security_shim_reexports_domain_security_names() -> None:
-    assert security.SecurityIssue is domain_security.SecurityIssue
-    assert security._deny_covers is domain_security._deny_covers
-    assert security._split_destination is domain_security._split_destination
-    assert security.check_mandatory_settings is domain_security.check_mandatory_settings
-    assert security.check_platform_assertions is domain_security.check_platform_assertions
-    assert security.raise_for_issues is domain_security.raise_for_issues
-    assert security.check_local_only is domain_security.check_local_only
-    assert security.check_composition_security is domain_security.check_composition_security
-    assert security.assert_no_secret_text is domain_security.assert_no_secret_text
-    assert (
-        security.assert_native_rules_have_no_raw_secrets
-        is domain_security.assert_native_rules_have_no_raw_secrets
+def test_security_domain_exports_security_helpers() -> None:
+    assert domain_security.SecurityIssue is SecurityIssue
+    for name in (
+        "_deny_covers",
+        "_split_destination",
+        "check_mandatory_settings",
+        "check_platform_assertions",
+        "raise_for_issues",
+        "check_local_only",
+        "check_composition_security",
+        "assert_no_secret_text",
+        "assert_native_rules_have_no_raw_secrets",
+        "required_settings_document",
+    ):
+        assert callable(getattr(domain_security, name))
+    assert domain_security.NetworkRule is network.NetworkRule
+    assert domain_security.HOSTED_INFERENCE_TARGETS == (
+        "opencode.ai:443",
+        "api.openai.com:443",
+        "api.anthropic.com:443",
+        "openrouter.ai:443",
+        "api.groq.com:443",
+        "api.x.ai:443",
+        "generativelanguage.googleapis.com:443",
+        "aiplatform.googleapis.com:443",
+        "vertexai.googleapis.com:443",
     )
-    assert security.required_settings_document is domain_security.required_settings_document
-    assert security.NetworkRule is network.NetworkRule
-    assert security.HOSTED_INFERENCE_TARGETS == domain_security.HOSTED_INFERENCE_TARGETS
+    assert not (_ROOT / "security.py").exists()
 
 
-def test_shim_wrappers_delegate_and_preserve_confirmation_and_s04_messages() -> None:
-    runner = FakeRunner()
-    with pytest.raises(SecurityBlock) as excinfo:
-        policy.apply_policy(runner, PolicyPlan(sandbox="demo-api"), confirmed=False)
-    assert str(excinfo.value) == (
-        "explicit confirmation is required before changing network policy"
-    )
-    assert runner.calls == []
-
+def test_adapter_and_service_verify_effective_policy_messages() -> None:
     def handler(argv: list[str], _kwargs: dict[str, Any]):
         if argv[:3] == ["sbx", "policy", "ls"]:
             return result(
@@ -806,21 +813,22 @@ def test_shim_wrappers_delegate_and_preserve_confirmation_and_s04_messages() -> 
         raise AssertionError(argv)
 
     native_runner = FakeRunner(handler)
-    assert [rule.id for rule in policy.load_native_rules(native_runner)] == ["r1"]
-    check = policy.check_network(native_runner, "demo-api", "pypi.org:443")
+    gateway = SbxPolicyGateway(native_runner)
+    assert [rule.id for rule in gateway.list_rules()] == ["r1"]
+    check = gateway.check("demo-api", "pypi.org:443")
     assert check.decision is RuleDecision.DENY
-    issues = security.check_policy_effective(
-        native_runner,
+    violations = PolicyReconciliationService(gateway).verify_policy(
         "demo-api",
         ComposedRules(allows=[NetworkRule("pypi.org:443", "allow")]),
     )
-    assert [(issue.code, issue.message) for issue in issues] == [
-        (
-            "S04",
-            "policy verification failed for pypi.org:443: "
-            "expected allow, native decision is deny (rule: default-deny)",
-        )
+    assert [(violation.rule.destination, violation.reason) for violation in violations] == [
+        ("pypi.org:443", "expected allow, native decision is deny (rule: default-deny)")
     ]
+    assert effective_policy_check(violations) == Check(
+        "effective policy decisions",
+        CheckStatus.FAIL,
+        "expected allow, native decision is deny (rule: default-deny)",
+    )
 
 
 def test_presentation_format_policy_plan_is_exact_text_and_redacts() -> None:
@@ -881,7 +889,7 @@ def test_presentation_format_policy_plan_is_exact_text_and_redacts() -> None:
             "    > deny x will supersede inherited rule(s): kit-1 (kit)",
         ]
     )
-    assert policy.format_policy_plan(plan) == expected
+    assert presentation.format_policy_plan(plan) == expected
     assert presentation.format_policy_plan(PolicyPlan(sandbox="demo-api")) == (
         "Network policy plan for sandbox demo-api:\n  No managed policy changes."
     )

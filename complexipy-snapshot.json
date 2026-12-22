@@ -1,15 +1,5 @@
 [
   {
-    "path": "src/sandboxspec/cli.py",
-    "file_name": "cli.py",
-    "functions": [
-      {
-        "name": "resolve_project_target",
-        "complexity": 12
-      }
-    ]
-  },
-  {
     "path": "src/sandboxspec/entrypoints/commands/init.py",
     "file_name": "init.py",
     "functions": [

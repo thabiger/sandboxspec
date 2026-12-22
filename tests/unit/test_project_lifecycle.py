@@ -11,9 +11,11 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import project, scaffold, variables
-from sandboxspec.errors import ConfigError, ConflictError, RuntimeFailure
-from sandboxspec.state import StateStore
+from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import ConfigError, ConflictError, RuntimeFailure
+from sandboxspec.domain.scaffold import DEFAULT_LOCAL_ENDPOINT
+from sandboxspec.services.project_context import project_path, project_source
 from tests.fake_runner import (
     FakeRunner,
     inspect_payload,
@@ -21,6 +23,14 @@ from tests.fake_runner import (
     result,
     sandbox_list,
     settings_payload,
+)
+from tests.support import (
+    load_project_context,
+    provision_plan,
+    provision_project,
+    reconcile_project,
+    scaffold_project,
+    write_receipt,
 )
 
 _GIB = 1024**3
@@ -226,9 +236,7 @@ def test_load_context_resolves_project_variables_and_inputs(
     (project_dir / "pyproject.toml").write_text(
         "[project]\nname = 'variable-project'\n", encoding="utf-8"
     )
-    scaffold.scaffold_project(
-        project_dir, catalog_root=repo_root, local_endpoint="${OLLAMA_ENDPOINT}"
-    )
+    scaffold_project(project_dir, catalog_root=repo_root, local_endpoint="${OLLAMA_ENDPOINT}")
     env_path = project_dir / ".sandbox/variable-project.sbxenv.yaml"
     data = yaml.safe_load(env_path.read_text(encoding="utf-8"))
     data["env"] = {"OLLAMA_ENDPOINT": "http://127.0.0.1:11435/v1"}
@@ -236,7 +244,7 @@ def test_load_context_resolves_project_variables_and_inputs(
 
     state = StateStore(tmp_path / "state")
     native = _LifecycleNative("variable-project")
-    context = project.load_context(
+    context = load_project_context(
         None, root=repo_root, state=state, runner=native.runner, project_root=project_dir
     )
 
@@ -262,8 +270,8 @@ def test_load_context_resolves_project_variables_and_inputs(
         "variable-project.sbxenv.yaml",
     ]
     assert context.template.order == ["base", "python"]
-    assert project.project_path(context) == project_dir / ".sandbox/sandbox.yaml"
-    assert project.project_source(context) == {
+    assert project_path(context) == project_dir / ".sandbox/sandbox.yaml"
+    assert project_source(context) == {
         "layout": "workspace",
         "project_root": str(project_dir),
     }
@@ -274,10 +282,10 @@ def test_provision_plan_is_deterministic_and_reflects_sandbox_and_receipt(
 ) -> None:
     state = StateStore(tmp_path / "state")
     native = _LifecycleNative()
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
 
-    plan = project.provision_plan(context)
-    assert plan == project.provision_plan(context)
+    plan = provision_plan(context)
+    assert plan == provision_plan(context)
     assert plan.title == "Project provisioning plan"
     assert len(plan.digest) == 64
     expected_lines = [
@@ -302,22 +310,22 @@ def test_provision_plan_is_deterministic_and_reflects_sandbox_and_receipt(
         assert line in plan.body
 
     existing_native = _LifecycleNative(sandbox_exists=True)
-    existing_context = project.load_context(
+    existing_context = load_project_context(
         "demo-api", root=repo_root, state=state, runner=existing_native.runner
     )
-    existing_plan = project.provision_plan(existing_context)
+    existing_plan = provision_plan(existing_context)
     assert "Existing sandbox: yes" in existing_plan.body
     assert existing_plan.digest != plan.digest
 
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
         bootstrap=None,
         status="commissioned",
     )
-    reloaded = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
-    receipt_plan = project.provision_plan(reloaded)
+    reloaded = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    receipt_plan = provision_plan(reloaded)
     assert "Receipt: present" in receipt_plan.body
     assert receipt_plan.digest != plan.digest
 
@@ -327,9 +335,9 @@ def test_provision_success_commissions_project_and_journals(
 ) -> None:
     state = StateStore(tmp_path / "state")
     native = _LifecycleNative()
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
 
-    result_obj = project.provision(context)
+    result_obj = provision_project(context)
 
     assert result_obj.sandbox_id == "sandbox-id-123"
     assert result_obj.status == "commissioned"
@@ -385,10 +393,10 @@ def test_provision_failure_journals_redacted_error_and_leaves_no_receipt(
     native = _LifecycleNative()
     secret = "sk-1234567890abcdefghij"
     native.fail_create = f"native create failed with token {secret}"
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
 
     with pytest.raises(RuntimeFailure, match="native create failed"):
-        project.provision(context)
+        provision_project(context)
 
     events = _journal_events(state)
     assert [entry["event"] for entry in events] == ["provision.start", "provision.failed"]
@@ -404,12 +412,12 @@ def test_provision_native_create_failure_is_journaled(repo_root: Path, tmp_path:
     state = StateStore(tmp_path / "state")
     native = _LifecycleNative()
     native.env_create_code = 3
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
 
     with pytest.raises(
         ConflictError, match="native environment creation failed with exit status 3"
     ):
-        project.provision(context)
+        provision_project(context)
 
     events = _journal_events(state)
     assert [entry["event"] for entry in events] == ["provision.start", "provision.failed"]
@@ -426,19 +434,19 @@ def test_provision_refuses_existing_sandbox_and_missing_resume_without_journal(
 ) -> None:
     state = StateStore(tmp_path / "state")
     existing_native = _LifecycleNative(sandbox_exists=True)
-    existing_context = project.load_context(
+    existing_context = load_project_context(
         "demo-api", root=repo_root, state=state, runner=existing_native.runner
     )
     with pytest.raises(ConflictError, match="already exists"):
-        project.provision(existing_context)
+        provision_project(existing_context)
     assert _journal_events(state) == []
 
     missing_native = _LifecycleNative()
-    missing_context = project.load_context(
+    missing_context = load_project_context(
         "demo-api", root=repo_root, state=state, runner=missing_native.runner
     )
     with pytest.raises(ConflictError, match="cannot resume"):
-        project.provision(missing_context, resume=True)
+        provision_project(missing_context, resume=True)
     assert _journal_events(state) == []
     all_calls = existing_native.runner.calls + missing_native.runner.calls
     assert not any(call[:3] == ["sbx", "env", "create"] for call in all_calls)
@@ -449,9 +457,9 @@ def test_provision_resume_commissions_existing_sandbox_without_create(
 ) -> None:
     state = StateStore(tmp_path / "state")
     native = _LifecycleNative(sandbox_exists=True)
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
 
-    result_obj = project.provision(context, resume=True)
+    result_obj = provision_project(context, resume=True)
 
     assert result_obj.status == "commissioned"
     assert not any(call[:3] == ["sbx", "env", "create"] for call in native.runner.calls)
@@ -464,9 +472,9 @@ def test_provision_resume_commissions_existing_sandbox_without_create(
 def _provisioned_context(repo_root: Path, tmp_path: Path):
     state = StateStore(tmp_path / "state")
     native = _LifecycleNative()
-    context = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
-    project.provision(context)
-    reloaded = project.load_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    context = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
+    provision_project(context)
+    reloaded = load_project_context("demo-api", root=repo_root, state=state, runner=native.runner)
     return state, native, reloaded
 
 
@@ -475,18 +483,18 @@ def test_reconcile_refuses_missing_sandbox_and_recreation_required(
 ) -> None:
     state = StateStore(tmp_path / "state")
     missing_native = _LifecycleNative()
-    missing_context = project.load_context(
+    missing_context = load_project_context(
         "demo-api", root=repo_root, state=state, runner=missing_native.runner
     )
     with pytest.raises(ConflictError, match="does not exist"):
-        project.reconcile(missing_context)
+        reconcile_project(missing_context)
 
     existing_native = _LifecycleNative(sandbox_exists=True)
-    existing_context = project.load_context(
+    existing_context = load_project_context(
         "demo-api", root=repo_root, state=state, runner=existing_native.runner
     )
     with pytest.raises(ConflictError, match="recreation/migration is required"):
-        project.reconcile(existing_context)
+        reconcile_project(existing_context)
 
     assert _journal_events(state) == []
     all_calls = missing_native.runner.calls + existing_native.runner.calls
@@ -501,7 +509,7 @@ def test_reconcile_success_after_provision_updates_receipt_and_journal(
     state, native, context = _provisioned_context(repo_root, tmp_path)
     calls_before = len(native.runner.calls)
 
-    result_obj = project.reconcile(context)
+    result_obj = reconcile_project(context)
 
     assert result_obj.status == "reconciled"
     assert result_obj.sandbox_id == "sandbox-id-123"
@@ -544,7 +552,7 @@ def test_reconcile_refuses_policy_conflicts(repo_root: Path, tmp_path: Path) -> 
     )
 
     with pytest.raises(ConflictError, match="conflicts with editable local rule"):
-        project.reconcile(context)
+        reconcile_project(context)
 
     assert state.read_receipt("demo-api")["status"] == "commissioned"
     assert all(entry["event"] != "reconcile.complete" for entry in _journal_events(state))
@@ -557,7 +565,7 @@ def test_reconcile_refuses_effective_policy_verification_failure(
     native.force_check_allowed = False
 
     with pytest.raises(ConflictError, match="effective policy verification failed"):
-        project.reconcile(context)
+        reconcile_project(context)
 
     assert state.read_receipt("demo-api")["status"] == "commissioned"
     assert all(entry["event"] != "reconcile.complete" for entry in _journal_events(state))
@@ -572,7 +580,7 @@ def test_scaffold_project_writes_manifest_and_environment_then_refuses_overwrite
         "[project]\nname = 'scaffold-demo'\n", encoding="utf-8"
     )
 
-    created = scaffold.scaffold_project(project_dir, catalog_root=repo_root)
+    created = scaffold_project(project_dir, catalog_root=repo_root)
 
     assert created.project_root == project_dir
     assert created.project_name == "scaffold-demo"
@@ -588,7 +596,7 @@ def test_scaffold_project_writes_manifest_and_environment_then_refuses_overwrite
     )
     assert created.workspace_mount == "none"
     assert created.inference_mode == "local-only"
-    assert created.local_endpoint == scaffold.DEFAULT_LOCAL_ENDPOINT
+    assert created.local_endpoint == DEFAULT_LOCAL_ENDPOINT
     assert created.manifest == project_dir / ".sandbox/sandbox.yaml"
     assert created.environment_file == project_dir / ".sandbox/scaffold-demo.sbxenv.yaml"
     manifest = yaml.safe_load(created.manifest.read_text(encoding="utf-8"))
@@ -601,12 +609,12 @@ def test_scaffold_project_writes_manifest_and_environment_then_refuses_overwrite
         "directory": "/home/agent/workspace/scaffold-demo",
         "git": {"mode": "init", "branch": "main"},
     }
-    assert manifest["inference"]["local"]["endpoint"] == scaffold.DEFAULT_LOCAL_ENDPOINT
+    assert manifest["inference"]["local"]["endpoint"] == DEFAULT_LOCAL_ENDPOINT
     env_layer = yaml.safe_load(created.environment_file.read_text(encoding="utf-8"))
     assert env_layer == {"schemaVersion": "1", "name": "scaffold-demo", "agent": "opencode"}
 
     with pytest.raises(ConflictError, match="workspace is already initialized"):
-        scaffold.scaffold_project(project_dir, catalog_root=repo_root)
+        scaffold_project(project_dir, catalog_root=repo_root)
 
 
 @pytest.mark.parametrize(
@@ -633,7 +641,7 @@ def test_scaffold_project_rejects_invalid_options_without_writing(
     project_dir.mkdir()
 
     with pytest.raises(ConfigError, match=message):
-        scaffold.scaffold_project(project_dir, catalog_root=repo_root, **options)
+        scaffold_project(project_dir, catalog_root=repo_root, **options)
 
     assert not (project_dir / ".sandbox").exists()
 
@@ -643,7 +651,7 @@ def test_scaffold_project_requires_directory_and_refuses_existing_env_layer(
 ) -> None:
     missing = tmp_path / "missing"
     with pytest.raises(ConfigError, match="project directory does not exist"):
-        scaffold.scaffold_project(missing, catalog_root=repo_root)
+        scaffold_project(missing, catalog_root=repo_root)
 
     project_dir = (tmp_path / "partial-layer").resolve()
     project_dir.mkdir()
@@ -651,7 +659,5 @@ def test_scaffold_project_requires_directory_and_refuses_existing_env_layer(
     layer.parent.mkdir(parents=True)
     layer.write_text('schemaVersion: "1"\nname: partial-layer\nagent: opencode\n', encoding="utf-8")
     with pytest.raises(ConflictError, match="project environment layer already exists"):
-        scaffold.scaffold_project(
-            project_dir, catalog_root=repo_root, name="partial-layer", template="base"
-        )
+        scaffold_project(project_dir, catalog_root=repo_root, name="partial-layer", template="base")
     assert not (project_dir / ".sandbox/sandbox.yaml").exists()

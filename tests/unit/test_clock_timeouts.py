@@ -13,14 +13,14 @@ from typing import Any
 
 import pytest
 
-from sandboxspec import bootstrap, cli, config, recovery, state
-from sandboxspec import verify as verify_service
+from sandboxspec import bootstrap, config
 from sandboxspec.adapters import native_runner
 from sandboxspec.adapters.native_runner import Runner
-from sandboxspec.commands import discover as discover_command
-from sandboxspec.commands import verify as verify_command
-from sandboxspec.state import StateStore
+from sandboxspec.adapters.state_store import StateStore, utc_now
+from sandboxspec.entrypoints.commands import discover as discover_command
+from sandboxspec.entrypoints.commands import verify as verify_command
 from tests.fake_runner import FakeRunner
+from tests.support import new_backup_id
 
 FIXED_MOMENT = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
 FIXED_TIMESTAMP = "2031-02-03T04:05:06Z"
@@ -36,9 +36,9 @@ def other_clock() -> datetime:
 
 
 def test_utc_now_uses_injected_clock_and_normalizes_to_utc() -> None:
-    assert state.utc_now(clock=fixed_clock) == FIXED_TIMESTAMP
+    assert utc_now(clock=fixed_clock) == FIXED_TIMESTAMP
     offset = datetime(2031, 2, 3, 6, 5, 6, tzinfo=timezone(timedelta(hours=2)))
-    assert state.utc_now(clock=lambda: offset) == FIXED_TIMESTAMP
+    assert utc_now(clock=lambda: offset) == FIXED_TIMESTAMP
 
 
 def test_app_settings_clock_and_timeout_are_frozen_and_replaceable() -> None:
@@ -89,19 +89,19 @@ def test_active_settings_snapshot_clock_is_used_by_defaults(tmp_path: Path) -> N
     second = dataclasses.replace(first, clock=other_clock)
 
     with bootstrap.settings_scope(first):
-        assert state.utc_now() == FIXED_TIMESTAMP
-        store = StateStore(repo_root=tmp_path / "repo")
+        assert utc_now(bootstrap.current_settings().clock) == FIXED_TIMESTAMP
+        store = StateStore(repo_root=tmp_path / "repo", settings=bootstrap.current_settings())
         assert store.root == (tmp_path / "state").resolve()
         assert store.now() == FIXED_TIMESTAMP
         with bootstrap.settings_scope(second):
-            assert state.utc_now() == "2032-01-02T03:04:05Z"
-        assert state.utc_now() == FIXED_TIMESTAMP
+            assert utc_now(bootstrap.current_settings().clock) == "2032-01-02T03:04:05Z"
+        assert utc_now(bootstrap.current_settings().clock) == FIXED_TIMESTAMP
 
 
 def test_new_backup_id_uses_injected_clock_and_preserves_format() -> None:
-    assert recovery.new_backup_id("demo-api", clock=fixed_clock) == "demo-api-20310203t040506z"
+    assert new_backup_id("demo-api", clock=fixed_clock) == "demo-api-20310203t040506z"
     offset = datetime(2031, 2, 3, 6, 5, 6, tzinfo=timezone(timedelta(hours=2)))
-    assert recovery.new_backup_id("demo-api", clock=lambda: offset) == "demo-api-20310203t040506z"
+    assert new_backup_id("demo-api", clock=lambda: offset) == "demo-api-20310203t040506z"
 
 
 def test_discover_evidence_names_use_injected_clock(
@@ -113,8 +113,8 @@ def test_discover_evidence_names_use_injected_clock(
         config.AppSettings.from_environ({"SANDBOXSPEC_STATE": str(isolated_state)}),
         clock=fixed_clock,
     )
-    monkeypatch.setattr(cli, "build_runner", FakeRunner)
-    with bootstrap.settings_scope(settings):
+    app = bootstrap.build_app(settings, runner_factory=FakeRunner)
+    with bootstrap.settings_scope(settings), bootstrap.use_app(app):
         assert discover_command.main([]) == 0
     output = capsys.readouterr().out
     expected = isolated_state / "evidence" / f"discover-{FIXED_COMPACT}.json"
@@ -133,12 +133,12 @@ def test_verify_evidence_names_use_context_store_clock(
     store = StateStore(tmp_path / "state", repo_root=tmp_path / "repo", settings=settings)
     context = SimpleNamespace(project=SimpleNamespace(name="demo-api"), state=store)
     report = SimpleNamespace(project="demo-api", checks=[], warnings=[], failed=0)
-    monkeypatch.setattr(cli, "project_context", lambda _project: context)
-    monkeypatch.setattr(verify_service, "verify_project", lambda _context: report)
-    monkeypatch.setattr(verify_service, "format_report", lambda _report: "ok")
-    monkeypatch.setattr(cli, "project_from_environment", lambda: None)
-
-    assert verify_command.main([]) == 0
+    fake_service = SimpleNamespace(verify=lambda _context: report)
+    monkeypatch.setattr(bootstrap, "build_verify_project_service", lambda _context: fake_service)
+    app = bootstrap.build_app(settings, runner_factory=FakeRunner)
+    monkeypatch.setattr(app, "project_context", lambda _project=None: context)
+    with bootstrap.settings_scope(settings), bootstrap.use_app(app):
+        assert verify_command.main([]) == 0
     output = capsys.readouterr().out
     expected = store.path("evidence", f"verify-demo-api-{FIXED_COMPACT}.json")
     assert f"Evidence: {expected}" in output
@@ -154,7 +154,7 @@ def test_build_runner_passes_settings_command_timeout() -> None:
     tuned = dataclasses.replace(defaults, command_timeout=7.5)
     assert bootstrap.build_runner(tuned).timeout == 7.5
     with bootstrap.settings_scope(tuned):
-        assert cli.build_runner().timeout == 7.5
+        assert bootstrap.build_runner().timeout == 7.5
 
 
 def test_runner_timeout_policy_and_interactive_no_timeout(

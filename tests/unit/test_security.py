@@ -6,21 +6,22 @@ from pathlib import Path
 
 import pytest
 
-from sandboxspec import policy, security, settings, variables
-from sandboxspec.errors import SecurityBlock
-from sandboxspec.policy import NetworkRule
+from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
+from sandboxspec.domain import security, settings, variables
+from sandboxspec.domain.errors import SecurityBlock
+from sandboxspec.domain.network import NetworkRule
 from tests.fake_runner import FakeRunner, settings_payload
-from tests.support import repository
+from tests.support import compose_profiles, repository
 
 
 def _metadata():
-    return settings.load_metadata(
+    return SbxSettingsGateway(
         FakeRunner(
             lambda argv, _kwargs: __import__("tests.fake_runner", fromlist=["result"]).result(
                 argv, stdout=json.dumps(settings_payload())
             )
         )
-    )
+    ).load_metadata()
 
 
 def test_mandatory_settings_pass() -> None:
@@ -65,7 +66,7 @@ def test_local_only_denies_required(repo_root: Path) -> None:
         variables.LOCAL_ENDPOINT_VAR: endpoint,
         variables.LOCAL_DESTINATION_VAR: "127.0.0.1:11434",
     }
-    composed = policy.compose_profiles(
+    composed = compose_profiles(
         repo_root,
         [
             "base",
@@ -82,7 +83,7 @@ def test_local_only_denies_required(repo_root: Path) -> None:
         variables=local_vars,
     )
     assert security.check_local_only(project, composed) == []
-    without_denies = policy.compose_profiles(
+    without_denies = compose_profiles(
         repo_root,
         ["base", "opencode", "local-llm"],
         [],

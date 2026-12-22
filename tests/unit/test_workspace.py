@@ -8,25 +8,29 @@ from typing import Any
 import pytest
 import yaml
 
-from sandboxspec import (
-    app,
-    cli,
-    environment,
-    guest,
-    opencode,
-    policy,
-    project,
-    scaffold,
-    variables,
-)
+from sandboxspec import bootstrap
 from sandboxspec.adapters.catalog_repository import (
     discover_workspace_project,
     workspace_manifest_path,
 )
-from sandboxspec.errors import ConfigError, ConflictError
-from sandboxspec.state import StateStore
+from sandboxspec.adapters.state_store import StateStore
+from sandboxspec.domain import scaffold as scaffold_domain
+from sandboxspec.domain import variables
+from sandboxspec.domain.errors import ConfigError, ConflictError
+from sandboxspec.entrypoints.cli import main as app_main
 from tests.fake_runner import FakeRunner, result
-from tests.support import repository
+from tests.support import (
+    compose_opencode_config,
+    compose_profiles,
+    load_composition,
+    load_project_context,
+    project_config_hashes,
+    provision_plan,
+    repository,
+    resolve_template,
+    scaffold_project,
+    write_receipt,
+)
 
 
 def _runner() -> FakeRunner:
@@ -60,13 +64,13 @@ def _edit_manifest(project_dir: Path, mutate) -> None:
 
 def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _project_dir(tmp_path)
-    created = scaffold.scaffold_project(project_dir, catalog_root=repo_root)
+    created = scaffold_project(project_dir, catalog_root=repo_root)
     assert created.project_name == "workspace-api"
     assert created.template == "python"
     assert "python" in created.profiles
     assert "local-only" in created.profiles
     assert created.inference_mode == "local-only"
-    assert created.local_endpoint == scaffold.DEFAULT_LOCAL_ENDPOINT
+    assert created.local_endpoint == scaffold_domain.DEFAULT_LOCAL_ENDPOINT
     assert created.manifest.is_file()
     assert created.environment_file.is_file()
 
@@ -82,16 +86,16 @@ def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> Non
     )
     assert loaded.inference.mode == "local-only"
     assert loaded.inference.local is not None
-    assert loaded.inference.local.endpoint == scaffold.DEFAULT_LOCAL_ENDPOINT
+    assert loaded.inference.local.endpoint == scaffold_domain.DEFAULT_LOCAL_ENDPOINT
 
-    files = environment.load_composition(repo_root, loaded, project_root=project_dir)
+    files = load_composition(repo_root, loaded, project_root=project_dir)
     assert len(files) == 3
     assert files[0].path == (repo_root / "config/environments/base.sbxenv.yaml").resolve()
     assert files[1].path == (repo_root / "config/environments/python.sbxenv.yaml").resolve()
     assert files[2].path == (project_dir / ".sandbox/workspace-api.sbxenv.yaml").resolve()
 
     state = StateStore(tmp_path / "state")
-    context = project.load_context(
+    context = load_project_context(
         "workspace-api",
         root=repo_root,
         state=state,
@@ -99,17 +103,17 @@ def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> Non
         project_root=project_dir,
     )
     assert context.security_issues == []
-    assert context.local_endpoint == scaffold.DEFAULT_LOCAL_ENDPOINT
-    plan = project.provision_plan(context)
+    assert context.local_endpoint == scaffold_domain.DEFAULT_LOCAL_ENDPOINT
+    plan = provision_plan(context)
     assert plan.title == "Project provisioning plan"
     assert "catalog:environments/base.sbxenv.yaml" in plan.body
     assert "python" in context.template.order
     assert "local endpoint: http://127.0.0.1:11434/v1" in plan.body
     assert "Inference:" in plan.body
 
-    config_hashes = project.config_hashes(context)
+    config_hashes = project_config_hashes(context)
     assert set(config_hashes) == {"project", "environment", "opencode", "template", "network"}
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
@@ -125,7 +129,7 @@ def test_scaffold_and_project_owned_plan(repo_root: Path, tmp_path: Path) -> Non
 
 def test_workspace_discovery_and_cli_target_resolution(repo_root: Path, tmp_path: Path) -> None:
     project_dir = _project_dir(tmp_path)
-    scaffold.scaffold_project(project_dir, catalog_root=repo_root)
+    scaffold_project(project_dir, catalog_root=repo_root)
     nested = project_dir / "src" / "package"
     nested.mkdir(parents=True)
     location = discover_workspace_project(nested)
@@ -133,24 +137,26 @@ def test_workspace_discovery_and_cli_target_resolution(repo_root: Path, tmp_path
     assert location.project_root == project_dir.resolve()
     assert location.manifest == workspace_manifest_path(project_dir.resolve())
 
-    target = cli.resolve_project_target(None, start_dir=nested, catalog_root=repo_root)
+    target = bootstrap.resolve_project_target(None, start_dir=nested, catalog_root=repo_root)
     assert target.name == "workspace-api"
     assert target.project_root == project_dir.resolve()
     assert target.catalog_root == repo_root.resolve()
 
-    legacy = cli.resolve_project_target("demo-api", start_dir=repo_root, catalog_root=repo_root)
+    legacy = bootstrap.resolve_project_target(
+        "demo-api", start_dir=repo_root, catalog_root=repo_root
+    )
     assert legacy.name == "demo-api"
     assert legacy.project_root is None
 
     with pytest.raises(ConfigError, match="workspace manifest declares"):
-        cli.resolve_project_target("other-project", start_dir=nested, catalog_root=repo_root)
+        bootstrap.resolve_project_target("other-project", start_dir=nested, catalog_root=repo_root)
 
 
 def test_project_references_cannot_escape_or_shadow_catalog(
     repo_root: Path, tmp_path: Path
 ) -> None:
     project_dir = _project_dir(tmp_path)
-    scaffold.scaffold_project(project_dir, catalog_root=repo_root)
+    scaffold_project(project_dir, catalog_root=repo_root)
     outside = tmp_path / "outside.sbxenv.yaml"
     outside.write_text(
         'schemaVersion: "1"\nname: workspace-api\nagent: opencode\n',
@@ -180,7 +186,7 @@ def test_project_references_cannot_escape_or_shadow_catalog(
     local_profiles.mkdir(parents=True)
     (local_profiles / "python.yaml").write_text(catalog_python, encoding="utf-8")
     with pytest.raises(ConfigError, match="shadows catalog profile"):
-        policy.compose_profiles(repo_root, ["python"], [], [], project_root=project_dir)
+        compose_profiles(repo_root, ["python"], [], [], project_root=project_dir)
 
     (local_profiles / "local-extra.yaml").write_text(
         "schema_version: 1\n"
@@ -192,7 +198,7 @@ def test_project_references_cannot_escape_or_shadow_catalog(
         "        - destination: extra.example.com:443\n",
         encoding="utf-8",
     )
-    composed = policy.compose_profiles(repo_root, ["local-extra"], [], [], project_root=project_dir)
+    composed = compose_profiles(repo_root, ["local-extra"], [], [], project_root=project_dir)
     assert [rule.destination for rule in composed.allows] == ["extra.example.com:443"]
 
     local_templates = project_dir / ".sandbox/templates"
@@ -201,19 +207,19 @@ def test_project_references_cannot_escape_or_shadow_catalog(
         "schema_version: 1\nextends: [python]\npackages:\n  apt: [sqlite3]\n",
         encoding="utf-8",
     )
-    chain = guest.resolve_template(repo_root, "local-python", project_root=project_dir)
+    chain = resolve_template(repo_root, "local-python", project_root=project_dir)
     assert chain.order == ["base", "python", "local-python"]
     assert "sqlite3" in chain.packages
     (local_templates / "base.yaml").write_text("schema_version: 1\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="shadows catalog template"):
-        guest.resolve_template(repo_root, "base", project_root=project_dir)
+        resolve_template(repo_root, "base", project_root=project_dir)
 
 
 def test_project_local_opencode_fragment_and_reference_rules(
     repo_root: Path, tmp_path: Path
 ) -> None:
     project_dir = _project_dir(tmp_path)
-    scaffold.scaffold_project(project_dir, catalog_root=repo_root)
+    scaffold_project(project_dir, catalog_root=repo_root)
     fragments = project_dir / ".sandbox/opencode"
     fragments.mkdir(parents=True)
     (fragments / "project.json").write_text(
@@ -227,7 +233,7 @@ def test_project_local_opencode_fragment_and_reference_rules(
     loaded = repository(repo_root).project(None, project_root=project_dir)
     assert loaded.inference.local is not None
     endpoint = loaded.inference.local.endpoint
-    composed = opencode.compose_config(
+    composed = compose_opencode_config(
         repo_root,
         loaded.opencode.files,
         local_endpoint=endpoint,
@@ -247,7 +253,7 @@ def test_project_local_opencode_fragment_and_reference_rules(
 
 def test_app_reads_process_argv(monkeypatch, capsys) -> None:
     monkeypatch.setattr(sys, "argv", ["sandboxspec", "--help"])
-    assert app.main() == 0
+    assert app_main() == 0
     assert "usage: sandboxspec" in capsys.readouterr().out
 
 
@@ -258,13 +264,13 @@ def test_scaffold_refuses_overwrite_and_cli_init(
     project_dir.mkdir()
     (project_dir / "go.mod").write_text("module example.com/go-service\n", encoding="utf-8")
     monkeypatch.chdir(project_dir)
-    assert app.main(["init"]) == 0
+    assert app_main(["init"]) == 0
     output = capsys.readouterr().out
     assert "Initialized project-owned sandbox config for go-service" in output
     loaded = repository(repo_root).project(None, project_root=project_dir)
     assert loaded.template == "golang"
     with pytest.raises(ConflictError, match="already initialized"):
-        scaffold.scaffold_project(project_dir, catalog_root=repo_root)
+        scaffold_project(project_dir, catalog_root=repo_root)
 
 
 def test_receipt_provenance_blocks_cross_project_name_reuse(
@@ -273,17 +279,17 @@ def test_receipt_provenance_blocks_cross_project_name_reuse(
     first = _project_dir(tmp_path / "one", "shared-name")
     second = tmp_path / "two" / "shared-name"
     second.mkdir(parents=True)
-    scaffold.scaffold_project(first, catalog_root=repo_root)
-    scaffold.scaffold_project(second, catalog_root=repo_root)
+    scaffold_project(first, catalog_root=repo_root)
+    scaffold_project(second, catalog_root=repo_root)
     state = StateStore(tmp_path / "state")
-    context = project.load_context(
+    context = load_project_context(
         "shared-name",
         root=repo_root,
         state=state,
         runner=_runner(),
         project_root=first,
     )
-    project.write_receipt(
+    write_receipt(
         context,
         sandbox_id="sandbox-id-123",
         policy_result=None,
@@ -291,7 +297,7 @@ def test_receipt_provenance_blocks_cross_project_name_reuse(
         status="commissioned",
     )
     with pytest.raises(ConflictError, match="already recorded for another project root"):
-        project.load_context(
+        load_project_context(
             "shared-name",
             root=repo_root,
             state=state,
