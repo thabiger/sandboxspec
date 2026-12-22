@@ -201,8 +201,9 @@ ignore_imports = [
   "sandboxspec.adapters.native_runner -> subprocess",
   "sandboxspec.cli -> sandboxspec.config",
   "sandboxspec.commands.backup -> sandboxspec.bootstrap",
-  "sandboxspec.commands.config -> sandboxspec.config",
+  "sandboxspec.commands.config -> sandboxspec.bootstrap",
   "sandboxspec.commands.connect -> sandboxspec.bootstrap",
+  "sandboxspec.commands.discover -> sandboxspec.bootstrap",
   "sandboxspec.entrypoints.commands.init -> sandboxspec.bootstrap",
   "sandboxspec.entrypoints.tui -> sandboxspec.bootstrap",
   "sandboxspec.commands.platform -> sandboxspec.bootstrap",
@@ -294,6 +295,5 @@ source_modules = [
 ]
 forbidden_modules = ["sandboxspec.config"]
 ignore_imports = [
-  "sandboxspec.entrypoints.commands.init -> sandboxspec.bootstrap",
-  "sandboxspec.entrypoints.tui -> sandboxspec.bootstrap",
+  "sandboxspec.bootstrap -> sandboxspec.config",
 ]

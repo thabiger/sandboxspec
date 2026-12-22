@@ -11,7 +11,7 @@ import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 from sandboxspec.domain.backup import BackupPlan
 from sandboxspec.domain.environment import NativeEnvFile, SandboxInfo, declared_kits
@@ -913,6 +913,41 @@ def format_connect_desktop_guidance(plan: ConnectPlanView) -> list[str]:
 def format_connect_managed_apply_guidance() -> str:
     """Render the post-apply pairing guidance for the managed service strategy."""
     return "Do not use `opencode pair --remote`; pair locally only if Desktop SSH is not selected."
+
+
+def format_discover_evidence_lines(
+    path: str | Path,
+    records: Sequence[Mapping[str, object]],
+) -> list[str]:
+    """Render discovery evidence output lines with statuses and redacted argv."""
+    lines = [f"Read-only discovery evidence written to {path}"]
+    for record in records:
+        status = record.get("returncode", record.get("status", "?"))
+        argv = cast(Sequence[str], record["argv"])
+        lines.append(f"  {status!s:>3}  {_display_argv(argv)}")
+    lines.extend(
+        [
+            "",
+            "No settings, policies, secrets, sandboxes or sessions were changed.",
+        ]
+    )
+    return lines
+
+
+def format_config_path_output(root: str | Path, *, exists: bool) -> list[str]:
+    """Render the user configuration directory path and existence line."""
+    return [str(root), f"exists: {'yes' if exists else 'no'}"]
+
+
+def format_config_seed_output(root: str | Path, created: Sequence[str | Path]) -> list[str]:
+    """Render the seeded user configuration paths and next-step guidance."""
+    lines = [f"Seeded user configuration in {root}:"]
+    lines.extend(f"  - {path}" for path in created)
+    lines.append(
+        "Review and edit the files, then run `sandboxspec host plan` or "
+        "`sandboxspec plan` in a project."
+    )
+    return lines
 
 
 def print_plan(title: str, body: str, *, digest: str | None = None) -> None:

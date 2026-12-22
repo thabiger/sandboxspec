@@ -4,33 +4,9 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-from pathlib import Path
 
-from sandboxspec import cli, config
-from sandboxspec.domain.errors import ConfigError, ConflictError
-
-_USER_FILES = ("platform.yaml",)
-
-
-def _seed_user_config(catalog: Path, *, force: bool) -> list[Path]:
-    user_root = config.user_config_root()
-    targets = [
-        (relative, user_root / relative, catalog / "config" / relative) for relative in _USER_FILES
-    ]
-    for _relative, target, _source in targets:
-        if target.exists() and not force:
-            raise ConflictError(
-                f"user configuration file already exists: {target} (use --force to overwrite)"
-            )
-    created: list[Path] = []
-    for _relative, target, source in targets:
-        if not source.is_file():
-            raise ConfigError(f"shipped catalog file is missing: {source}")
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
-        target.chmod(0o600)
-        created.append(target)
-    return created
+from sandboxspec import bootstrap, cli
+from sandboxspec.entrypoints import presentation
 
 
 @cli.settings_bound
@@ -47,18 +23,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("path", help="print the user configuration directory")
     args = parser.parse_args(argv)
     if args.command == "path":
-        root = config.user_config_root()
-        print(root)
-        print(f"exists: {'yes' if root.is_dir() else 'no'}")
+        service = bootstrap.build_manage_user_config_service()
+        location = service.locate()
+        for line in presentation.format_config_path_output(location.root, exists=location.exists):
+            print(line)
         return 0
-    created = _seed_user_config(cli.catalog_root(), force=args.force)
-    print(f"Seeded user configuration in {config.user_config_root()}:")
-    for path in created:
-        print(f"  - {path}")
-    print(
-        "Review and edit the files, then run `sandboxspec host plan` or "
-        "`sandboxspec plan` in a project."
-    )
+    catalog_root = cli.catalog_root()
+    service = bootstrap.build_manage_user_config_service(catalog_root)
+    created = service.seed(force=args.force)
+    for line in presentation.format_config_seed_output(service.user_config_root, created):
+        print(line)
     return 0
 
 

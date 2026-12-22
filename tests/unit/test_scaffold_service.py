@@ -84,7 +84,12 @@ def test_scaffold_layer_import_boundaries() -> None:
 
     adapter_imports = _imports(_ROOT / "adapters" / "workspace_files.py")
     adapter_sandbox = {name for name in adapter_imports if name.startswith("sandboxspec.")}
-    assert adapter_sandbox <= {"sandboxspec.domain", "sandboxspec.domain.values"}
+    assert adapter_sandbox <= {
+        "sandboxspec.domain",
+        "sandboxspec.domain.errors",
+        "sandboxspec.domain.errors.ConfigError",
+        "sandboxspec.domain.values",
+    }
     assert not adapter_imports & {
         "sandboxspec.config",
         "sandboxspec.services",

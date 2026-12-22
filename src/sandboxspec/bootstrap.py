@@ -13,6 +13,7 @@ from pathlib import Path
 
 from sandboxspec import config
 from sandboxspec.adapters.archive_store import ArchiveStore
+from sandboxspec.adapters.capability_probe import CapabilityProbe
 from sandboxspec.adapters.catalog_repository import CatalogRepository
 from sandboxspec.adapters.config_files import ConfigFileHasher
 from sandboxspec.adapters.disk_space import FilesystemDiskSpace
@@ -36,8 +37,14 @@ from sandboxspec.services.connect_project import (
     ConnectProjectPorts,
     ConnectProjectService,
 )
+from sandboxspec.services.discover_capabilities import DiscoverCapabilitiesService
 from sandboxspec.services.host_baseline import HostBaselineService
+from sandboxspec.services.manage_user_config import (
+    ManageUserConfigPorts,
+    ManageUserConfigService,
+)
 from sandboxspec.services.ports import (
+    Clock,
     CommandRunner,
     HostBaselineIssue,
     HostPolicyIssueProvider,
@@ -445,6 +452,47 @@ def build_restore_project_service(
 def build_workspace_files() -> WorkspaceFiles:
     """Create the workspace file adapter for project paths and scaffold I/O."""
     return WorkspaceFiles()
+
+
+def build_capability_probe(runner: CommandRunner) -> CapabilityProbe:
+    """Create the allowlisted read-only capability probe adapter."""
+    return CapabilityProbe(runner)
+
+
+def build_discover_capabilities_service(
+    *,
+    runner: CommandRunner,
+    state: StateRepository | None = None,
+    clock: Clock | None = None,
+) -> DiscoverCapabilitiesService:
+    """Build the read-only capability discovery use case."""
+    resolved_clock = clock
+    if resolved_clock is None and state is None:
+        resolved_clock = config.current_settings().clock
+    return DiscoverCapabilitiesService(
+        build_capability_probe(runner),
+        state=state,
+        clock=resolved_clock,
+    )
+
+
+def build_manage_user_config_ports(
+    catalog_root: str | Path | None = None,
+) -> ManageUserConfigPorts:
+    """Build workspace file, catalog and user-config root ports."""
+    settings = config.current_settings()
+    return ManageUserConfigPorts(
+        files=build_workspace_files(),
+        catalog_root=Path(catalog_root) if catalog_root is not None else None,
+        user_config_root=settings.user_config_root(),
+    )
+
+
+def build_manage_user_config_service(
+    catalog_root: str | Path | None = None,
+) -> ManageUserConfigService:
+    """Build the user-config locate/seed use case from explicit or active settings."""
+    return ManageUserConfigService(build_manage_user_config_ports(catalog_root))
 
 
 def build_scaffold_project_service(

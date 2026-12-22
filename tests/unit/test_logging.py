@@ -214,7 +214,7 @@ def test_discover_unavailable_probe_keeps_default_stderr_clean_and_log_is_redact
     messages = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "sandboxspec.commands.discover"
+        if record.name == "sandboxspec.services.discover_capabilities"
     ]
     assert any("sbx version" in message for message in messages)
     assert all(_SAMPLE_VALUE not in message for message in messages)

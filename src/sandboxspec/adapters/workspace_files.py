@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from sandboxspec.domain import values
+from sandboxspec.domain.errors import ConfigError
 
 _MANIFEST_HEADER = (
     "# Project-owned sandbox composition; reviewed catalog layers are\n"
@@ -47,6 +48,10 @@ class WorkspaceFiles:
     def is_directory(self, path: str | Path) -> bool:
         """Return whether a path is an existing directory."""
         return Path(path).is_dir()
+
+    def is_file(self, path: str | Path) -> bool:
+        """Return whether a path is an existing regular file."""
+        return Path(path).is_file()
 
     def is_unsafe_host_workspace_root(self, root: str | Path) -> bool:
         """Return whether a host workspace root mounts filesystem root or home."""
@@ -101,3 +106,17 @@ class WorkspaceFiles:
         """Remove previously created scaffold files in reverse order."""
         for path in reversed(list(paths)):
             Path(path).unlink(missing_ok=True)
+
+    def copy_config_file(self, source: str | Path, target: str | Path) -> None:
+        """Copy a shipped configuration file to a private target path.
+
+        Raises:
+            ConfigError: The shipped source file is missing.
+        """
+        source_path = Path(source)
+        target_path = Path(target)
+        if not source_path.is_file():
+            raise ConfigError(f"shipped catalog file is missing: {source_path}")
+        target_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target_path.write_text(source_path.read_text(encoding="utf-8"), encoding="utf-8")
+        target_path.chmod(0o600)

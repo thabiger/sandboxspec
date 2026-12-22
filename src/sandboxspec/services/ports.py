@@ -52,6 +52,9 @@ class WorkspaceFilesGateway(Protocol):
     def is_directory(self, path: str | Path) -> bool:
         """Return whether a path is an existing directory."""
 
+    def is_file(self, path: str | Path) -> bool:
+        """Return whether a path is an existing regular file."""
+
     def is_unsafe_host_workspace_root(self, root: str | Path) -> bool:
         """Return whether a host workspace root mounts filesystem root or home."""
 
@@ -80,6 +83,13 @@ class WorkspaceFilesGateway(Protocol):
 
     def remove_created(self, paths: Sequence[str | Path]) -> None:
         """Remove previously created scaffold files in reverse order."""
+
+    def copy_config_file(self, source: str | Path, target: str | Path) -> None:
+        """Copy a shipped configuration file to a private target path.
+
+        Raises:
+            ConfigError: The shipped source file is missing.
+        """
 
 
 @runtime_checkable
@@ -185,6 +195,14 @@ class CommandRunner(_CommandRunnerBase, Protocol):
         env: Mapping[str, str] | None = None,
     ) -> int:
         """Run an interactive native approval command and return its exit code."""
+
+
+@runtime_checkable
+class CapabilityProbeGateway(Protocol):
+    """Allowlisted read-only native capability probe port."""
+
+    def run(self, argv: Sequence[str]) -> CommandResultView:
+        """Execute one allowlisted probe argv vector and return its result."""
 
 
 NativeRunner = CommandRunner
