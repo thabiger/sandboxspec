@@ -14,19 +14,30 @@ from sandboxspec.domain.secrets import contains_token_shape
 from sandboxspec.domain.variables import resolve_string
 
 
+def _merge_mappings(
+    base: dict[object, object],
+    override: dict[object, object],
+) -> dict[object, object]:
+    merged = dict(base)
+    for key, value in override.items():
+        if key in merged:
+            merged[key] = merge_json(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def merge_json(base: object, override: object) -> object:
     """Recursively merge JSON objects while arrays and scalars replace."""
     if isinstance(base, dict) and isinstance(override, dict):
-        base_map = cast("dict[object, object]", base)
-        override_map = cast("dict[object, object]", override)
-        merged = dict(base_map)
-        for key, value in override_map.items():
-            if key in merged:
-                merged[key] = merge_json(merged[key], value)
-            else:
-                merged[key] = value
-        return merged
+        return _merge_mappings(
+            cast("dict[object, object]", base),
+            cast("dict[object, object]", override),
+        )
     return override
+
+
+_MismatchItem = tuple[object, object, str] | str
 
 
 def managed_config_matches(desired: object, actual: object) -> list[str]:
@@ -36,41 +47,97 @@ def managed_config_matches(desired: object, actual: object) -> list[str]:
     return mismatches
 
 
+def _mismatch_children(
+    expected: dict[object, object],
+    observed: dict[object, object],
+    path: str,
+) -> list[_MismatchItem]:
+    children: list[_MismatchItem] = []
+    for key, value in expected.items():
+        child_path = f"{path}.{key}"
+        if key in observed:
+            children.append((value, observed[key], child_path))
+        else:
+            children.append(f"{child_path}: missing")
+    return children
+
+
+def _expand_object_mismatch(
+    expected: object,
+    observed: object,
+    path: str,
+    stack: list[_MismatchItem],
+    mismatches: list[str],
+) -> None:
+    if not isinstance(observed, dict):
+        mismatches.append(f"{path}: expected object")
+        return
+    children = _mismatch_children(
+        cast("dict[object, object]", expected),
+        cast("dict[object, object]", observed),
+        path,
+    )
+    stack.extend(reversed(children))
+
+
+def _scalar_mismatch_message(expected: object, observed: object, path: str) -> str | None:
+    if type(expected) is not type(observed) or expected != observed:
+        return f"{path}: expected {expected!r}, observed {observed!r}"
+    return None
+
+
+def _process_mismatch_item(
+    expected: object,
+    observed: object,
+    path: str,
+    stack: list[_MismatchItem],
+    mismatches: list[str],
+) -> None:
+    if isinstance(expected, dict):
+        _expand_object_mismatch(expected, observed, path, stack, mismatches)
+        return
+    if isinstance(expected, list):
+        if expected != observed:
+            mismatches.append(f"{path}: list differs")
+        return
+    message = _scalar_mismatch_message(expected, observed, path)
+    if message is not None:
+        mismatches.append(message)
+
+
 def _collect_mismatches(
     expected: object,
     observed: object,
     path: str,
     mismatches: list[str],
 ) -> None:
-    if isinstance(expected, dict):
-        _collect_object_mismatches(
-            cast("dict[object, object]", expected), observed, path, mismatches
-        )
-        return
-    if isinstance(expected, list):
-        if expected != observed:
-            mismatches.append(f"{path}: list differs")
-        return
-    if type(expected) is not type(observed) or expected != observed:
-        mismatches.append(f"{path}: expected {expected!r}, observed {observed!r}")
+    stack: list[_MismatchItem] = [(expected, observed, path)]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            mismatches.append(item)
+            continue
+        expected_value, observed_value, item_path = item
+        _process_mismatch_item(expected_value, observed_value, item_path, stack, mismatches)
 
 
-def _collect_object_mismatches(
-    expected: dict[object, object],
-    observed: object,
-    path: str,
-    mismatches: list[str],
+def _push_provider_children(
+    stack: list[tuple[object, object, tuple[str, ...]]],
+    node: object,
+    path: tuple[str, ...],
 ) -> None:
-    if not isinstance(observed, dict):
-        mismatches.append(f"{path}: expected object")
-        return
-    observed_map = cast("dict[object, object]", observed)
-    for key, value in expected.items():
-        child_path = f"{path}.{key}"
-        if key not in observed_map:
-            mismatches.append(f"{child_path}: missing")
-        else:
-            _collect_mismatches(value, observed_map[key], child_path, mismatches)
+    if isinstance(node, dict):
+        items = cast("dict[object, object]", node).items()
+        stack.extend((key, value, path) for key, value in reversed(list(items)))
+    elif isinstance(node, list):
+        values = cast("list[object]", node)
+        stack.extend((index, value, path) for index, value in reversed(list(enumerate(values))))
+
+
+def _provider_base_url_match(key: object, value: object, path: tuple[str, ...]) -> str | None:
+    if key == "baseURL" and isinstance(value, str) and path and path[-1] == "settings":
+        return value
+    return None
 
 
 def find_local_provider_base_urls(
@@ -79,31 +146,25 @@ def find_local_provider_base_urls(
 ) -> list[tuple[tuple[str, ...], str]]:
     """Collect ``baseURL`` strings inside provider ``settings`` blocks in order."""
     result: list[tuple[tuple[str, ...], str]] = []
-    _collect_provider_base_urls(node, path, result)
+    stack: list[tuple[object, object, tuple[str, ...]]] = []
+    _push_provider_children(stack, node, path)
+    while stack:
+        key, value, current_path = stack.pop()
+        base_url = _provider_base_url_match(key, value, current_path)
+        if base_url is not None:
+            result.append((current_path, base_url))
+        _push_provider_children(stack, value, (*current_path, str(key)))
     return result
 
 
-def _collect_provider_base_urls(
-    node: object,
-    path: tuple[str, ...],
-    result: list[tuple[tuple[str, ...], str]],
-) -> None:
-    if isinstance(node, dict):
-        _collect_mapping_base_urls(cast("dict[object, object]", node), path, result)
-    elif isinstance(node, list):
-        for index, value in enumerate(cast("list[object]", node)):
-            _collect_provider_base_urls(value, (*path, str(index)), result)
-
-
-def _collect_mapping_base_urls(
-    node: dict[object, object],
-    path: tuple[str, ...],
-    result: list[tuple[tuple[str, ...], str]],
-) -> None:
-    for key, value in node.items():
-        if key == "baseURL" and isinstance(value, str) and path and path[-1] == "settings":
-            result.append((path, value))
-        _collect_provider_base_urls(value, (*path, str(key)), result)
+def _resolve_settings_string(
+    value: str,
+    variables: Mapping[str, str] | None,
+    where: str,
+) -> str:
+    if "${" not in value:
+        return value
+    return resolve_string(value, variables or {}, where)
 
 
 def resolve_settings_strings(
@@ -113,18 +174,16 @@ def resolve_settings_strings(
 ) -> object:
     """Resolve strict ``${NAME}`` placeholders inside nested provider settings."""
     if isinstance(value, str):
-        return value if "${" not in value else resolve_string(value, variables or {}, where)
+        return _resolve_settings_string(value, variables, where)
     if isinstance(value, dict):
-        mapping = cast("dict[object, object]", value)
         return {
             key: resolve_settings_strings(child, variables, f"{where}.{key}")
-            for key, child in mapping.items()
+            for key, child in cast("dict[object, object]", value).items()
         }
     if isinstance(value, list):
-        items = cast("list[object]", value)
         return [
             resolve_settings_strings(child, variables, f"{where}[{index}]")
-            for index, child in enumerate(items)
+            for index, child in enumerate(cast("list[object]", value))
         ]
     return value
 
@@ -181,12 +240,36 @@ def _resolve_provider_settings(
     if not isinstance(providers, dict):
         return
     for provider_name, provider in cast("dict[object, object]", providers).items():
-        if isinstance(provider, dict) and "settings" in provider:
-            provider_map = cast("dict[object, object]", provider)
-            provider_map["settings"] = resolve_settings_strings(
-                provider_map["settings"],
-                variables,
-                f"providers.{provider_name}.settings",
+        if not isinstance(provider, dict) or "settings" not in provider:
+            continue
+        provider_map = cast("dict[object, object]", provider)
+        provider_map["settings"] = resolve_settings_strings(
+            provider_map["settings"],
+            variables,
+            f"providers.{provider_name}.settings",
+        )
+
+
+def _assert_local_model(composed: Mapping[str, object]) -> None:
+    model = composed.get("model")
+    if not isinstance(model, str) or not model.startswith("local/"):
+        raise SecurityBlock(
+            "local-only projects must select a model under the native 'local' provider"
+        )
+
+
+def _assert_local_base_urls(
+    local_base_urls: list[tuple[tuple[str, ...], str]],
+    local_endpoint: str | None,
+) -> None:
+    if not local_base_urls:
+        raise SecurityBlock("local-only project has no native local provider baseURL")
+    for path, value in local_base_urls:
+        if value != local_endpoint:
+            raise SecurityBlock(
+                "local inference endpoint in OpenCode JSON disagrees with project "
+                "inference.local.endpoint: "
+                f"{'.'.join(path)} = {value!r} != {local_endpoint!r}"
             )
 
 
@@ -197,17 +280,5 @@ def _validate_local_only_config(
     local_base_urls = find_local_provider_base_urls(composed)
     if not local_endpoint:
         raise SecurityBlock("local-only project has no project inference.local.endpoint")
-    model = composed.get("model")
-    if not isinstance(model, str) or not model.startswith("local/"):
-        raise SecurityBlock(
-            "local-only projects must select a model under the native 'local' provider"
-        )
-    if not local_base_urls:
-        raise SecurityBlock("local-only project has no native local provider baseURL")
-    for path, value in local_base_urls:
-        if value != local_endpoint:
-            raise SecurityBlock(
-                "local inference endpoint in OpenCode JSON disagrees with project "
-                "inference.local.endpoint: "
-                f"{'.'.join(path)} = {value!r} != {local_endpoint!r}"
-            )
+    _assert_local_model(composed)
+    _assert_local_base_urls(local_base_urls, local_endpoint)

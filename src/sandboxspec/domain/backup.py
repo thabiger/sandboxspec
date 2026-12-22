@@ -128,18 +128,39 @@ class BackupManifestData:
     session_ids: Sequence[str] = ()
 
 
+def _manifest_session_ids(data: BackupManifestData) -> list[str]:
+    if isinstance(data.session_ids, list):
+        return data.session_ids
+    return list(data.session_ids)
+
+
+def _manifest_archive_record(
+    data: BackupManifestData,
+    *,
+    host_mounted: bool,
+) -> dict[str, Any] | None:
+    if host_mounted:
+        return None
+    return {
+        "path": "backup.tar.gz",
+        "sha256": data.archive_sha256,
+        "compressed_bytes": data.archive_bytes,
+        "members": data.archive_members,
+    }
+
+
+def _manifest_sessions_record(ids: list[str]) -> dict[str, Any]:
+    return {
+        "count": len(ids),
+        "ids": ids,
+        "path": "sessions" if ids else None,
+    }
+
+
 def build_backup_manifest(plan: BackupPlan, data: BackupManifestData) -> dict[str, Any]:
     """Build the schema-1 backup manifest with the legacy key order and values."""
     host_mounted = plan.workspace_mount == "host"
-    ids = data.session_ids if isinstance(data.session_ids, list) else list(data.session_ids)
-    archive: dict[str, Any] | None = None
-    if not host_mounted:
-        archive = {
-            "path": "backup.tar.gz",
-            "sha256": data.archive_sha256,
-            "compressed_bytes": data.archive_bytes,
-            "members": data.archive_members,
-        }
+    ids = _manifest_session_ids(data)
     return {
         "schema_version": BACKUP_SCHEMA,
         "backup_id": plan.backup_id,
@@ -154,12 +175,8 @@ def build_backup_manifest(plan: BackupPlan, data: BackupManifestData) -> dict[st
         "git": data.git_state,
         "categories_included": plan.categories,
         "categories_excluded": list(EXCLUDES),
-        "archive": archive,
-        "sessions": {
-            "count": len(ids),
-            "ids": ids,
-            "path": "sessions" if ids else None,
-        },
+        "archive": _manifest_archive_record(data, host_mounted=host_mounted),
+        "sessions": _manifest_sessions_record(ids),
         "complete": True,
         "restore_test_status": "not-run",
         "verified_at": None,
@@ -180,11 +197,19 @@ def validate_manifest_complete(manifest: Mapping[str, Any]) -> None:
         raise BackupError("backup is not marked complete")
 
 
-def validate_host_skipped_manifest(manifest: Mapping[str, Any]) -> None:
-    """Validate the host-skipped manifest archive, category and completion rules."""
+def _validate_host_skipped_archive(manifest: Mapping[str, Any]) -> None:
     if manifest.get("archive") is not None:
         raise BackupError("host-skipped backup manifest must not declare an archive")
+
+
+def _validate_host_skipped_categories(manifest: Mapping[str, Any]) -> None:
     categories = manifest.get("categories_included", [])
     if not isinstance(categories, list) or {"source", "git"} & set(categories):
         raise BackupError("host-skipped backup must not include source or git categories")
+
+
+def validate_host_skipped_manifest(manifest: Mapping[str, Any]) -> None:
+    """Validate the host-skipped manifest archive, category and completion rules."""
+    _validate_host_skipped_archive(manifest)
+    _validate_host_skipped_categories(manifest)
     validate_manifest_complete(manifest)

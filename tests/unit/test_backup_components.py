@@ -1276,6 +1276,26 @@ def test_service_create_validation_failure_cleans_staging(repo_root: Path, tmp_p
     assert f"archive.discard_staging:.{_FIXED_BACKUP_ID}.tmp" in events
 
 
+def test_service_create_export_failure_stops_after_capture_and_cleans_staging(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    events: list[str] = []
+    setup = _mountless_setup(repo_root, tmp_path, events)
+    setup.guest.export_error = AppError("session export failed")
+    with pytest.raises(AppError, match="session export failed"):
+        setup.service.create(setup.project, setup.files, setup.platform, repo_root=repo_root)
+    assert setup.guest.archive_calls
+    assert len(setup.guest.run_calls) == 1
+    assert setup.guest.export_calls
+    assert setup.guest.git_calls == []
+    assert setup.archive.index_entries == []
+    assert list(setup.state.path("backups").iterdir()) == []
+    assert not any(event.startswith("archive.write_manifest") for event in events)
+    assert not any(event.startswith("archive.publish_staging") for event in events)
+    assert not any(event.startswith("state.journal") for event in events)
+    assert events[-1] == f"archive.discard_staging:.{_FIXED_BACKUP_ID}.tmp"
+
+
 def test_service_create_conflict_rejects_existing_final_directory(
     repo_root: Path, tmp_path: Path
 ) -> None:

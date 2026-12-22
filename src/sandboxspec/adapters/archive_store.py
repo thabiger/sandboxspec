@@ -13,7 +13,7 @@ import shutil
 import tarfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sandboxspec.adapters.state_store import BackupIndex, atomic_write_json
 from sandboxspec.domain.backup import (
@@ -26,16 +26,24 @@ from sandboxspec.domain.project import BackupIndexEntry
 from sandboxspec.services.ports import BackupArchiveGateway, StateRepository
 
 
-def _validate_entry_name(name: str) -> None:
-    if name in {".", "./"}:
-        return
-    path = Path(name)
+def _validate_entry_traversal(name: str) -> None:
     if name.startswith(("/", "..")) or "/../" in name or name == "..":
         raise BackupError(f"archive entry escapes the workspace: {name!r}")
+
+
+def _validate_entry_parts(name: str, path: Path) -> None:
     if any(part == ".." for part in path.parts):
         raise BackupError(f"archive entry contains ..: {name!r}")
     if any(part == "" for part in path.parts):
         raise BackupError(f"archive entry has an empty component: {name!r}")
+
+
+def _validate_entry_name(name: str) -> None:
+    if name in {".", "./"}:
+        return
+    path = Path(name)
+    _validate_entry_traversal(name)
+    _validate_entry_parts(name, path)
 
 
 def _validate_link(member: tarfile.TarInfo) -> None:
@@ -46,15 +54,35 @@ def _validate_link(member: tarfile.TarInfo) -> None:
         raise BackupError(f"archive link escapes the workspace: {member.name!r} -> {target!r}")
 
 
-def _validate_member(member: tarfile.TarInfo, seen: set[str]) -> None:
+def _validate_member_name(member: tarfile.TarInfo, seen: set[str]) -> None:
     _validate_entry_name(member.name)
     normalized = str(Path(member.name))
     if normalized in seen:
         raise BackupError(f"archive contains a duplicate path: {member.name!r}")
     seen.add(normalized)
+
+
+def _validate_member_kind(member: tarfile.TarInfo) -> None:
     if member.isdev() or member.isfifo():
         raise BackupError(f"archive contains a special file: {member.name!r}")
+
+
+def _validate_member(member: tarfile.TarInfo, seen: set[str]) -> None:
+    _validate_member_name(member, seen)
+    _validate_member_kind(member)
     _validate_link(member)
+
+
+def _accumulate_uncompressed_size(
+    total: int,
+    member: tarfile.TarInfo,
+    *,
+    max_bytes: int,
+) -> int:
+    updated = total + max(0, member.size)
+    if updated > max_bytes:
+        raise BackupError("archive exceeds the uncompressed size limit")
+    return updated
 
 
 def _archive_members(archive: Path, *, max_bytes: int) -> list[tarfile.TarInfo]:
@@ -65,13 +93,32 @@ def _archive_members(archive: Path, *, max_bytes: int) -> list[tarfile.TarInfo]:
         with tarfile.open(archive, "r:gz") as handle:
             for member in handle:
                 _validate_member(member, seen)
-                total += max(0, member.size)
-                if total > max_bytes:
-                    raise BackupError("archive exceeds the uncompressed size limit")
+                total = _accumulate_uncompressed_size(total, member, max_bytes=max_bytes)
                 members.append(member)
     except tarfile.TarError as exc:
         raise BackupError(f"invalid tar archive: {exc}") from exc
     return members
+
+
+def _read_manifest_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise BackupError(f"backup manifest is invalid JSON: {exc}") from exc
+
+
+def _archive_record(manifest: Mapping[str, Any]) -> Mapping[str, Any]:
+    archive_record = manifest.get("archive")
+    if not isinstance(archive_record, dict):
+        raise BackupError("backup archive metadata is missing")
+    return cast("Mapping[str, Any]", archive_record)
+
+
+def _archive_file(directory: Path, archive_record: Mapping[str, Any]) -> Path:
+    archive = directory / str(archive_record.get("path", "backup.tar.gz"))
+    if not archive.is_file():
+        raise BackupError("backup archive is missing")
+    return archive
 
 
 class ArchiveStore(BackupArchiveGateway):
@@ -132,23 +179,29 @@ class ArchiveStore(BackupArchiveGateway):
         path = Path(backup_dir) / "manifest.json"
         if not path.is_file():
             raise BackupError(f"backup manifest is missing: {path}")
-        try:
-            manifest = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise BackupError(f"backup manifest is invalid JSON: {exc}") from exc
-        return validate_manifest_document(manifest)
+        return validate_manifest_document(_read_manifest_json(path))
 
-    def _guest_archive_path(self, directory: Path, manifest: Mapping[str, Any]) -> Path:
-        archive_record = manifest.get("archive")
-        if not isinstance(archive_record, dict):
-            raise BackupError("backup archive metadata is missing")
-        archive = directory / str(archive_record.get("path", "backup.tar.gz"))
-        if not archive.is_file():
-            raise BackupError("backup archive is missing")
+    def _verify_archive_checksum(self, archive: Path, archive_record: Mapping[str, Any]) -> None:
         expected = archive_record.get("sha256")
         if not isinstance(expected, str) or self.sha256(archive) != expected:
             raise BackupError("backup archive checksum does not match the manifest")
+
+    def _guest_archive_path(self, directory: Path, manifest: Mapping[str, Any]) -> Path:
+        archive_record = _archive_record(manifest)
+        archive = _archive_file(directory, archive_record)
+        self._verify_archive_checksum(archive, archive_record)
         return archive
+
+    def _validate_guest_backup(
+        self,
+        directory: Path,
+        manifest: Mapping[str, Any],
+        *,
+        max_uncompressed_gib: int,
+    ) -> None:
+        archive = self._guest_archive_path(directory, manifest)
+        self.validate_archive(archive, max_uncompressed_gib=max_uncompressed_gib)
+        validate_manifest_complete(manifest)
 
     def validate_backup(
         self, backup_dir: str | Path, *, max_uncompressed_gib: int
@@ -162,9 +215,7 @@ class ArchiveStore(BackupArchiveGateway):
             return manifest
         if workspace_backup != "guest-archive":
             raise BackupError(f"unsupported backup workspace mode: {workspace_backup!r}")
-        archive = self._guest_archive_path(directory, manifest)
-        self.validate_archive(archive, max_uncompressed_gib=max_uncompressed_gib)
-        validate_manifest_complete(manifest)
+        self._validate_guest_backup(directory, manifest, max_uncompressed_gib=max_uncompressed_gib)
         return manifest
 
     def latest_backup_for_project(

@@ -27,7 +27,8 @@ SECRET_LIKE_RE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----)"
 )
 
-_NATIVE_EXPOSURE_FIELDS: tuple[tuple[str, str, str], ...] = (
+_ExposureField = tuple[str, str, str]
+_NATIVE_EXPOSURE_FIELDS: tuple[_ExposureField, ...] = (
     (
         "additionalWorkspaces",
         "S02",
@@ -46,15 +47,31 @@ _NATIVE_EXPOSURE_FIELDS: tuple[tuple[str, str, str], ...] = (
         "credential bindings merge global credential injection approvals",
     ),
 )
-_SECRET_EXPOSURE_FIELDS: tuple[tuple[str, str, str], ...] = (
+_SECRET_EXPOSURE_FIELDS: tuple[_ExposureField, ...] = (
     ("value", "S06", "literal secret values are exposed in managed files"),
     ("command", "S07", "host command secret sources execute on the host"),
 )
-_REGISTRY_EXPOSURE_FIELDS: tuple[tuple[str, str, str], ...] = (
+_REGISTRY_EXPOSURE_FIELDS: tuple[_ExposureField, ...] = (
     ("value", "S06", "literal registry credentials are exposed in managed files"),
     ("command", "S07", "host command registry credential sources execute on the host"),
 )
 _OptionPredicate = Callable[[Mapping[str, Any], str], bool]
+
+
+def _exposure_findings(
+    values: Mapping[str, Any],
+    fields: Sequence[_ExposureField],
+    *,
+    prefix: str,
+    reference: str,
+) -> list[GuardrailFinding]:
+    findings: list[GuardrailFinding] = []
+    for field, code, message in fields:
+        if field not in values:
+            continue
+        path = f"{prefix}.{field}" if prefix else field
+        findings.append(GuardrailFinding(code, path, message, reference))
+    return findings
 
 
 def _option_flag_enabled(values: Mapping[str, Any], key: str) -> bool:
@@ -182,13 +199,17 @@ def _validate_port_entry(entry: dict[str, Any], index: int) -> object:
     return host_ip
 
 
+def _is_non_loopback_port_host_ip(host_ip: object) -> bool:
+    return host_ip is not None and (not isinstance(host_ip, str) or host_ip not in LOOPBACK_HOSTS)
+
+
 def _collect_port_findings(ports: object, reference: str, findings: list[GuardrailFinding]) -> None:
     entries = _as_list(ports, "ports")
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise SecurityBlock(f"ports[{index}] must be a mapping")
         host_ip = _validate_port_entry(cast("dict[str, Any]", entry), index)
-        if host_ip is not None and (not isinstance(host_ip, str) or host_ip not in LOOPBACK_HOSTS):
+        if _is_non_loopback_port_host_ip(host_ip):
             findings.append(
                 GuardrailFinding(
                     "S05",
@@ -205,11 +226,14 @@ def _collect_secret_entry(
     reference: str,
     findings: list[GuardrailFinding],
 ) -> None:
-    for field, code, message in _SECRET_EXPOSURE_FIELDS:
-        if field in entry:
-            findings.append(
-                GuardrailFinding(code, f"secrets.{service}.{field}", message, reference)
-            )
+    findings.extend(
+        _exposure_findings(
+            entry,
+            _SECRET_EXPOSURE_FIELDS,
+            prefix=f"secrets.{service}",
+            reference=reference,
+        )
+    )
     if not any(field in entry for field in ("ref", "value", "command")):
         raise SecurityBlock(f"secrets.{service} must use a native vault ref")
     ref = entry.get("ref")
@@ -270,17 +294,6 @@ def _registry_candidates(name: str, entry: dict[str, Any]) -> list[tuple[str, di
     return candidates
 
 
-def _collect_registry_block_findings(
-    where: str,
-    block: dict[str, Any],
-    reference: str,
-    findings: list[GuardrailFinding],
-) -> None:
-    for field, code, message in _REGISTRY_EXPOSURE_FIELDS:
-        if field in block:
-            findings.append(GuardrailFinding(code, f"{where}.{field}", message, reference))
-
-
 def _collect_registry_findings(
     registries_value: object, reference: str, findings: list[GuardrailFinding]
 ) -> None:
@@ -289,28 +302,42 @@ def _collect_registry_findings(
         if not isinstance(entry, dict):
             raise SecurityBlock(f"registries.{name} must be a mapping")
         for where, block in _registry_candidates(name, cast("dict[str, Any]", entry)):
-            _collect_registry_block_findings(where, block, reference, findings)
+            findings.extend(
+                _exposure_findings(
+                    block,
+                    _REGISTRY_EXPOSURE_FIELDS,
+                    prefix=where,
+                    reference=reference,
+                )
+            )
+
+
+def _validate_host_workspace_clone(options: Mapping[str, Any], reference: str) -> None:
+    clone = options.get("clone", False)
+    if not isinstance(clone, bool):
+        raise SecurityBlock(f"{reference}: workspace.clone must be a boolean")
+    if clone:
+        raise SecurityBlock(
+            f"{reference}: workspace clone mode is not a host mount; omit clone under mount: host"
+        )
+
+
+def _host_workspace_options(value: object, reference: str) -> object:
+    if not isinstance(value, dict):
+        return value
+    options = cast("dict[str, Any]", value)
+    allowed = {"path", "clone"}
+    unknown = sorted(set(options) - allowed)
+    if unknown:
+        raise SecurityBlock(
+            f"{reference}: unsupported workspace fields under host contract: {', '.join(unknown)}"
+        )
+    _validate_host_workspace_clone(options, reference)
+    return options.get("path")
 
 
 def _host_workspace_path(value: object, reference: str) -> str:
-    if isinstance(value, dict):
-        options = cast("dict[str, Any]", value)
-        allowed = {"path", "clone"}
-        unknown = sorted(set(options) - allowed)
-        if unknown:
-            raise SecurityBlock(
-                f"{reference}: unsupported workspace fields under host contract: "
-                f"{', '.join(unknown)}"
-            )
-        clone = options.get("clone", False)
-        if not isinstance(clone, bool):
-            raise SecurityBlock(f"{reference}: workspace.clone must be a boolean")
-        if clone:
-            raise SecurityBlock(
-                f"{reference}: workspace clone mode is not a host mount; "
-                "omit clone under mount: host"
-            )
-        value = options.get("path")
+    value = _host_workspace_options(value, reference)
     if not isinstance(value, str) or not value:
         raise SecurityBlock(f"{reference}: workspace must declare a path string or object")
     if "${{" in value:
@@ -432,9 +459,9 @@ def validate_native_environment(
         env_path=env_path,
         findings=findings,
     )
-    for field, code, message in _NATIVE_EXPOSURE_FIELDS:
-        if field in data:
-            findings.append(GuardrailFinding(code, field, message, reference))
+    findings.extend(
+        _exposure_findings(data, _NATIVE_EXPOSURE_FIELDS, prefix="", reference=reference)
+    )
     _collect_env_findings(data.get("env"), reference, findings)
     _collect_port_findings(data.get("ports"), reference, findings)
     _collect_secrets_findings(data.get("secrets"), reference, findings)
@@ -497,14 +524,22 @@ def composition_hashes(files: Sequence[NativeEnvFile]) -> dict[str, str]:
     return {env.reference: env.sha256 for env in files}
 
 
+def _bracketed_host(left: str) -> str:
+    return left[1 : left.find("]")] if "]" in left else left
+
+
+def _port_host_ip_from_text(port: str) -> str:
+    left = port.split("->", 1)[0]
+    if left.startswith("["):
+        return _bracketed_host(left)
+    return left.rsplit(":", 1)[0] if ":" in left else left
+
+
 def _port_host_ip(sandbox: str, port: object) -> object:
     if isinstance(port, dict):
         return port.get("host_ip") or port.get("hostIP")
     if isinstance(port, str):
-        left = port.split("->", 1)[0]
-        if left.startswith("["):
-            return left[1 : left.find("]")] if "]" in left else left
-        return left.rsplit(":", 1)[0] if ":" in left else left
+        return _port_host_ip_from_text(port)
     raise SecurityBlock(f"sandbox {sandbox} has an unrecognized port record: {port!r}")
 
 

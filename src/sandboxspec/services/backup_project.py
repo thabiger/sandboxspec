@@ -9,7 +9,7 @@ journal records.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -63,6 +63,17 @@ class BackupProjectPorts:
     state: StateRepository
     resolver: CatalogReferenceResolver | None = None
     hasher: FileHasher | None = None
+
+
+@dataclass(frozen=True)
+class _BackupCapture:
+    """Captured archive, session and Git values used to build one manifest."""
+
+    archive_sha256: str | None
+    archive_bytes: int | None
+    archive_members: int | None
+    session_ids: list[str]
+    git_state: dict[str, Any] | None
 
 
 class BackupProjectService:
@@ -147,6 +158,40 @@ class BackupProjectService:
             project.name, project.workspace.directory, session_dir
         )
 
+    def _git_state(
+        self,
+        project: ProjectSpec,
+        *,
+        host_mounted: bool,
+    ) -> dict[str, Any] | None:
+        if host_mounted:
+            return None
+        return self._ports.guest.git_state(project.name, project.workspace.directory)
+
+    def _capture(
+        self,
+        project: ProjectSpec,
+        staging: Path,
+        backup_id: str,
+        platform: PlatformSpec,
+        *,
+        host_mounted: bool,
+    ) -> _BackupCapture:
+        archive_sha256, archive_bytes, archive_members = self._archive_workspace(
+            project,
+            staging,
+            backup_id,
+            platform,
+            host_mounted=host_mounted,
+        )
+        return _BackupCapture(
+            archive_sha256=archive_sha256,
+            archive_bytes=archive_bytes,
+            archive_members=archive_members,
+            session_ids=self._export_sessions(project, staging),
+            git_state=self._git_state(project, host_mounted=host_mounted),
+        )
+
     @staticmethod
     def _project_file(
         project: ProjectSpec,
@@ -190,6 +235,25 @@ class BackupProjectService:
         if self._ports.archive.path_exists(final_dir) or self._ports.archive.path_exists(staging):
             raise ConflictError(f"backup staging/final directory already exists: {backup_id}")
         self._ports.archive.create_staging(staging)
+
+    def _manifest_from_capture(
+        self,
+        plan: BackupPlan,
+        capture: _BackupCapture,
+        configuration_hashes: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        return build_backup_manifest(
+            plan,
+            BackupManifestData(
+                created_at=self._ports.state.now(),
+                configuration_hashes=configuration_hashes,
+                git_state=capture.git_state,
+                archive_sha256=capture.archive_sha256,
+                archive_bytes=capture.archive_bytes,
+                archive_members=capture.archive_members,
+                session_ids=capture.session_ids,
+            ),
+        )
 
     def _publish_backup(
         self,
@@ -242,18 +306,12 @@ class BackupProjectService:
         staging = self._ports.state.path("backups", f".{backup_id}.tmp")
         self._prepare_staging(backup_id, final_dir, staging)
         try:
-            archive_sha256, archive_bytes, archive_members = self._archive_workspace(
+            capture = self._capture(
                 project,
                 staging,
                 backup_id,
                 platform,
                 host_mounted=host_mounted,
-            )
-            session_ids = self._export_sessions(project, staging)
-            git_state = (
-                None
-                if host_mounted
-                else self._ports.guest.git_state(project.name, project.workspace.directory)
             )
             project_file = self._project_file(
                 project, repo_root=repo_root, project_root=project_root
@@ -264,25 +322,14 @@ class BackupProjectService:
                 project_file,
                 project_root=project_root,
             )
-            manifest = build_backup_manifest(
-                plan,
-                BackupManifestData(
-                    created_at=self._ports.state.now(),
-                    configuration_hashes=configuration_hashes,
-                    git_state=git_state,
-                    archive_sha256=archive_sha256,
-                    archive_bytes=archive_bytes,
-                    archive_members=archive_members,
-                    session_ids=session_ids,
-                ),
-            )
+            manifest = self._manifest_from_capture(plan, capture, configuration_hashes)
             self._publish_backup(project, backup_id, staging, final_dir, manifest)
             return BackupResult(
                 backup_id=backup_id,
                 directory=final_dir,
                 manifest=manifest,
-                archive_sha256=archive_sha256,
-                session_ids=session_ids,
+                archive_sha256=capture.archive_sha256,
+                session_ids=capture.session_ids,
             )
         except Exception as exc:
             logger.info(
