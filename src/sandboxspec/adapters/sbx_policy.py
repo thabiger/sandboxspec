@@ -17,6 +17,7 @@ from sandboxspec.domain.network import (
     PolicyOperation,
     RuleDecision,
 )
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.services.ports import CommandRunner
 
@@ -142,7 +143,10 @@ class SbxPolicyGateway:
 
     def check(self, sandbox: str, target: str, *, protocol: str = "tcp") -> PolicyCheck:
         """Evaluate a network target with native policy check."""
-        result = self._runner.run(_check_argv(sandbox, target, protocol), check=False)
+        result = self._runner.run(
+            _check_argv(sandbox, target, protocol),
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
+        )
         if not result.stdout.strip():
             raise CapabilityError(f"policy check failed for {target}: {redact_text(result.stderr)}")
         return _build_policy_check(_parse_check_payload(result.stdout, target), target)

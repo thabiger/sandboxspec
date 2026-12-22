@@ -14,6 +14,7 @@ from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.environment import SandboxInfo, assert_project_identity
 from sandboxspec.domain.errors import ConflictError
 from sandboxspec.domain.guardrails import GuardrailFinding
+from sandboxspec.domain.operations import ManagedServiceSelection
 from sandboxspec.services.ports import (
     GuestGateway,
     NativeEnvironmentGateway,
@@ -136,12 +137,23 @@ class ConnectProjectService:
         context: ProjectContext,
         inspection: ConnectInspection,
         *,
-        managed_service: bool,
+        managed_service: ManagedServiceSelection,
     ) -> ConnectPlan:
         """Validate host assertions and resolve the project connection strategy.
 
         Desktop SSH inspection is a separate ``desktop_issues`` call so the
         command can print the strategy line before invoking ``ssh -G``.
+
+        Args:
+            context: Loaded project context.
+            inspection: Existing sandbox identity inspection.
+            managed_service: Explicit selection or project default strategy.
+
+        Returns:
+            Connection plan with optional managed service commands.
+
+        Raises:
+            SecurityBlock: Platform host assertions failed.
         """
         metadata = self._ports.settings.load_metadata(
             settings_domain.platform_keys(context.platform)
@@ -151,7 +163,10 @@ class ConnectProjectService:
         )
         name = context.project.name
         workspace = context.project.workspace
-        if managed_service or context.project.opencode.connection == "managed-server":
+        if (
+            managed_service is ManagedServiceSelection.SELECTED
+            or context.project.opencode.connection == "managed-server"
+        ):
             guest_port = context.platform.connection.guest_port
             host_port = (
                 context.project.opencode.host_port or context.platform.connection.host_port_range[0]
@@ -189,7 +204,18 @@ class ConnectProjectService:
         return ssh_config_issues(snapshot)
 
     def apply_managed(self, context: ProjectContext, plan: ConnectPlan) -> str:
-        """Configure and start the managed guest service and return its status text."""
+        """Configure and start the managed guest service and return its status text.
+
+        Args:
+            context: Loaded project context.
+            plan: Connection plan produced by :meth:`plan`.
+
+        Returns:
+            Trimmed native service status output.
+
+        Raises:
+            ConflictError: The plan has no managed service or native setup fails.
+        """
         managed = plan.require_managed()
         status = self._ports.guest.configure_opencode_service(
             context.project.name, str(managed.guest_port)

@@ -30,11 +30,14 @@ from sandboxspec.domain.errors import (
     RuntimeFailure,
     SecurityBlock,
 )
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.entrypoints import presentation
 from sandboxspec.services import ports
 from sandboxspec.services.guest_bootstrap import GuestBootstrapService
 from tests.fake_runner import FakeRunner, result
+
+_RETURN_OPTIONS = {"options": CommandOptions(failure_mode=CommandFailureMode.RETURN)}
 
 _ROOT = Path(__file__).resolve().parents[2] / "src" / "sandboxspec"
 _GUEST_TMP = PurePosixPath("/").joinpath("tmp")
@@ -655,7 +658,7 @@ def test_adapter_run_argv_and_nonzero_result() -> None:
         "echo",
         "hi",
     ]
-    assert captured == [(expected_argv, {"check": False})]
+    assert captured == [(expected_argv, _RETURN_OPTIONS)]
     assert outcome == template_domain.GuestCommandResult(
         argv=tuple(expected_argv), returncode=7, stdout="out\n", stderr="err\n"
     )
@@ -810,7 +813,7 @@ def test_adapter_deploy_config_without_existing_config(tmp_path: Path) -> None:
         ["sbx", "exec", "--no-progress", "demo-api", "--", "cat", _GUEST_PATH],
     ]
     assert calls[3][1] == {}
-    assert all(kwargs == {"check": False} for idx, (_argv, kwargs) in enumerate(calls) if idx != 3)
+    assert all(kwargs == _RETURN_OPTIONS for idx, (_argv, kwargs) in enumerate(calls) if idx != 3)
     assert outcome.stdout == '{"deployed": true}'
     assert not (tmp_path / "opencode-merged.json").exists()
 
@@ -963,7 +966,7 @@ def test_adapter_read_opencode_config_and_list_sessions() -> None:
     read = gateway.read_opencode_config("demo-api")
     assert captured[0] == (
         ["sbx", "exec", "--no-progress", "demo-api", "--", "cat", _GUEST_PATH],
-        {"check": False},
+        _RETURN_OPTIONS,
     )
     assert read.stdout == '{"ok": true}'
     sessions = gateway.list_sessions("demo-api", "/home/agent/workspace/demo-api")
@@ -1107,7 +1110,7 @@ def test_adapter_import_sessions_order_ignored_failures_and_copy_error(
         import_b,
         rm_b,
     ]
-    assert all(kwargs == {"check": False} for _argv, kwargs in captured)
+    assert all(kwargs == _RETURN_OPTIONS for _argv, kwargs in captured)
     failing_calls: list[list[str]] = []
 
     def failing(argv: list[str], _kwargs: dict[str, object]):
@@ -1147,7 +1150,7 @@ def test_adapter_archive_workspace_argv_excludes_and_error() -> None:
                 "--exclude=*.key",
                 ".",
             ],
-            {"check": False},
+            _RETURN_OPTIONS,
         )
     ]
     bad_runner = FakeRunner(
@@ -1184,7 +1187,7 @@ def test_adapter_extract_archive_order_ignored_failures_and_transfer_error(
         ),
         template_domain.guest_argv("demo-api", ["rm", "-f", _guest_tmp("restore.tar.gz")]),
     ]
-    assert all(kwargs == {"check": False} for _argv, kwargs in captured)
+    assert all(kwargs == _RETURN_OPTIONS for _argv, kwargs in captured)
     failing_calls: list[list[str]] = []
 
     def failing(argv: list[str], _kwargs: dict[str, object]):
@@ -1217,7 +1220,7 @@ def test_adapter_git_state_exact_argv_order_and_flags() -> None:
         [*prefix, "rev-parse", "HEAD"],
         [*prefix, "status", "--porcelain"],
     ]
-    assert all(kwargs == {"check": False} for _argv, kwargs in captured)
+    assert all(kwargs == _RETURN_OPTIONS for _argv, kwargs in captured)
 
 
 def test_adapter_configure_opencode_service_argv_order_and_status() -> None:
@@ -1243,7 +1246,7 @@ def test_adapter_configure_opencode_service_argv_order_and_status() -> None:
     assert [argv for argv, _kwargs in service_calls] == [
         template_domain.guest_argv("demo-api", command) for command in commands
     ]
-    assert all(kwargs == {"check": False} for _argv, kwargs in service_calls)
+    assert all(kwargs == _RETURN_OPTIONS for _argv, kwargs in service_calls)
     assert status.stdout == "running\n"
 
 

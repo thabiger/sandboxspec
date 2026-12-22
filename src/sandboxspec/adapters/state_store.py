@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import cast
 
 from sandboxspec.domain.errors import ConfigError, RuntimeFailure
+from sandboxspec.domain.operations import LockWaitMode
 from sandboxspec.domain.project import (
     BACKUP_ID_RE,
     RECEIPT_SCHEMA,
@@ -278,13 +279,34 @@ class StateStore:
             os.fsync(handle.fileno())
 
     @contextlib.contextmanager
-    def lock(self, name: str, *, blocking: bool = True) -> Generator[None, None, None]:
-        """Hold an exclusive advisory lock for a named operation."""
+    def lock(
+        self,
+        name: str,
+        *,
+        wait_mode: LockWaitMode = LockWaitMode.BLOCKING,
+    ) -> Generator[None, None, None]:
+        """Hold an exclusive advisory lock for a named operation.
+
+        Args:
+            name: Validated lowercase lock name.
+            wait_mode: Block until available or fail immediately when held.
+
+        Yields:
+            ``None`` while the exclusive lock is held.
+
+        Raises:
+            ConfigError: The lock name is invalid.
+            RuntimeFailure: A nonblocking lock is already held.
+        """
         if not _LOCK_NAME_RE.fullmatch(name):
             raise ConfigError(f"invalid lock name: {name!r}")
         path = self.path("locks", f"{name}.lock")
         with path.open("a+", encoding="utf-8") as handle:
-            flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+            flags = (
+                fcntl.LOCK_EX
+                if wait_mode is LockWaitMode.BLOCKING
+                else fcntl.LOCK_EX | fcntl.LOCK_NB
+            )
             try:
                 fcntl.flock(handle.fileno(), flags)
             except BlockingIOError as exc:

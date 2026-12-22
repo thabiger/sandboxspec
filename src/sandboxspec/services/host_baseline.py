@@ -14,6 +14,7 @@ from pathlib import Path
 
 from sandboxspec.domain import plan as plan_model
 from sandboxspec.domain.catalog import PlatformSpec
+from sandboxspec.domain.operations import Confirmation
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.settings import (
     ApplyResult,
@@ -72,11 +73,22 @@ class HostBaselineApplyResult:
         return not self.post_issues
 
 
+@dataclass(frozen=True)
+class HostBaselinePorts:
+    """Platform catalog, settings, state and issue-provider ports for host baseline."""
+
+    catalog: HostPlatformCatalog
+    settings_gateway: NativeSettingsGateway
+    state: StateRepository
+    security_issues: SettingAssertionProvider
+    policy_issues: HostPolicyIssueProvider
+
+
 def apply_settings_with_gateway(
     gateway: NativeSettingsGateway,
     changes: Sequence[SettingChange],
     *,
-    confirmed: bool,
+    confirmation: Confirmation,
     extra_keys: Sequence[str] = (),
 ) -> ApplyResult:
     """Apply reviewed changes through a settings gateway and verify convergence.
@@ -89,7 +101,7 @@ def apply_settings_with_gateway(
     Args:
         gateway: Native settings metadata and command gateway.
         changes: Reviewed setting changes produced by :func:`plan_settings`.
-        confirmed: Caller approved the exact reviewed plan.
+        confirmation: Whether the caller approved the exact reviewed plan.
         extra_keys: Declared hidden setting keys to query per key.
 
     Returns:
@@ -98,8 +110,11 @@ def apply_settings_with_gateway(
     Raises:
         SecurityBlock: Confirmation is missing or an env override blocks apply.
         ConflictError: The plan is stale or an effective value does not converge.
+
+    Side effects:
+        Executes reviewed native setting commands and queries native metadata.
     """
-    actionable = actionable_changes(changes, confirmed=confirmed)
+    actionable = actionable_changes(changes, confirmation=confirmation)
     logger.info("applying host setting changes: actionable=%d", len(actionable))
 
     before = gateway.load_metadata(extra_keys)
@@ -124,25 +139,13 @@ def apply_settings_with_gateway(
 class HostBaselineService:
     """Plan, check and apply the host-global Docker Sandboxes baseline."""
 
-    def __init__(
-        self,
-        *,
-        catalog: HostPlatformCatalog,
-        settings_gateway: NativeSettingsGateway,
-        state: StateRepository,
-        security_issues: SettingAssertionProvider,
-        policy_issues: HostPolicyIssueProvider,
-    ) -> None:
+    def __init__(self, ports: HostBaselinePorts) -> None:
         """Bind the use case to platform, settings, state and issue ports."""
-        self._catalog = catalog
-        self._settings = settings_gateway
-        self._state = state
-        self._security_issues = security_issues
-        self._policy_issues = policy_issues
+        self._ports = ports
 
     def _collect(self) -> tuple[PlatformSpec, dict[str, SettingMeta]]:
-        platform_spec = self._catalog.platform()
-        metadata = self._settings.load_metadata(platform_keys(platform_spec))
+        platform_spec = self._ports.catalog.platform()
+        metadata = self._ports.settings_gateway.load_metadata(platform_keys(platform_spec))
         return platform_spec, metadata
 
     def _issues(
@@ -150,8 +153,8 @@ class HostBaselineService:
         platform_spec: PlatformSpec,
         metadata: dict[str, SettingMeta],
     ) -> list[HostBaselineIssue]:
-        issues: list[HostBaselineIssue] = list(self._security_issues(platform_spec, metadata))
-        issues.extend(self._policy_issues())
+        issues: list[HostBaselineIssue] = list(self._ports.security_issues(platform_spec, metadata))
+        issues.extend(self._ports.policy_issues())
         return issues
 
     def plan(self) -> HostBaselinePlan:
@@ -163,8 +166,8 @@ class HostBaselineService:
             platform_spec.sbx.settings.unset,
         )
         issues = self._issues(platform_spec, metadata)
-        platform_path = self._catalog.platform_config_path()
-        platform_sha256 = self._catalog.file_sha256(platform_path)
+        platform_path = self._ports.catalog.platform_config_path()
+        platform_sha256 = self._ports.catalog.file_sha256(platform_path)
         setting_plan = format_setting_plan(changes)
         lines = [
             f"Configuration: {platform_path} sha256={platform_sha256}",
@@ -215,25 +218,31 @@ class HostBaselineService:
             Applied/skipped changes, post-assertion issues, restart state and
             the written evidence path.
 
+        Raises:
+            SecurityBlock: A confirmation or environment override blocks apply.
+            ConflictError: The reviewed plan is stale or does not converge.
+
         Side effects:
             Executes reviewed native settings commands, holds the state lock,
             writes evidence JSON and appends a ``platform.apply`` journal event.
         """
         changes = list(approved.changes)
         extra_keys = platform_keys(approved.platform)
-        with self._state.lock("host-settings"):
+        with self._ports.state.lock("host-settings"):
             result = apply_settings_with_gateway(
-                self._settings,
+                self._ports.settings_gateway,
                 changes,
-                confirmed=True,
+                confirmation=Confirmation.CONFIRMED,
                 extra_keys=extra_keys,
             )
         post_issues = self._issues(approved.platform, result.post_metadata)
-        timestamp = self._state.now()
+        timestamp = self._ports.state.now()
         evidence = {
             "schema_version": 1,
             "at": timestamp,
-            "platform_file_sha256": self._catalog.file_sha256(self._catalog.platform_config_path()),
+            "platform_file_sha256": self._ports.catalog.file_sha256(
+                self._ports.catalog.platform_config_path()
+            ),
             "plan_digest": approved.plan.digest,
             "applied": [
                 {
@@ -250,10 +259,10 @@ class HostBaselineService:
                 {"code": issue.code, "message": issue.message} for issue in post_issues
             ],
         }
-        path = self._state.write_evidence(
+        path = self._ports.state.write_evidence(
             f"platform-apply-{timestamp.replace(':', '')}.json", evidence
         )
-        self._state.journal(
+        self._ports.state.journal(
             "platform.apply", {"evidence": str(path), "applied": len(result.applied)}
         )
         return HostBaselineApplyResult(

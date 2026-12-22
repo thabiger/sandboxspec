@@ -27,6 +27,7 @@ from sandboxspec.domain.opencode import (
     validate_config_reference,
 )
 from sandboxspec.services import ports
+from sandboxspec.services.ports import OpenCodeCompositionRequest
 from tests.fake_runner import FakeRunner, result
 from tests.support import repository
 
@@ -333,9 +334,13 @@ def test_opencode_store_port_protocol_and_missing_catalog_error(tmp_path: Path) 
     assert isinstance(resolver, ports.CatalogReferenceResolver)
     assert isinstance(store, ports.OpenCodeStore)
     assert isinstance(OpenCodeStore(), ports.OpenCodeStore)
-    assert store.compose_config(["base.json"], inference_mode="hosted") == {"model": "local/llama"}
+    assert store.compose_config(
+        OpenCodeCompositionRequest(files=["base.json"], inference_mode="hosted")
+    ) == {"model": "local/llama"}
     with pytest.raises(CapabilityError) as exc:
-        OpenCodeStore().compose_config(["base.json"], inference_mode="hosted")
+        OpenCodeStore().compose_config(
+            OpenCodeCompositionRequest(files=["base.json"], inference_mode="hosted")
+        )
     assert str(exc.value) == "OpenCode composition requires a catalog resolver"
 
 
@@ -514,9 +519,11 @@ def test_opencode_store_resolver_arguments_merge_order_and_port_parity(tmp_path:
     assert isinstance(resolver, ports.CatalogReferenceResolver)
     project_root = tmp_path / "project"
     composed = store.compose_config(
-        ("first.json", "second.json"),
-        inference_mode="hosted",
-        project_root=project_root,
+        OpenCodeCompositionRequest(
+            files=("first.json", "second.json"),
+            inference_mode="hosted",
+            project_root=project_root,
+        )
     )
     expected_call = {
         "project_root": project_root,
@@ -544,13 +551,19 @@ def test_opencode_store_scans_raw_before_suffix_and_parse(tmp_path: Path) -> Non
         },
     )
     with pytest.raises(SecurityBlock) as exc:
-        store.compose_config(("bad.json",), inference_mode="hosted")
+        store.compose_config(
+            OpenCodeCompositionRequest(files=("bad.json",), inference_mode="hosted")
+        )
     assert str(exc.value) == ("credential-shaped value in native OpenCode config: bad.json")
     with pytest.raises(SecurityBlock) as exc:
-        store.compose_config(("secret.jsonc",), inference_mode="hosted")
+        store.compose_config(
+            OpenCodeCompositionRequest(files=("secret.jsonc",), inference_mode="hosted")
+        )
     assert str(exc.value) == ("credential-shaped value in native OpenCode config: secret.jsonc")
     with pytest.raises(SecurityBlock) as exc:
-        store.compose_config(("config.jsonc",), inference_mode="hosted")
+        store.compose_config(
+            OpenCodeCompositionRequest(files=("config.jsonc",), inference_mode="hosted")
+        )
     assert str(exc.value) == (
         "JSONC is not enabled in this release without a native parser: config.jsonc"
     )
@@ -564,11 +577,13 @@ def test_opencode_store_private_key_allowed_and_token_secret_message(tmp_path: P
             "secret.json": json.dumps({"apiKey": _SAMPLE_VALUE}),
         },
     )
-    assert store.compose_config(("private.json",), inference_mode="hosted") == {
-        "note": _PRIVATE_KEY
-    }
+    assert store.compose_config(
+        OpenCodeCompositionRequest(files=("private.json",), inference_mode="hosted")
+    ) == {"note": _PRIVATE_KEY}
     with pytest.raises(SecurityBlock) as exc:
-        store.compose_config(("secret.json",), inference_mode="hosted")
+        store.compose_config(
+            OpenCodeCompositionRequest(files=("secret.json",), inference_mode="hosted")
+        )
     assert str(exc.value) == ("credential-shaped value in native OpenCode config: secret.json")
 
 
@@ -586,14 +601,18 @@ def test_opencode_store_preserves_strict_json_errors(
 ) -> None:
     store, _ = _store_with(tmp_path, {"invalid.json": content})
     with pytest.raises(ConfigError) as exc:
-        store.compose_config(("invalid.json",), inference_mode="hosted")
+        store.compose_config(
+            OpenCodeCompositionRequest(files=("invalid.json",), inference_mode="hosted")
+        )
     assert str(exc.value) == message
 
 
 def test_opencode_store_rejects_invalid_json_with_config_files_message(tmp_path: Path) -> None:
     store, _ = _store_with(tmp_path, {"broken.json": "{broken"})
     with pytest.raises(ConfigError) as exc:
-        store.compose_config(("broken.json",), inference_mode="hosted")
+        store.compose_config(
+            OpenCodeCompositionRequest(files=("broken.json",), inference_mode="hosted")
+        )
     assert str(exc.value).startswith(f"invalid JSON in {tmp_path / 'broken.json'}:")
 
 
@@ -601,7 +620,9 @@ def test_opencode_store_rejects_invalid_json_with_config_files_message(tmp_path:
 def test_opencode_store_rejects_non_object_documents(tmp_path: Path, content: str) -> None:
     store, _ = _store_with(tmp_path, {"document.json": content})
     with pytest.raises(SecurityBlock) as exc:
-        store.compose_config(("document.json",), inference_mode="hosted")
+        store.compose_config(
+            OpenCodeCompositionRequest(files=("document.json",), inference_mode="hosted")
+        )
     assert str(exc.value) == "OpenCode config must be a JSON object: document.json"
 
 
@@ -618,9 +639,11 @@ def test_opencode_store_resolves_provider_settings_variables(tmp_path: Path) -> 
     }
     store, _ = _store_with(tmp_path, {"provider.json": json.dumps(document)})
     composed = store.compose_config(
-        ("provider.json",),
-        inference_mode="hosted",
-        variables={"OLLAMA_HOST": "192.0.2.5", "TOKEN": "local-token"},
+        OpenCodeCompositionRequest(
+            files=("provider.json",),
+            inference_mode="hosted",
+            variables={"OLLAMA_HOST": "192.0.2.5", "TOKEN": "local-token"},
+        )
     )
     assert composed["providers"]["external"]["settings"] == {
         "baseURL": "http://192.0.2.5:11434/v1",
@@ -650,10 +673,12 @@ def test_write_composed_config_propagates_errors(tmp_path: Path) -> None:
 def test_catalog_fixture_composed_hash_and_bytes_parity(repo_root: Path, tmp_path: Path) -> None:
     files = ["config/opencode/base.json", "config/opencode/local.json"]
     composed = OpenCodeStore(repository(repo_root)).compose_config(
-        files,
-        local_endpoint=_ENDPOINT,
-        inference_mode="local-only",
-        variables={variables.LOCAL_ENDPOINT_VAR: _ENDPOINT},
+        OpenCodeCompositionRequest(
+            files=files,
+            local_endpoint=_ENDPOINT,
+            inference_mode="local-only",
+            variables={variables.LOCAL_ENDPOINT_VAR: _ENDPOINT},
+        )
     )
     canonical = json.dumps(composed, indent=2, sort_keys=True)
     assert hashlib.sha256(canonical.encode("utf-8")).hexdigest() == (
@@ -670,20 +695,19 @@ def test_catalog_fixture_composed_hash_and_bytes_parity(repo_root: Path, tmp_pat
 
 def test_store_and_adapter_signatures() -> None:
     signature = inspect.signature(OpenCodeStore.compose_config)
-    assert list(signature.parameters) == [
-        "self",
+    assert list(signature.parameters) == ["self", "request"]
+    request_signature = inspect.signature(OpenCodeCompositionRequest)
+    assert list(request_signature.parameters) == [
         "files",
-        "local_endpoint",
         "inference_mode",
+        "local_endpoint",
         "project_root",
         "variables",
     ]
-    for name in ("local_endpoint", "inference_mode", "project_root", "variables"):
-        assert signature.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
-    assert signature.parameters["local_endpoint"].default is None
-    assert signature.parameters["inference_mode"].default is inspect.Parameter.empty
-    assert signature.parameters["project_root"].default is None
-    assert signature.parameters["variables"].default is None
+    assert request_signature.parameters["local_endpoint"].default is None
+    assert request_signature.parameters["inference_mode"].default is inspect.Parameter.empty
+    assert request_signature.parameters["project_root"].default is None
+    assert request_signature.parameters["variables"].default is None
     write_signature = inspect.signature(write_composed_config)
     assert list(write_signature.parameters) == ["path", "composed"]
     store_write = inspect.signature(OpenCodeStore.write_composed_config)
@@ -725,11 +749,13 @@ def test_store_compose_config_forwards_options_to_domain_preparation(
 
     monkeypatch.setattr("sandboxspec.adapters.opencode_store.prepare_composed_config", fake_prepare)
     result = store.compose_config(
-        ["a.json"],
-        local_endpoint=_ENDPOINT,
-        inference_mode="hosted",
-        project_root="projects/demo",
-        variables={"A": "B"},
+        OpenCodeCompositionRequest(
+            files=["a.json"],
+            local_endpoint=_ENDPOINT,
+            inference_mode="hosted",
+            project_root="projects/demo",
+            variables={"A": "B"},
+        )
     )
     assert result == {"prepared": True}
     assert resolver.calls == [

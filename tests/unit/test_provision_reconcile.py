@@ -23,6 +23,11 @@ from sandboxspec.domain.network import (
     NetworkRule,
     PolicyCheck,
 )
+from sandboxspec.domain.operations import (
+    LockWaitMode,
+    NativePlanApproval,
+    ProvisionMode,
+)
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.templates import BootstrapResult, GuestCommandResult, GuestInfo
 from sandboxspec.entrypoints import presentation
@@ -31,9 +36,11 @@ from sandboxspec.entrypoints.commands import reconcile as reconcile_command
 from sandboxspec.services import project_commissioning
 from sandboxspec.services import provision_project as provision_service
 from sandboxspec.services import reconcile_project as reconcile_service
+from sandboxspec.services.ports import EnvironmentCreateRequest
 from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
 from sandboxspec.services.provision_project import (
     ProvisionProjectService,
+    ProvisionRequest,
     ProvisionResult,
 )
 from sandboxspec.services.reconcile_project import (
@@ -115,10 +122,12 @@ class _RecordingState:
         return getattr(self.inner, name)
 
     @contextmanager
-    def lock(self, name: str, *, blocking: bool = True) -> Generator[None, None, None]:
+    def lock(
+        self, name: str, *, wait_mode: LockWaitMode = LockWaitMode.BLOCKING
+    ) -> Generator[None, None, None]:
         self.events.append("state.lock.start")
         try:
-            with self.inner.lock(name, blocking=blocking):
+            with self.inner.lock(name, wait_mode=wait_mode):
                 yield
         finally:
             self.events.append("state.lock.end")
@@ -145,7 +154,8 @@ class _FakeEnvironment:
         self.events.append("environment.find")
         return {"name": name} if self.exists else None
 
-    def create_environment(self, files: object, name: str, **kwargs: object) -> list[object]:
+    def create_environment(self, request: EnvironmentCreateRequest) -> list[object]:
+        del request
         self.events.append("environment.create")
         self.exists = True
         return []
@@ -346,7 +356,7 @@ def test_provision_service_orchestrates_commissioning_order(
 ) -> None:
     events: list[str] = []
     context, state, ports = _context_with_ports(repo_root, tmp_path, events)
-    result_obj = ProvisionProjectService(ports).provision(context)
+    result_obj = ProvisionProjectService(ports).provision(ProvisionRequest(context=context))
     assert isinstance(result_obj, ProvisionResult)
     assert result_obj.sandbox_id == "sandbox-id-123"
     assert result_obj.adopted_rule_ids == ["added-1"]
@@ -432,14 +442,14 @@ class _FakeProvisionService:
         self.plan_calls += 1
         return object()
 
-    def provision(
-        self,
-        context: Any,
-        *,
-        native_plan_approved: bool = False,
-        resume: bool = False,
-    ) -> Any:
-        self.provision_calls.append((context.project.name, native_plan_approved, resume))
+    def provision(self, request: ProvisionRequest) -> Any:
+        self.provision_calls.append(
+            (
+                request.context.project.name,
+                request.native_plan is NativePlanApproval.APPROVED,
+                request.mode is ProvisionMode.RESUME,
+            )
+        )
         return SimpleNamespace(
             sandbox_id="sandbox-id-123",
             warnings=[],

@@ -11,7 +11,7 @@ import json
 import logging
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
-from typing import Any, cast
+from typing import cast
 
 from sandboxspec.domain.errors import (
     BackupError,
@@ -20,6 +20,7 @@ from sandboxspec.domain.errors import (
     SecurityBlock,
 )
 from sandboxspec.domain.opencode import merge_json, scan_for_secrets
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.templates import (
     BootstrapPlan,
@@ -137,7 +138,10 @@ class SbxGuestGateway(GuestGateway):
     def run(self, sandbox: str, argv: Sequence[str], *, user: str = "agent") -> GuestCommandResult:
         """Run one argv command in the guest as the requested user."""
         command = guest_argv(sandbox, argv, user=user)
-        result = self._runner.run(command, check=False)
+        result = self._runner.run(
+            command,
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
+        )
         return GuestCommandResult(
             argv=tuple(command),
             returncode=result.returncode,
@@ -242,7 +246,7 @@ class SbxGuestGateway(GuestGateway):
             remote = f"{_GUEST_TMP_ROOT}/{session_file.name}"
             copy = self._runner.run(
                 ["sbx", "cp", str(session_file), f"{sandbox}:{remote}"],
-                check=False,
+                options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
             )
             if copy.returncode != 0:
                 raise ConflictError(f"native session transfer failed: {session_file.name}")
@@ -275,16 +279,16 @@ class SbxGuestGateway(GuestGateway):
         self.run(sandbox, ["mkdir", "-p", workspace])
         copy = self._runner.run(
             ["sbx", "cp", str(archive), f"{sandbox}:{guest_archive}"],
-            check=False,
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
         )
         if copy.returncode != 0:
             raise ConflictError("native archive transfer failed")
         self.run(sandbox, ["tar", "-xzf", guest_archive, "-C", workspace])
         self.run(sandbox, ["rm", "-f", guest_archive])
 
-    def git_state(self, sandbox: str, workspace: str) -> dict[str, Any]:
+    def git_state(self, sandbox: str, workspace: str) -> dict[str, object]:
         """Read guest Git branch, head and dirty state."""
-        result: dict[str, Any] = {"branch": None, "head": None, "dirty": None}
+        result: dict[str, object] = {"branch": None, "head": None, "dirty": None}
         branch = self._runner.run(
             [
                 "sbx",
@@ -299,7 +303,7 @@ class SbxGuestGateway(GuestGateway):
                 "--abbrev-ref",
                 "HEAD",
             ],
-            check=False,
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
         )
         if branch.returncode == 0:
             result["branch"] = branch.stdout.strip()
@@ -316,7 +320,7 @@ class SbxGuestGateway(GuestGateway):
                 "rev-parse",
                 "HEAD",
             ],
-            check=False,
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
         )
         if head.returncode == 0:
             result["head"] = head.stdout.strip()
@@ -333,7 +337,7 @@ class SbxGuestGateway(GuestGateway):
                 "status",
                 "--porcelain",
             ],
-            check=False,
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
         )
         if status.returncode == 0:
             result["dirty"] = bool(status.stdout.strip())

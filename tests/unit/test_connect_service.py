@@ -24,6 +24,11 @@ from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.environment import SandboxInfo
 from sandboxspec.domain.errors import Cancelled, ConflictError, SecurityBlock
 from sandboxspec.domain.guardrails import GuardrailFinding
+from sandboxspec.domain.operations import (
+    CommandFailureMode,
+    CommandOptions,
+    ManagedServiceSelection,
+)
 from sandboxspec.domain.plan import digest_for
 from sandboxspec.domain.settings import SettingMeta, SettingType
 from sandboxspec.domain.templates import GuestCommandResult
@@ -311,7 +316,7 @@ class _StubConnectService:
         self.fail_plan: Exception | None = None
         self.fail_desktop: Exception | None = None
         self.events: list[str] = []
-        self.plan_calls: list[tuple[object, object, bool]] = []
+        self.plan_calls: list[tuple[object, object, ManagedServiceSelection]] = []
         self.apply_calls: list[tuple[object, object]] = []
         self.desktop_calls: list[tuple[object, object]] = []
 
@@ -324,7 +329,7 @@ class _StubConnectService:
         context: ProjectContext,
         inspection: ConnectInspection,
         *,
-        managed_service: bool,
+        managed_service: ManagedServiceSelection,
     ) -> ConnectPlan:
         self.events.append("plan")
         self.plan_calls.append((context, inspection, managed_service))
@@ -385,6 +390,7 @@ def test_service_adapter_presentation_and_command_import_boundaries() -> None:
         "sandboxspec.domain.environment",
         "sandboxspec.domain.errors",
         "sandboxspec.domain.guardrails",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.security",
         "sandboxspec.domain.settings",
         "sandboxspec.services.ports",
@@ -404,7 +410,10 @@ def test_service_adapter_presentation_and_command_import_boundaries() -> None:
 
     adapter_imports = _imports(_ROOT / "adapters" / "ssh_config.py")
     adapter_sandbox = {name for name in adapter_imports if name.startswith("sandboxspec.")}
-    assert adapter_sandbox <= {"sandboxspec.services.ports"}
+    assert adapter_sandbox <= {
+        "sandboxspec.domain.operations",
+        "sandboxspec.services.ports",
+    }
 
     presentation_imports = _imports(_ROOT / "entrypoints" / "presentation.py")
     assert not any(
@@ -424,9 +433,12 @@ def test_service_adapter_presentation_and_command_import_boundaries() -> None:
     command_sandbox = {name for name in command_imports if name.startswith("sandboxspec.")}
     assert command_sandbox == {
         "sandboxspec.bootstrap",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.plan",
         "sandboxspec.entrypoints",
         "sandboxspec.entrypoints.cli",
+        "sandboxspec.services.connect_project",
+        "sandboxspec.services.project_context",
     }
     text = command_path.read_text(encoding="utf-8")
     assert "Sbx" not in text
@@ -454,7 +466,12 @@ def test_ssh_config_adapter_exact_argv_parsing_and_failure() -> None:
     adapter = SshConfigAdapter(FakeRunner(handler))
     assert isinstance(adapter, SshConfigGateway)
     snapshot = adapter.inspect("demo-api")
-    assert captured == [(["ssh", "-G", "demo-api.sbx"], {"check": False})]
+    assert captured == [
+        (
+            ["ssh", "-G", "demo-api.sbx"],
+            {"options": CommandOptions(failure_mode=CommandFailureMode.RETURN)},
+        )
+    ]
     assert snapshot == SshConfigSnapshot(
         returncode=0,
         values={
@@ -527,7 +544,7 @@ def test_service_plan_checks_host_baseline_before_strategy(
     settings = _FakeSettings({})
     service = _service(settings=settings, guest=guest, ssh=ssh)
     with pytest.raises(SecurityBlock, match="security assertions failed"):
-        service.plan(context, inspection, managed_service=True)
+        service.plan(context, inspection, managed_service=ManagedServiceSelection.SELECTED)
     assert settings.load_calls == [tuple(settings_domain.platform_keys(context.platform))]
     assert guest.calls == []
     assert ssh.calls == []
@@ -557,7 +574,12 @@ def test_service_plan_strategy_selection_and_no_guest_or_ssh_calls(
     guest = _FakeGuest()
     ssh = _FakeSsh()
     service = _service(guest=guest, ssh=ssh)
-    plan = service.plan(context, inspection, managed_service=managed_service)
+    selection = (
+        ManagedServiceSelection.SELECTED
+        if managed_service
+        else ManagedServiceSelection.PROJECT_DEFAULT
+    )
+    plan = service.plan(context, inspection, managed_service=selection)
     assert plan.strategy == expected
     assert plan.name == "demo-api"
     assert plan.sandbox == inspection.sandbox
@@ -591,7 +613,9 @@ def test_service_plan_managed_host_port_prefers_project_then_platform_range(
         context.project.opencode, connection="managed-server", host_port=49390
     )
     context.project = dataclasses.replace(context.project, opencode=opencode)
-    configured = service.plan(context, inspection, managed_service=False)
+    configured = service.plan(
+        context, inspection, managed_service=ManagedServiceSelection.PROJECT_DEFAULT
+    )
     assert configured.managed is not None
     assert configured.managed.host_port == 49390
     assert configured.managed.guest_port == 49374
@@ -600,7 +624,9 @@ def test_service_plan_managed_host_port_prefers_project_then_platform_range(
     context.project = dataclasses.replace(context.project, opencode=fallback_opencode)
     connection = dataclasses.replace(context.platform.connection, host_port_range=(50100, 50199))
     context.platform = dataclasses.replace(context.platform, connection=connection)
-    fallback = service.plan(context, inspection, managed_service=False)
+    fallback = service.plan(
+        context, inspection, managed_service=ManagedServiceSelection.PROJECT_DEFAULT
+    )
     assert fallback.managed is not None
     assert fallback.managed.host_port == 50100
     assert fallback.managed.guest_port == 49374
@@ -779,7 +805,7 @@ def test_thin_connect_command_flags_defaults_and_desktop_apply_ignored(
     )
     assert context_calls == ["demo-api"]
     assert service.events == ["inspect", "plan", "desktop_issues"]
-    assert service.plan_calls == [(context, inspection, False)]
+    assert service.plan_calls == [(context, inspection, ManagedServiceSelection.PROJECT_DEFAULT)]
     assert service.desktop_calls == [(context, inspection)]
     assert service.apply_calls == []
     assert confirm.calls == []
@@ -800,7 +826,7 @@ def test_thin_connect_command_prints_warnings_before_plan_failure(
     assert captured.out == ("WARNING: [S02] workspace: host mount exposed (environment)\n")
     assert captured.err == ""
     assert service.events == ["inspect", "plan"]
-    assert service.plan_calls[-1][2] is False
+    assert service.plan_calls[-1][2] is ManagedServiceSelection.PROJECT_DEFAULT
 
 
 def test_thin_connect_command_prints_desktop_message_before_ssh_failure(
@@ -853,7 +879,7 @@ def test_thin_connect_command_managed_preview_no_confirmation_or_guest(
         ]
     )
     assert service.events == ["inspect", "plan"]
-    assert service.plan_calls[-1][2] is True
+    assert service.plan_calls[-1][2] is ManagedServiceSelection.SELECTED
     assert service.apply_calls == []
     assert confirm.calls == []
     assert [
@@ -892,7 +918,7 @@ def test_thin_connect_command_managed_apply_confirms_and_prints_status(
     )
     assert context_calls == ["demo-api"]
     assert service.events == ["inspect", "plan", "apply"]
-    assert service.plan_calls == [(context, inspection, True)]
+    assert service.plan_calls == [(context, inspection, ManagedServiceSelection.SELECTED)]
     assert service.apply_calls == [(context, plan)]
     assert confirm.calls == [
         {

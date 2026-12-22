@@ -8,18 +8,26 @@ workspace file gateway.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from sandboxspec.domain import values
 from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import ConfigError, ConflictError
+from sandboxspec.domain.operations import (
+    TemplateLayerPresence,
+    WorkspaceMountMode,
+)
 from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.scaffold import (
     LOCAL_DEFAULT_PROFILES,
     ProfileListingRow,
+    ProfileSelectionRequest,
     ScaffoldResult,
+    StarterEnvironmentRequest,
+    StarterManifestSpec,
+    StarterProfileRequest,
     TemplateListingRow,
     TemplateMatch,
     build_inference_block,
@@ -34,7 +42,11 @@ from sandboxspec.domain.scaffold import (
     validate_profile_selection,
 )
 from sandboxspec.domain.templates import TemplateChain, load_template_chain
-from sandboxspec.services.ports import ScaffoldCatalog, WorkspaceFilesGateway
+from sandboxspec.services.ports import (
+    ScaffoldCatalog,
+    ScaffoldFileWriteRequest,
+    WorkspaceFilesGateway,
+)
 
 
 @dataclass(frozen=True)
@@ -43,6 +55,94 @@ class ScaffoldProjectPorts:
 
     catalog: ScaffoldCatalog
     files: WorkspaceFilesGateway
+
+
+@dataclass(frozen=True)
+class StarterProfilesRequest:
+    """Inputs for selecting reviewed starter profiles for a template.
+
+    Args:
+        template_name: Catalog template whose recommendations are composed.
+        project_root: Optional project-owned configuration root.
+        extra_profiles: Additional profiles to append in order.
+        excluded_profiles: Template-recommended or local-default profiles to omit.
+        inference_mode: ``local-only`` or ``hosted`` inference mode.
+    """
+
+    template_name: str
+    project_root: str | Path | None = None
+    extra_profiles: Sequence[str] = ()
+    excluded_profiles: Sequence[str] = ()
+    inference_mode: str = "local-only"
+
+
+@dataclass(frozen=True)
+class ValidateStarterProfilesRequest:
+    """Inputs for validating an explicit starter profile selection.
+
+    Args:
+        profiles: Explicit profile names to validate and deduplicate.
+        project_root: Optional project-owned configuration root.
+        inference_mode: ``local-only`` or ``hosted`` inference mode.
+    """
+
+    profiles: Sequence[str]
+    project_root: str | Path | None = None
+    inference_mode: str = "local-only"
+
+
+@dataclass(frozen=True)
+class StarterManifestRequest:
+    """Inputs for building one starter project-owned manifest.
+
+    Args:
+        name: Validated project and sandbox name.
+        template: Validated catalog template name.
+        connection: OpenCode connection strategy.
+        workspace_mount: Mountless default or explicit host workspace contract.
+        project_root: Optional project-owned configuration root for catalog lookup.
+        profiles: Explicit starter profiles, or None to derive template defaults.
+        inference_mode: ``local-only`` or ``hosted`` inference mode.
+        local_endpoint: Optional local inference endpoint URL or variable reference.
+    """
+
+    name: str
+    template: str
+    connection: str = "desktop-ssh"
+    workspace_mount: WorkspaceMountMode = WorkspaceMountMode.NONE
+    project_root: str | Path | None = None
+    profiles: Sequence[str] | None = None
+    inference_mode: str = "local-only"
+    local_endpoint: str | None = None
+
+
+@dataclass(frozen=True)
+class ScaffoldProjectRequest:
+    """Inputs for scaffolding one project-owned sandbox configuration.
+
+    Args:
+        project_root: Project directory to initialize.
+        name: Optional explicit project name; defaults from the directory.
+        template: Optional template name; defaults to detection.
+        connection: OpenCode connection strategy.
+        workspace_mount: Mountless default or explicit host workspace contract.
+        extra_profiles: Additional profiles to append in order.
+        excluded_profiles: Template-recommended or local-default profiles to omit.
+        profiles: Explicit profiles; cannot combine with extra/excluded profiles.
+        inference_mode: ``local-only`` or ``hosted`` inference mode.
+        local_endpoint: Optional local inference endpoint URL or variable reference.
+    """
+
+    project_root: str | Path
+    name: str | None = None
+    template: str | None = None
+    connection: str = "desktop-ssh"
+    workspace_mount: WorkspaceMountMode = WorkspaceMountMode.NONE
+    extra_profiles: Sequence[str] = ()
+    excluded_profiles: Sequence[str] = ()
+    profiles: Sequence[str] | None = None
+    inference_mode: str = "local-only"
+    local_endpoint: str | None = None
 
 
 class ScaffoldProjectService:
@@ -217,99 +317,139 @@ class ScaffoldProjectService:
             )
         return rows
 
-    def starter_profiles(
-        self,
-        template_name: str,
-        *,
-        project_root: str | Path | None = None,
-        extra_profiles: Sequence[str] = (),
-        excluded_profiles: Sequence[str] = (),
-        inference_mode: str = "local-only",
-    ) -> list[str]:
-        """Return the reviewed starter profile set for a template and inference mode."""
-        validate_inference_mode(inference_mode)
-        chain = load_template_chain(self._ports.catalog, template_name, project_root=project_root)
+    def starter_profiles(self, request: StarterProfilesRequest) -> list[str]:
+        """Return the reviewed starter profile set for a template and inference mode.
+
+        Validates the inference mode before loading the template chain, derives
+        the starter profiles, then resolves each selected profile from the
+        catalog or project-local configuration.
+
+        Args:
+            request: Template, root, profile adjustments and inference mode.
+
+        Returns:
+            Ordered starter profile names.
+
+        Raises:
+            ConfigError: The mode, template chain, exclusion or profile is invalid.
+        """
+        validate_inference_mode(request.inference_mode)
+        chain = load_template_chain(
+            self._ports.catalog,
+            request.template_name,
+            project_root=request.project_root,
+        )
         profiles = derive_starter_profiles(
-            chain.recommended_profiles,
-            template_name=template_name,
-            extra_profiles=extra_profiles,
-            excluded_profiles=excluded_profiles,
-            inference_mode=inference_mode,
+            StarterProfileRequest(
+                template_name=request.template_name,
+                recommended_profiles=chain.recommended_profiles,
+                extra_profiles=request.extra_profiles,
+                excluded_profiles=request.excluded_profiles,
+                inference_mode=request.inference_mode,
+            )
         )
         for name in profiles:
-            self._ports.catalog.resolve_named_config("profiles", name, project_root=project_root)
+            self._ports.catalog.resolve_named_config(
+                "profiles", name, project_root=request.project_root
+            )
         return profiles
 
-    def validate_starter_profiles(
-        self,
-        profiles: Sequence[str],
-        *,
-        project_root: str | Path | None = None,
-        inference_mode: str = "local-only",
-    ) -> list[str]:
-        """Validate an explicit starter profile selection for the chosen inference mode."""
-        ordered = validate_profile_selection(profiles, inference_mode=inference_mode)
+    def validate_starter_profiles(self, request: ValidateStarterProfilesRequest) -> list[str]:
+        """Validate an explicit starter profile selection for the chosen inference mode.
+
+        Deduplicates the ordered selection, enforces local-only inference rules
+        and resolves each profile from catalog or project-local configuration.
+
+        Args:
+            request: Explicit profile names, root and inference mode.
+
+        Returns:
+            Deduplicated profile names in first-seen order.
+
+        Raises:
+            ConfigError: The selection or mode is invalid or a profile is missing.
+        """
+        ordered = validate_profile_selection(
+            ProfileSelectionRequest(
+                profiles=request.profiles,
+                inference_mode=request.inference_mode,
+            )
+        )
         for name in ordered:
-            self._ports.catalog.resolve_named_config("profiles", name, project_root=project_root)
+            self._ports.catalog.resolve_named_config(
+                "profiles", name, project_root=request.project_root
+            )
         return ordered
 
-    def starter_manifest(
-        self,
-        *,
-        name: str,
-        template: str,
-        connection: str = "desktop-ssh",
-        host_workspace: bool = False,
-        project_root: str | Path | None = None,
-        profiles: Sequence[str] | None = None,
-        inference_mode: str = "local-only",
-        local_endpoint: str | None = None,
-    ) -> dict[str, object]:
-        """Build the project-owned composition manifest for a starter."""
-        validate_connection(connection)
-        validate_inference_mode(inference_mode)
-        if profiles is None:
+    def starter_manifest(self, request: StarterManifestRequest) -> dict[str, object]:
+        """Build the project-owned composition manifest for a starter.
+
+        Validates connection and inference mode first, resolves or validates
+        profiles, builds the inference block, checks template layer presence for
+        non-base templates and then emits the manifest with legacy key order.
+
+        Args:
+            request: Starter identity, options, inference and optional profiles.
+
+        Returns:
+            Composition manifest mapping.
+
+        Raises:
+            ConfigError: Connection, mode, profile, endpoint or template lookup
+                validation failed.
+        """
+        validate_connection(request.connection)
+        validate_inference_mode(request.inference_mode)
+        if request.profiles is None:
             selected_profiles = self.starter_profiles(
-                template,
-                project_root=project_root,
-                inference_mode=inference_mode,
+                StarterProfilesRequest(
+                    template_name=request.template,
+                    project_root=request.project_root,
+                    inference_mode=request.inference_mode,
+                )
             )
         else:
             selected_profiles = self.validate_starter_profiles(
-                profiles,
-                project_root=project_root,
-                inference_mode=inference_mode,
+                ValidateStarterProfilesRequest(
+                    profiles=request.profiles,
+                    project_root=request.project_root,
+                    inference_mode=request.inference_mode,
+                )
             )
         build_inference_block(
             selected_profiles,
-            inference_mode=inference_mode,
-            local_endpoint=local_endpoint,
+            inference_mode=request.inference_mode,
+            local_endpoint=request.local_endpoint,
         )
-        template_layer_exists = template != "base" and (
+        template_layer = TemplateLayerPresence.ABSENT
+        if request.template != "base" and (
             self._ports.catalog.catalog_reference_exists(
-                f"environments/{template}.sbxenv.yaml",
+                f"environments/{request.template}.sbxenv.yaml",
                 allowed_suffixes=(".yaml", ".yml"),
             )
-        )
+        ):
+            template_layer = TemplateLayerPresence.PRESENT
         return build_starter_manifest(
-            name=name,
-            template=template,
-            profiles=selected_profiles,
-            connection=connection,
-            host_workspace=host_workspace,
-            inference_mode=inference_mode,
-            local_endpoint=local_endpoint,
-            template_layer_exists=template_layer_exists,
+            StarterManifestSpec(
+                name=request.name,
+                template=request.template,
+                profiles=selected_profiles,
+                connection=request.connection,
+                workspace_mount=request.workspace_mount,
+                inference_mode=request.inference_mode,
+                local_endpoint=request.local_endpoint,
+                template_layer=template_layer,
+            )
         )
 
     def _resolve_scaffold_target(
-        self, project_root: str | Path, *, host_workspace: bool
+        self, project_root: str | Path, *, workspace_mount: WorkspaceMountMode
     ) -> tuple[Path, Path]:
         files = self._ports.files
         root = files.resolve_project_root(project_root)
         if not files.is_directory(root):
             raise ConfigError(f"project directory does not exist: {root}")
-        if host_workspace and files.is_unsafe_host_workspace_root(root):
+        if workspace_mount is WorkspaceMountMode.HOST and files.is_unsafe_host_workspace_root(root):
             raise ConfigError("host workspace may not mount the filesystem root or home directory")
         manifest_path = files.workspace_manifest_path(root)
         if files.path_exists(manifest_path):
@@ -335,16 +475,20 @@ class ScaffoldProjectService:
     ) -> list[str]:
         if profiles is not None:
             return self.validate_starter_profiles(
-                profiles,
-                project_root=root,
-                inference_mode=inference_mode,
+                ValidateStarterProfilesRequest(
+                    profiles=profiles,
+                    project_root=root,
+                    inference_mode=inference_mode,
+                )
             )
         return self.starter_profiles(
-            template_name,
-            project_root=root,
-            extra_profiles=extra_profiles,
-            excluded_profiles=excluded_profiles,
-            inference_mode=inference_mode,
+            StarterProfilesRequest(
+                template_name=template_name,
+                project_root=root,
+                extra_profiles=extra_profiles,
+                excluded_profiles=excluded_profiles,
+                inference_mode=inference_mode,
+            )
         )
 
     def _require_environment_path(self, root: Path, project_name: str) -> tuple[Path, Path]:
@@ -357,81 +501,84 @@ class ScaffoldProjectService:
     def _write_and_load_project(
         self,
         root: Path,
-        config_dir: Path,
-        manifest_path: Path,
-        environment_path: Path,
-        *,
-        environment_data: Mapping[str, object],
-        manifest: Mapping[str, object],
+        request: ScaffoldFileWriteRequest,
     ) -> ProjectSpec:
         created: list[Path] = []
         try:
-            created = self._ports.files.write_scaffold_files(
-                config_dir,
-                manifest_path,
-                environment_path,
-                environment_data=environment_data,
-                manifest_data=manifest,
-            )
+            created = self._ports.files.write_scaffold_files(request)
             return self._ports.catalog.project(None, project_root=root)
         except Exception:
             if created:
                 self._ports.files.remove_created(created)
             raise
 
-    def scaffold_project(
-        self,
-        project_root: str | Path,
-        *,
-        name: str | None = None,
-        template: str | None = None,
-        connection: str = "desktop-ssh",
-        host_workspace: bool = False,
-        extra_profiles: Sequence[str] = (),
-        excluded_profiles: Sequence[str] = (),
-        profiles: Sequence[str] | None = None,
-        inference_mode: str = "local-only",
-        local_endpoint: str | None = None,
-    ) -> ScaffoldResult:
-        """Create reviewed project-owned sandbox configuration without overwriting."""
-        if profiles is not None and (extra_profiles or excluded_profiles):
+    def scaffold_project(self, request: ScaffoldProjectRequest) -> ScaffoldResult:
+        """Create reviewed project-owned sandbox configuration without overwriting.
+
+        Validates conflicting profile options before resolving the target
+        directory, then validates the project name, template, profiles and
+        manifest in legacy order. Writes environment and manifest files
+        exclusively, loads the project and removes files created by this attempt
+        when loading fails.
+
+        Args:
+            request: Target directory, identity, template, profile and inference options.
+
+        Returns:
+            Scaffold result bound to the written manifest and environment layer.
+
+        Raises:
+            ConfigError: Options, directory, name, template, profiles, manifest or
+                catalog validation failed.
+            ConflictError: A manifest or environment layer already exists.
+        """
+        if request.profiles is not None and (request.extra_profiles or request.excluded_profiles):
             raise ConfigError(
                 "profiles may not be combined with extra_profiles or excluded_profiles"
             )
         root, manifest_path = self._resolve_scaffold_target(
-            project_root, host_workspace=host_workspace
+            request.project_root, workspace_mount=request.workspace_mount
         )
         project_name = values.validate_project_name(
-            name if name is not None else derive_project_name(root)
+            request.name if request.name is not None else derive_project_name(root)
         )
-        template_name = self._resolve_template_name(root, template)
+        template_name = self._resolve_template_name(root, request.template)
         final_profiles = self._select_scaffold_profiles(
             template_name,
             root,
-            profiles=profiles,
-            extra_profiles=extra_profiles,
-            excluded_profiles=excluded_profiles,
-            inference_mode=inference_mode,
+            profiles=request.profiles,
+            extra_profiles=request.extra_profiles,
+            excluded_profiles=request.excluded_profiles,
+            inference_mode=request.inference_mode,
         )
         manifest = self.starter_manifest(
-            name=project_name,
-            template=template_name,
-            connection=connection,
-            host_workspace=host_workspace,
-            project_root=root,
-            profiles=final_profiles,
-            inference_mode=inference_mode,
-            local_endpoint=local_endpoint,
+            StarterManifestRequest(
+                name=project_name,
+                template=template_name,
+                connection=request.connection,
+                workspace_mount=request.workspace_mount,
+                project_root=root,
+                profiles=final_profiles,
+                inference_mode=request.inference_mode,
+                local_endpoint=request.local_endpoint,
+            )
         )
         config_dir, environment_path = self._require_environment_path(root, project_name)
-        environment_data = starter_environment(project_name, host_workspace=host_workspace)
+        environment_data = starter_environment(
+            StarterEnvironmentRequest(
+                name=project_name,
+                workspace_mount=request.workspace_mount,
+            )
+        )
         loaded = self._write_and_load_project(
             root,
-            config_dir,
-            manifest_path,
-            environment_path,
-            environment_data=environment_data,
-            manifest=manifest,
+            ScaffoldFileWriteRequest(
+                config_dir=config_dir,
+                manifest_path=manifest_path,
+                environment_path=environment_path,
+                environment_data=environment_data,
+                manifest_data=manifest,
+            ),
         )
         return _scaffold_result(root, manifest_path, environment_path, loaded)
 

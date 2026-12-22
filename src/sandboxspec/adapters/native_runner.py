@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sandboxspec.domain.errors import CapabilityError, RuntimeFailure, SecurityBlock
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 from sandboxspec.domain.secrets import display_argv, redact_text
 
 logger = logging.getLogger(__name__)
@@ -115,55 +116,35 @@ class Runner:
             raise SecurityBlock("cloud execution is forbidden")
         return list(argv)
 
-    def run(
+    def _prepare_command(
         self,
         argv: Sequence[str],
-        *,
-        timeout: float | None = None,
-        check: bool = True,
-        cwd: str | Path | None = None,
-        env: Mapping[str, str] | None = None,
-        input_text: str | None = None,
-    ) -> CommandResult:
-        """Execute a trusted argv vector and capture its result.
-
-        Resolves the executable from the trusted PATH, rejects cloud execution,
-        runs without a shell, and captures text output. Interactive native approval
-        is intentionally a separate method.
-
-        Args:
-            argv: Command and literal arguments.
-            timeout: Optional per-command timeout override.
-            check: Raise on non-zero status when true.
-            cwd: Optional host working directory.
-            env: Optional environment additions.
-            input_text: Optional standard input text.
-
-        Returns:
-            Captured command result.
-
-        Raises:
-            CapabilityError: The executable is missing or not runnable.
-            SecurityBlock: Cloud execution was requested.
-            RuntimeFailure: The command failed or timed out.
-        """
+        options: CommandOptions,
+    ) -> tuple[list[str], dict[str, str]]:
         command = self.validate_argv(argv)
         command[0] = self.resolve(command[0])
         merged_env = dict(self.base_env)
-        if env:
-            merged_env.update(env)
+        if options.env:
+            merged_env.update(options.env)
         self._assert_no_cloud_environment(merged_env)
-        effective_timeout = timeout or self.timeout
-        started = time.monotonic()
+        return command, merged_env
+
+    def _run_process(
+        self,
+        command: Sequence[str],
+        merged_env: dict[str, str],
+        options: CommandOptions,
+        timeout: float,
+    ) -> subprocess.CompletedProcess[str]:
         try:
-            completed = subprocess.run(
-                command,
-                cwd=str(cwd) if cwd is not None else None,
+            return subprocess.run(
+                list(command),
+                cwd=str(options.cwd) if options.cwd is not None else None,
                 env=merged_env,
-                input=input_text,
+                input=options.input_text,
                 text=True,
                 capture_output=True,
-                timeout=effective_timeout,
+                timeout=timeout,
                 shell=False,
                 check=False,
             )
@@ -175,9 +156,40 @@ class Runner:
             logger.info(
                 "native command timed out: argv=%s timeout=%.1fs",
                 display_argv(command),
-                effective_timeout,
+                timeout,
             )
             raise RuntimeFailure(f"command timed out: {display_argv(command)}") from exc
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        options: CommandOptions | None = None,
+    ) -> CommandResult:
+        """Execute a trusted argv vector and capture its result.
+
+        Resolves the executable from the trusted PATH, rejects cloud execution,
+        runs without a shell, and captures text output. Interactive native approval
+        is intentionally a separate method.
+
+        Args:
+            argv: Command and literal arguments.
+            options: Typed execution options; defaults use the runner timeout,
+                raise on non-zero exit, inherit cwd/env and pass no input.
+
+        Returns:
+            Captured command result.
+
+        Raises:
+            CapabilityError: The executable is missing or not runnable.
+            SecurityBlock: Cloud execution was requested.
+            RuntimeFailure: The command failed in raise mode or timed out.
+        """
+        resolved_options = options if options is not None else CommandOptions()
+        command, merged_env = self._prepare_command(argv, resolved_options)
+        effective_timeout = resolved_options.timeout or self.timeout
+        started = time.monotonic()
+        completed = self._run_process(command, merged_env, resolved_options, effective_timeout)
         result = CommandResult(
             argv=tuple(command),
             returncode=completed.returncode,
@@ -191,7 +203,7 @@ class Runner:
             result.returncode,
             result.duration_seconds,
         )
-        if check and result.returncode != 0:
+        if resolved_options.failure_mode is CommandFailureMode.RAISE and result.returncode != 0:
             raise RuntimeFailure(
                 f"command failed ({result.returncode}): {display_argv(command)}\n"
                 f"{result.redacted_stderr().strip()}"

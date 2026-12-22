@@ -14,6 +14,7 @@ from typing import Protocol, cast
 
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.operations import RuleTemplateMode
 
 MAX_CONFIG_BYTES = 1_000_000
 MAX_DEPTH = 32
@@ -413,16 +414,29 @@ def validate_rule(
     where: str,
     *,
     decision: str,
-    allow_template: bool = False,
+    template_mode: RuleTemplateMode = RuleTemplateMode.FORBIDDEN,
 ) -> dict[str, object]:
-    """Validate and normalize one network rule entry."""
+    """Validate and normalize one network rule entry.
+
+    Args:
+        entry: Raw rule mapping to validate.
+        where: Descriptive source path used in configuration errors.
+        decision: Rule decision (``allow`` or ``deny``).
+        template_mode: Whether destination variables may use strict templates.
+
+    Returns:
+        Normalized rule mapping without decision or unknown keys.
+
+    Raises:
+        ConfigError: The rule shape, destination, qualifiers or templates are invalid.
+    """
     allowed = {"destination", "reason", "protocol", "method", "path", "query"}
     rule = _mapping(entry, where, allowed=allowed)
     if "destination" not in rule:
         raise ConfigError(f"{where}.destination is required")
     allow_wildcards = decision == "deny"
     destination = rule["destination"]
-    if allow_template:
+    if template_mode is RuleTemplateMode.ALLOWED:
         _validate_destination_template(
             destination, f"{where}.destination", allow_wildcards=allow_wildcards
         )

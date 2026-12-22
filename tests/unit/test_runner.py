@@ -8,6 +8,7 @@ import pytest
 from sandboxspec import bootstrap
 from sandboxspec.adapters.native_runner import Runner, display_argv, redact_text
 from sandboxspec.domain.errors import CapabilityError, RuntimeFailure, SecurityBlock
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 
 
 def _fake_tool(directory: Path, name: str, body: str) -> Path:
@@ -52,7 +53,10 @@ def test_nonzero_failure_is_runtime_failure(tmp_path: Path) -> None:
     runner = Runner(path_env=str(tmp_path), env={"PATH": str(tmp_path)})
     with pytest.raises(RuntimeFailure, match="command failed"):
         runner.run(["sbx", "anything"])
-    result = runner.run(["sbx", "anything"], check=False)
+    result = runner.run(
+        ["sbx", "anything"],
+        options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
+    )
     assert result.returncode == 7
 
 

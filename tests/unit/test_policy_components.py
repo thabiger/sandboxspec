@@ -34,6 +34,7 @@ from sandboxspec.domain.network import (
     RuleDecision,
     RuleOrigin,
 )
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 from sandboxspec.domain.security import SecurityIssue
 from sandboxspec.domain.verification import Check, CheckStatus, effective_policy_check
 from sandboxspec.entrypoints import presentation
@@ -365,11 +366,13 @@ def test_service_compose_profiles_preserves_extends_variables_origins_and_suppre
 
     service = PolicyReconciliationService(_FakePolicyGateway(), profiles=catalog)
     assert service.compose_profiles(
-        ["child"],
-        [],
-        [],
-        project_root=project_root,
-        variables={"PORT": "443"},
+        ProfileCompositionRequest(
+            profile_names=["child"],
+            project_allow=[],
+            project_deny=[],
+            project_root=project_root,
+            variables={"PORT": "443"},
+        )
     ) == policy_reconciliation.compose_profiles(
         ProfileCompositionRequest(
             profiles=catalog,
@@ -381,7 +384,9 @@ def test_service_compose_profiles_preserves_extends_variables_origins_and_suppre
         )
     )
     with pytest.raises(ConfigError) as excinfo:
-        PolicyReconciliationService(_FakePolicyGateway()).compose_profiles([], [], [])
+        PolicyReconciliationService(_FakePolicyGateway()).compose_profiles(
+            ProfileCompositionRequest(profile_names=[], project_allow=[], project_deny=[])
+        )
     assert str(excinfo.value) == "profile catalog is required for network policy composition"
 
 
@@ -535,7 +540,7 @@ def test_adapter_check_builds_argv_parses_decision_and_redacts_errors() -> None:
         "--json",
         "pypi.org:443",
     ]
-    assert captured[0][1]["check"] is False
+    assert captured[0][1] == {"options": CommandOptions(failure_mode=CommandFailureMode.RETURN)}
 
     gateway.check("demo-api", "dns.example:53", protocol="udp")
     assert captured[1][0] == [
@@ -956,6 +961,7 @@ def test_domain_and_service_layers_are_pure_and_use_only_ports() -> None:
     assert sandbox_adapter_imports <= {
         "sandboxspec.domain.errors",
         "sandboxspec.domain.network",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.secrets",
         "sandboxspec.services.ports",
     }

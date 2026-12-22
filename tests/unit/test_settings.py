@@ -8,6 +8,7 @@ import pytest
 from sandboxspec.adapters.sbx_settings import SbxSettingsGateway
 from sandboxspec.domain import settings
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, SecurityBlock
+from sandboxspec.domain.operations import Confirmation
 from sandboxspec.services.host_baseline import apply_settings_with_gateway
 from tests.fake_runner import FakeRunner, result, settings_payload
 
@@ -105,7 +106,7 @@ def test_plan_env_override_blocks() -> None:
     assert plan[0].blocked_reason
     with pytest.raises(SecurityBlock):
         apply_settings_with_gateway(
-            SbxSettingsGateway(FakeRunner(state.handler)), plan, confirmed=True
+            SbxSettingsGateway(FakeRunner(state.handler)), plan, confirmation=Confirmation.CONFIRMED
         )
 
 
@@ -114,7 +115,9 @@ def test_apply_converges_and_unset() -> None:
     runner = FakeRunner(state.handler)
     metadata = SbxSettingsGateway(runner).load_metadata()
     plan = settings.plan_settings(metadata, {"new.setting": 5}, ["ssh.agentForwardingEnabled"])
-    applied = apply_settings_with_gateway(SbxSettingsGateway(runner), plan, confirmed=True)
+    applied = apply_settings_with_gateway(
+        SbxSettingsGateway(runner), plan, confirmation=Confirmation.CONFIRMED
+    )
     assert applied.applied
     assert state.records["new.setting"]["value"] == 5
     assert state.records["ssh.agentForwardingEnabled"]["source"] == "default"
@@ -127,7 +130,9 @@ def test_stale_plan_is_rejected() -> None:
     plan = settings.plan_settings(metadata, {"new.setting": 5}, [])
     state.records["new.setting"]["value"] = 4
     with pytest.raises(ConflictError, match="stale"):
-        apply_settings_with_gateway(SbxSettingsGateway(runner), plan, confirmed=True)
+        apply_settings_with_gateway(
+            SbxSettingsGateway(runner), plan, confirmation=Confirmation.CONFIRMED
+        )
 
 
 def test_missing_setting_is_capability_error() -> None:

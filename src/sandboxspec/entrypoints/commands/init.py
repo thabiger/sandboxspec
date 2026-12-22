@@ -11,6 +11,7 @@ from typing import cast
 from sandboxspec import bootstrap
 from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import Cancelled, ConfigError
+from sandboxspec.domain.operations import WorkspaceMountMode
 from sandboxspec.domain.scaffold import (
     LOCAL_DEFAULT_PROFILES,
     InitSelection,
@@ -20,6 +21,11 @@ from sandboxspec.domain.scaffold import (
 )
 from sandboxspec.entrypoints import presentation, tui
 from sandboxspec.entrypoints.cli import build_command_parser, settings_bound
+from sandboxspec.services.scaffold_project import (
+    ScaffoldProjectRequest,
+    StarterProfilesRequest,
+    ValidateStarterProfilesRequest,
+)
 
 
 def _legacy_override(name: str) -> Callable[..., object] | None:
@@ -370,11 +376,13 @@ def _choose_profiles(
     chain = service.template_chain(template, project_root=root)
     recommended = set(chain.recommended_profiles)
     selected = service.starter_profiles(
-        template,
-        project_root=root,
-        extra_profiles=extra_profiles,
-        excluded_profiles=excluded_profiles,
-        inference_mode=inference_mode,
+        StarterProfilesRequest(
+            template_name=template,
+            project_root=root,
+            extra_profiles=extra_profiles,
+            excluded_profiles=excluded_profiles,
+            inference_mode=inference_mode,
+        )
     )
     profile_entries = service.list_profiles(project_root=root)
     if tui.raw_mode_supported():
@@ -389,9 +397,11 @@ def _choose_profiles(
             service, profile_entries, root, selected, recommended
         )
     return service.validate_starter_profiles(
-        final_profiles,
-        project_root=root,
-        inference_mode=inference_mode,
+        ValidateStarterProfilesRequest(
+            profiles=final_profiles,
+            project_root=root,
+            inference_mode=inference_mode,
+        )
     )
 
 
@@ -557,14 +567,18 @@ def _scaffold_interactive(
         inference_mode=inference_mode,
     )
     return service.scaffold_project(
-        args.dir,
-        name=args.name,
-        template=selection.template,
-        connection=selection.connection,
-        host_workspace=selection.host_workspace,
-        profiles=selection.profiles,
-        inference_mode=selection.inference_mode,
-        local_endpoint=args.endpoint,
+        ScaffoldProjectRequest(
+            project_root=args.dir,
+            name=args.name,
+            template=selection.template,
+            connection=selection.connection,
+            workspace_mount=(
+                WorkspaceMountMode.HOST if selection.host_workspace else WorkspaceMountMode.NONE
+            ),
+            profiles=selection.profiles,
+            inference_mode=selection.inference_mode,
+            local_endpoint=args.endpoint,
+        )
     )
 
 
@@ -577,15 +591,19 @@ def _scaffold_from_args(
     if args.interactive:
         return _scaffold_interactive(args, service, catalog, inference_mode=inference_mode)
     return service.scaffold_project(
-        args.dir,
-        name=args.name,
-        template=args.template,
-        connection=args.connection,
-        host_workspace=args.host_workspace,
-        extra_profiles=args.profile,
-        excluded_profiles=args.without_profile,
-        inference_mode=inference_mode,
-        local_endpoint=args.endpoint,
+        ScaffoldProjectRequest(
+            project_root=args.dir,
+            name=args.name,
+            template=args.template,
+            connection=args.connection,
+            workspace_mount=(
+                WorkspaceMountMode.HOST if args.host_workspace else WorkspaceMountMode.NONE
+            ),
+            extra_profiles=args.profile,
+            excluded_profiles=args.without_profile,
+            inference_mode=inference_mode,
+            local_endpoint=args.endpoint,
+        )
     )
 
 

@@ -6,6 +6,7 @@ derived sandbox SSH host and never starts a connection or tunnel.
 
 from __future__ import annotations
 
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 from sandboxspec.services.ports import (
     CommandRunner,
     SshConfigSnapshot,
@@ -32,7 +33,10 @@ class SshConfigAdapter(SshConfigPort):
 
     def inspect(self, sandbox_name: str) -> SshConfigSnapshot:
         """Run ``ssh -G`` for the sandbox host and return parsed option values."""
-        result = self._runner.run(["ssh", "-G", f"{sandbox_name}.sbx"], check=False)
+        result = self._runner.run(
+            ["ssh", "-G", f"{sandbox_name}.sbx"],
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
+        )
         if result.returncode != 0:
             return SshConfigSnapshot(returncode=result.returncode, values={})
         return SshConfigSnapshot(

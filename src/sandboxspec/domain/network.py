@@ -9,11 +9,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, cast
+from typing import cast
 
 from sandboxspec.domain import values
 from sandboxspec.domain import variables as variable_resolver
 from sandboxspec.domain.catalog import ProfileRuleSpec
+from sandboxspec.domain.operations import WhitespaceHandling
 
 
 class RuleDecision(StrEnum):
@@ -92,7 +93,7 @@ class NetworkRule:
     def __post_init__(self) -> None:
         object.__setattr__(self, "decision", _coerce_decision(self.decision))
 
-    def identity(self) -> tuple[Any, ...]:
+    def identity(self) -> tuple[object, ...]:
         """Return the full rule identity used for deduplication."""
         return (
             str(self.decision),
@@ -103,7 +104,7 @@ class NetworkRule:
             self.query,
         )
 
-    def target_identity(self) -> tuple[Any, ...]:
+    def target_identity(self) -> tuple[object, ...]:
         """Return the target portion of a rule identity."""
         return (
             _normalize_destination(self.destination),
@@ -167,17 +168,19 @@ def _split_bracketed_host(normalized: str) -> tuple[str, str | None]:
     return host, rest[1:] if rest.startswith(":") else None
 
 
-def split_destination(value: str, *, strip_whitespace: bool = True) -> tuple[str, str | None]:
+def split_destination(
+    value: str, *, whitespace: WhitespaceHandling = WhitespaceHandling.STRIP
+) -> tuple[str, str | None]:
     """Split a destination into a normalized host and optional port.
 
     Args:
         value: Destination such as ``example.com:443`` or ``[::1]:8443``.
-        strip_whitespace: Whether surrounding whitespace is removed before parsing.
+        whitespace: Whether surrounding whitespace is removed before parsing.
 
     Returns:
         The normalized host and optional port string.
     """
-    normalized = value.strip() if strip_whitespace else value
+    normalized = value.strip() if whitespace is WhitespaceHandling.STRIP else value
     normalized = normalized.lower().rstrip(".")
     if normalized.startswith("["):
         return _split_bracketed_host(normalized)
@@ -207,26 +210,30 @@ def destination_covers(
     deny_destination: str,
     allow_destination: str,
     *,
-    strip_whitespace: bool = True,
+    whitespace: WhitespaceHandling = WhitespaceHandling.STRIP,
 ) -> bool:
     """Return whether a deny destination covers an allow destination."""
-    deny_host, deny_port = split_destination(deny_destination, strip_whitespace=strip_whitespace)
-    allow_host, allow_port = split_destination(allow_destination, strip_whitespace=strip_whitespace)
+    deny_host, deny_port = split_destination(deny_destination, whitespace=whitespace)
+    allow_host, allow_port = split_destination(allow_destination, whitespace=whitespace)
     if deny_port is not None and allow_port is not None and deny_port != allow_port:
         return False
     return host_pattern_covers(deny_host, allow_host)
 
 
-def _rule_from_config(entry: Mapping[str, Any], decision: RuleDecision | str) -> NetworkRule:
+def _rule_from_config(entry: Mapping[str, object], decision: RuleDecision | str) -> NetworkRule:
+    query_raw = entry.get("query") or {}
     query = tuple(
-        sorted((str(key), str(value)) for key, value in (entry.get("query") or {}).items())
+        sorted(
+            (str(key), str(value))
+            for key, value in cast("Mapping[object, object]", query_raw).items()
+        )
     )
     return NetworkRule(
         destination=str(entry["destination"]),
         decision=decision,
         protocol=str(entry.get("protocol", "tcp")),
-        method=entry.get("method"),
-        path=entry.get("path"),
+        method=cast("str | None", entry.get("method")),
+        path=cast("str | None", entry.get("path")),
         query=query,
         reason=str(entry.get("reason", "")),
     )
@@ -239,7 +246,7 @@ class ComposedRules:
     allows: list[NetworkRule] = field(default_factory=list)
     denies: list[NetworkRule] = field(default_factory=list)
     suppressed_allows: list[NetworkRule] = field(default_factory=list)
-    origins: dict[tuple[Any, ...], list[str]] = field(default_factory=dict)
+    origins: dict[tuple[object, ...], list[str]] = field(default_factory=dict)
     resolutions: list[tuple[str, variable_resolver.ResolvedValue]] = field(default_factory=list)
 
     def all_rules(self) -> list[NetworkRule]:
@@ -247,19 +254,19 @@ class ComposedRules:
         return [*self.denies, *self.allows]
 
 
-def _rule_mapping(entry: Mapping[str, Any] | ProfileRuleSpec) -> dict[str, Any]:
+def _rule_mapping(entry: Mapping[str, object] | ProfileRuleSpec) -> dict[str, object]:
     if isinstance(entry, ProfileRuleSpec):
         return entry.to_dict()
     return dict(entry)
 
 
 def _resolve_rule_entry(
-    entry: Mapping[str, Any] | ProfileRuleSpec,
+    entry: Mapping[str, object] | ProfileRuleSpec,
     where: str,
     decision: RuleDecision | str,
     variables: Mapping[str, str] | None,
     resolutions: list[tuple[str, variable_resolver.ResolvedValue]],
-) -> dict[str, Any]:
+) -> dict[str, object]:
     mapping = _rule_mapping(entry)
     destination = mapping.get("destination")
     if not isinstance(destination, str) or "${" not in destination:
@@ -267,10 +274,7 @@ def _resolve_rule_entry(
     resolved = variable_resolver.resolve_with_info(destination, variables or {}, where)
     resolutions.append((where, resolved))
     resolved_entry = {**mapping, "destination": resolved.resolved}
-    return cast(
-        "dict[str, Any]",
-        values.validate_rule(resolved_entry, where, decision=str(decision)),
-    )
+    return values.validate_rule(resolved_entry, where, decision=str(decision))
 
 
 @dataclass(frozen=True)

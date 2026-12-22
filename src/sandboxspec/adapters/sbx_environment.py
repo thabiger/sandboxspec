@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast, override
+from typing import cast, override
 
 from sandboxspec.adapters.config_files import file_sha256, load_yaml
 from sandboxspec.domain.environment import (
@@ -28,47 +28,66 @@ from sandboxspec.domain.errors import (
     SecurityBlock,
 )
 from sandboxspec.domain.guardrails import GuardrailFinding, validate_mode
-from sandboxspec.domain.project import ProjectSpec, WorkspaceContract
+from sandboxspec.domain.operations import (
+    CommandFailureMode,
+    CommandOptions,
+    Confirmation,
+    NativePlanApproval,
+)
+from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.services.ports import (
     CatalogReferenceResolver,
     CommandRunner,
+    EnvironmentCreateRequest,
+    EnvironmentRemoveRequest,
     NativeEnvironmentGateway,
 )
 
 logger = logging.getLogger(__name__)
 
 
-def _parse_sandbox_list(stdout: str) -> list[dict[str, Any]]:
+def _parse_sandbox_list(stdout: str) -> list[dict[str, object]]:
     try:
         payload: object = json.loads(stdout)
     except json.JSONDecodeError as exc:
         raise CapabilityError("could not parse `sbx ls --format json`") from exc
     if not isinstance(payload, list):
         raise CapabilityError("unexpected `sbx ls` response")
-    return [item for item in cast("list[object]", payload) if isinstance(item, dict)]
+    records: list[dict[str, object]] = [
+        cast("dict[str, object]", item)
+        for item in cast("list[object]", payload)
+        if isinstance(item, dict)
+    ]
+    return records
 
 
-def _parse_sandbox_info(name: str, raw: dict[str, Any]) -> SandboxInfo:
-    network_policy = (
-        raw.get("network_policy") if isinstance(raw.get("network_policy"), dict) else {}
+def _parse_sandbox_info(name: str, raw: Mapping[str, object]) -> SandboxInfo:
+    raw_network_policy = raw.get("network_policy")
+    network_policy: Mapping[str, object] = (
+        cast("Mapping[str, object]", raw_network_policy)
+        if isinstance(raw_network_policy, dict)
+        else {}
     )
+    raw_secrets = cast("list[object]", raw.get("secrets", []) or [])
     return SandboxInfo(
         name=str(raw.get("name", name)),
         id=str(raw.get("id", "")),
         agent=str(raw.get("agent", "")),
         state=str(raw.get("state", "")),
         detached=bool(raw.get("detached", False)),
-        cpus=int(raw.get("cpus", 0) or 0),
+        cpus=int(cast("int | str", raw.get("cpus", 0) or 0)),
         memory=str(raw.get("memory", "")),
-        ports=tuple(raw.get("ports", []) or []),
+        ports=tuple(cast("list[object]", raw.get("ports", []) or [])),
         workspace=raw.get("workspace"),
-        host_mounts=tuple(raw.get("host_mounts", []) or []),
-        runtime_mounts=tuple(raw.get("runtime_mounts", []) or []),
+        host_mounts=tuple(cast("list[object]", raw.get("host_mounts", []) or [])),
+        runtime_mounts=tuple(cast("list[object]", raw.get("runtime_mounts", []) or [])),
         effective_working_dir=str(raw.get("effective_working_dir", "")),
-        secrets=tuple(item for item in raw.get("secrets", []) or [] if isinstance(item, dict)),
-        mcp_servers=tuple(raw.get("mcp_servers", []) or []),
-        network_scope=str(cast("dict[str, object]", network_policy).get("scope", "")),
+        secrets=tuple(
+            cast("Mapping[str, object]", item) for item in raw_secrets if isinstance(item, dict)
+        ),
+        mcp_servers=tuple(cast("list[object]", raw.get("mcp_servers", []) or [])),
+        network_scope=str(network_policy.get("scope", "")),
         raw=raw,
     )
 
@@ -95,12 +114,12 @@ class SbxEnvironmentGateway(NativeEnvironmentGateway):
             raise CapabilityError("native environment loading requires a catalog resolver")
         return self._catalog
 
-    def list_sandboxes(self) -> list[dict[str, Any]]:
+    def list_sandboxes(self) -> list[dict[str, object]]:
         """List native sandboxes as parsed JSON records."""
         result = self._require_runner().run(["sbx", "ls", "--format", "json"])
         return _parse_sandbox_list(result.stdout)
 
-    def find_sandbox(self, name: str) -> dict[str, Any] | None:
+    def find_sandbox(self, name: str) -> dict[str, object] | None:
         """Return a named native sandbox record, or None."""
         for item in self.list_sandboxes():
             if item.get("name") == name:
@@ -116,7 +135,7 @@ class SbxEnvironmentGateway(NativeEnvironmentGateway):
             raise CapabilityError(f"could not parse `sbx inspect {name} --json`") from exc
         if not isinstance(raw, dict):
             raise CapabilityError("unexpected sandbox inspection response")
-        return _parse_sandbox_info(name, cast("dict[str, Any]", raw))
+        return _parse_sandbox_info(name, cast("dict[str, object]", raw))
 
     def plan_environment(
         self,
@@ -147,13 +166,7 @@ class SbxEnvironmentGateway(NativeEnvironmentGateway):
     @override
     def create_environment(
         self,
-        files: Sequence[NativeEnvFile],
-        name: str,
-        *,
-        confirmed: bool,
-        native_plan_approved: bool = False,
-        mode: str = "enforced",
-        workspace: WorkspaceContract | None = None,
+        request: EnvironmentCreateRequest,
     ) -> list[GuardrailFinding]:
         """Create a reviewed native environment while preserving native approval.
 
@@ -164,14 +177,8 @@ class SbxEnvironmentGateway(NativeEnvironmentGateway):
         returning. It never deletes or recreates a failed environment.
 
         Args:
-            files: Reviewed native environment layers in order.
-            name: Stable project sandbox name.
-            confirmed: Automation-level confirmation is present.
-            native_plan_approved: Pass native ``--force`` only for a reviewed
-                native plan.
-            mode: Project guardrail mode (enforced or warn).
-            workspace: Normalized workspace contract; defaults to mountless when
-                omitted for legacy callers.
+            request: Reviewed files, name, confirmation, native plan approval,
+                guardrail mode and optional workspace contract.
 
         Returns:
             Inspection warnings accepted in ``warn`` mode.
@@ -181,47 +188,55 @@ class SbxEnvironmentGateway(NativeEnvironmentGateway):
                 not match the contract, or enforced-mode findings exist.
             ConflictError: The name already exists or native creation failed.
         """
-        mode = validate_mode(mode)
-        if not confirmed:
+        mode = validate_mode(request.mode)
+        if request.confirmation is not Confirmation.CONFIRMED:
             raise SecurityBlock("explicit confirmation is required before creating a sandbox")
+        name = request.name
         if self.find_sandbox(name) is not None:
             raise ConflictError(
                 f"sandbox {name!r} already exists; refusing implicit adoption or replacement"
             )
         argv = ["sbx", "env", "create", "--name", name]
-        if native_plan_approved:
+        if request.native_plan is NativePlanApproval.APPROVED:
             # Only after the exact native plan is reviewed and bound to the
             # automation plan hash. This is never a default.
             argv.append("--force")
-        argv.extend(str(env.path) for env in files)
+        argv.extend(str(env.path) for env in request.files)
         code = self._require_runner().run_interactive(argv)
         if code != 0:
             raise ConflictError(f"native environment creation failed with exit status {code}")
         logger.info("created native environment: name=%s", name)
         info = self.inspect_sandbox(name)
-        if workspace is None:
+        if request.workspace is None:
             return assert_mountless(info, mode=mode)
-        return assert_workspace_contract(info, workspace, mode=mode)
+        return assert_workspace_contract(info, request.workspace, mode=mode)
 
-    def remove_environment(
-        self,
-        files: Sequence[NativeEnvFile],
-        name: str,
-        *,
-        confirmed: bool,
-    ) -> None:
-        """Stop and remove a native environment with explicit confirmation."""
-        if not confirmed:
+    @override
+    def remove_environment(self, request: EnvironmentRemoveRequest) -> None:
+        """Stop and remove a native environment with explicit confirmation.
+
+        Args:
+            request: Reviewed files, name and confirmation at the boundary.
+
+        Raises:
+            SecurityBlock: Confirmation is missing.
+            ConflictError: Native removal failed or the sandbox remains present.
+        """
+        if request.confirmation is not Confirmation.CONFIRMED:
             raise SecurityBlock("explicit confirmation is required before removing a sandbox")
+        name = request.name
         runner = self._require_runner()
-        runner.run(["sbx", "stop", name], check=False)
+        runner.run(
+            ["sbx", "stop", name],
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
+        )
         argv = [
             "sbx",
             "env",
             "rm",
             "--name",
             name,
-            *[str(env.path) for env in files],
+            *[str(env.path) for env in request.files],
         ]
         code = runner.run_interactive(argv)
         if code != 0:

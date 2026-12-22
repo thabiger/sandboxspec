@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from sandboxspec.domain import variables
 from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
@@ -55,11 +55,11 @@ _REGISTRY_EXPOSURE_FIELDS: tuple[_ExposureField, ...] = (
     ("value", "S06", "literal registry credentials are exposed in managed files"),
     ("command", "S07", "host command registry credential sources execute on the host"),
 )
-_OptionPredicate = Callable[[Mapping[str, Any], str], bool]
+_OptionPredicate = Callable[[Mapping[str, object], str], bool]
 
 
 def _exposure_findings(
-    values: Mapping[str, Any],
+    values: Mapping[str, object],
     fields: Sequence[_ExposureField],
     *,
     prefix: str,
@@ -74,19 +74,19 @@ def _exposure_findings(
     return findings
 
 
-def _option_flag_enabled(values: Mapping[str, Any], key: str) -> bool:
+def _option_flag_enabled(values: Mapping[str, object], key: str) -> bool:
     return values.get(key) is True
 
 
-def _option_configured(values: Mapping[str, Any], key: str) -> bool:
+def _option_configured(values: Mapping[str, object], key: str) -> bool:
     return values.get(key) not in (None, [])
 
 
-def _option_skills_exposed(values: Mapping[str, Any], key: str) -> bool:
+def _option_skills_exposed(values: Mapping[str, object], key: str) -> bool:
     return values.get(key) not in (None, "off")
 
 
-def _option_declared(values: Mapping[str, Any], key: str) -> bool:
+def _option_declared(values: Mapping[str, object], key: str) -> bool:
     return key in values
 
 
@@ -122,7 +122,7 @@ class NativeEnvFile:
 
     reference: str
     path: Path
-    data: dict[str, Any]
+    data: Mapping[str, object]
     sha256: str
     warnings: tuple[GuardrailFinding, ...] = ()
 
@@ -138,31 +138,31 @@ class SandboxInfo:
     detached: bool
     cpus: int
     memory: str
-    ports: tuple[dict[str, Any], ...]
-    workspace: Any
-    host_mounts: tuple[Any, ...]
-    runtime_mounts: tuple[Any, ...]
+    ports: tuple[object, ...]
+    workspace: object
+    host_mounts: tuple[object, ...]
+    runtime_mounts: tuple[object, ...]
     effective_working_dir: str
-    secrets: tuple[dict[str, Any], ...]
-    mcp_servers: tuple[Any, ...]
+    secrets: tuple[Mapping[str, object], ...]
+    mcp_servers: tuple[object, ...]
     network_scope: str
-    raw: Mapping[str, Any]
+    raw: Mapping[str, object]
 
 
-def _as_mapping(value: object, where: str) -> dict[str, Any]:
+def _as_mapping(value: object, where: str) -> dict[str, object]:
     if value is None:
         return {}
     if not isinstance(value, dict):
         raise SecurityBlock(f"{where} must be a mapping")
-    return cast("dict[str, Any]", value)
+    return cast("dict[str, object]", value)
 
 
-def _as_list(value: object, where: str) -> list[Any]:
+def _as_list(value: object, where: str) -> list[object]:
     if value is None:
         return []
     if not isinstance(value, list):
         raise SecurityBlock(f"{where} must be a list")
-    return cast("list[Any]", value)
+    return cast("list[object]", value)
 
 
 def _collect_env_findings(env: object, reference: str, findings: list[GuardrailFinding]) -> None:
@@ -185,7 +185,7 @@ def _is_valid_port(value: object) -> bool:
     return not isinstance(value, bool) and isinstance(value, int) and MIN_PORT <= value <= MAX_PORT
 
 
-def _validate_port_entry(entry: dict[str, Any], index: int) -> object:
+def _validate_port_entry(entry: Mapping[str, object], index: int) -> object:
     sandbox = entry.get("sandbox")
     host = entry.get("host")
     protocol = str(entry.get("protocol", "tcp4")).lower()
@@ -208,7 +208,7 @@ def _collect_port_findings(ports: object, reference: str, findings: list[Guardra
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise SecurityBlock(f"ports[{index}] must be a mapping")
-        host_ip = _validate_port_entry(cast("dict[str, Any]", entry), index)
+        host_ip = _validate_port_entry(cast("Mapping[str, object]", entry), index)
         if _is_non_loopback_port_host_ip(host_ip):
             findings.append(
                 GuardrailFinding(
@@ -222,7 +222,7 @@ def _collect_port_findings(ports: object, reference: str, findings: list[Guardra
 
 def _collect_secret_entry(
     service: str,
-    entry: dict[str, Any],
+    entry: Mapping[str, object],
     reference: str,
     findings: list[GuardrailFinding],
 ) -> None:
@@ -259,7 +259,7 @@ def _collect_secrets_findings(
     for service, entry in entries.items():
         if not isinstance(entry, dict):
             raise SecurityBlock(f"secrets.{service} must be a mapping")
-        _collect_secret_entry(service, cast("dict[str, Any]", entry), reference, findings)
+        _collect_secret_entry(service, cast("Mapping[str, object]", entry), reference, findings)
 
 
 def _collect_sandbox_options_findings(
@@ -283,14 +283,16 @@ def _collect_sandbox_options_findings(
             findings.append(GuardrailFinding(code, f"sandboxOptions.{field}", message, reference))
 
 
-def _registry_candidates(name: str, entry: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    candidates: list[tuple[str, dict[str, Any]]] = [(f"registries.{name}", entry)]
+def _registry_candidates(
+    name: str, entry: Mapping[str, object]
+) -> list[tuple[str, Mapping[str, object]]]:
+    candidates: list[tuple[str, Mapping[str, object]]] = [(f"registries.{name}", entry)]
     for nested in ("secret", "username"):
         value = entry.get(nested)
         if value is not None:
             if not isinstance(value, dict):
                 raise SecurityBlock(f"registries.{name}.{nested} must be a mapping")
-            candidates.append((f"registries.{name}.{nested}", cast("dict[str, Any]", value)))
+            candidates.append((f"registries.{name}.{nested}", cast("Mapping[str, object]", value)))
     return candidates
 
 
@@ -301,7 +303,7 @@ def _collect_registry_findings(
     for name, entry in registries.items():
         if not isinstance(entry, dict):
             raise SecurityBlock(f"registries.{name} must be a mapping")
-        for where, block in _registry_candidates(name, cast("dict[str, Any]", entry)):
+        for where, block in _registry_candidates(name, cast("Mapping[str, object]", entry)):
             findings.extend(
                 _exposure_findings(
                     block,
@@ -312,7 +314,7 @@ def _collect_registry_findings(
             )
 
 
-def _validate_host_workspace_clone(options: Mapping[str, Any], reference: str) -> None:
+def _validate_host_workspace_clone(options: Mapping[str, object], reference: str) -> None:
     clone = options.get("clone", False)
     if not isinstance(clone, bool):
         raise SecurityBlock(f"{reference}: workspace.clone must be a boolean")
@@ -325,7 +327,7 @@ def _validate_host_workspace_clone(options: Mapping[str, Any], reference: str) -
 def _host_workspace_options(value: object, reference: str) -> object:
     if not isinstance(value, dict):
         return value
-    options = cast("dict[str, Any]", value)
+    options = cast("dict[str, object]", value)
     allowed = {"path", "clone"}
     unknown = sorted(set(options) - allowed)
     if unknown:
@@ -376,7 +378,7 @@ def _validate_host_workspace_declaration(
         )
 
 
-def _validate_native_environment_header(data: Mapping[str, Any], reference: str) -> None:
+def _validate_native_environment_header(data: Mapping[str, object], reference: str) -> None:
     if data.get("schemaVersion") != "1":
         raise SecurityBlock(f'{reference}: schemaVersion must be the string "1"')
     if data.get("agent") != "opencode":
@@ -387,7 +389,7 @@ def _validate_native_environment_header(data: Mapping[str, Any], reference: str)
 
 
 def _collect_workspace_findings(
-    data: Mapping[str, Any],
+    data: Mapping[str, object],
     reference: str,
     *,
     host_root: str | Path | None,
@@ -415,7 +417,7 @@ def _collect_workspace_findings(
 
 
 def validate_native_environment(
-    data: Mapping[str, Any],
+    data: Mapping[str, object],
     reference: str,
     *,
     mode: str = "enforced",
@@ -490,7 +492,7 @@ def _merge_env_layer(merged: dict[str, str], env_file: NativeEnvFile) -> None:
         return
     if not isinstance(env, dict):
         raise ConfigError(f"{env_file.reference}: env must be a mapping")
-    for key, value in env.items():
+    for key, value in cast("Mapping[object, object]", env).items():
         _merge_env_entry(merged, env_file, key, value)
 
 
@@ -507,7 +509,7 @@ def collect_variables(files: Sequence[NativeEnvFile]) -> dict[str, str]:
     return merged
 
 
-def declared_kits(files: Sequence[NativeEnvFile]) -> list[dict[str, Any]]:
+def declared_kits(files: Sequence[NativeEnvFile]) -> list[dict[str, object]]:
     """Return declared native kit entries grouped by ordered environment layer."""
     return [
         {
@@ -537,7 +539,8 @@ def _port_host_ip_from_text(port: str) -> str:
 
 def _port_host_ip(sandbox: str, port: object) -> object:
     if isinstance(port, dict):
-        return port.get("host_ip") or port.get("hostIP")
+        port_record = cast("Mapping[object, object]", port)
+        return port_record.get("host_ip") or port_record.get("hostIP")
     if isinstance(port, str):
         return _port_host_ip_from_text(port)
     raise SecurityBlock(f"sandbox {sandbox} has an unrecognized port record: {port!r}")

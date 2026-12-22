@@ -7,6 +7,10 @@ from collections.abc import Sequence
 
 from sandboxspec import bootstrap
 from sandboxspec.domain.errors import Cancelled
+from sandboxspec.domain.operations import (
+    NativePlanApproval,
+    ProvisionMode,
+)
 from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints.cli import (
     add_confirm_hash_argument,
@@ -15,6 +19,7 @@ from sandboxspec.entrypoints.cli import (
     run_cli,
     settings_bound,
 )
+from sandboxspec.services.provision_project import ProvisionRequest
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +65,15 @@ def main_apply(
         typed_value=name,
     )
     result = service.provision(
-        context,
-        native_plan_approved=native_plan_approved,
-        resume=resume,
+        ProvisionRequest(
+            context=context,
+            mode=ProvisionMode.RESUME if resume else ProvisionMode.CREATE,
+            native_plan=(
+                NativePlanApproval.APPROVED
+                if native_plan_approved
+                else NativePlanApproval.UNAPPROVED
+            ),
+        )
     )
     logger.info("provision command completed: project=%s sandbox_id=%s", name, result.sandbox_id)
     print(presentation.format_provision_result(name, result))

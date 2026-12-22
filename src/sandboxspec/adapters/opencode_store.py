@@ -8,7 +8,7 @@ through pure domain rules.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -21,7 +21,10 @@ from sandboxspec.domain.opencode import (
     validate_config_document,
     validate_config_reference,
 )
-from sandboxspec.services.ports import CatalogReferenceResolver
+from sandboxspec.services.ports import (
+    CatalogReferenceResolver,
+    OpenCodeCompositionRequest,
+)
 from sandboxspec.services.ports import OpenCodeStore as OpenCodeStorePort
 
 
@@ -53,29 +56,33 @@ class OpenCodeStore(OpenCodeStorePort):
         validate_config_reference(path.suffix, reference)
         return validate_config_document(load_json(path), reference)
 
-    def compose_config(
-        self,
-        files: Sequence[str],
-        *,
-        local_endpoint: str | None = None,
-        inference_mode: str,
-        project_root: str | Path | None = None,
-        variables: Mapping[str, str] | None = None,
-    ) -> dict[str, object]:
+    def compose_config(self, request: OpenCodeCompositionRequest) -> dict[str, object]:
         """Compose and validate native OpenCode JSON files.
 
         Provider ``settings`` string values may use strict ``${NAME}`` variables
         resolved from the project sbxenv mapping before validation.
+
+        Args:
+            request: Ordered file references, inference mode, optional local
+                endpoint, project root and strict variables.
+
+        Returns:
+            Composed OpenCode configuration document.
+
+        Raises:
+            CapabilityError: A reference cannot be resolved or valid JSON parsed.
+            ConfigError: Composition or inference validation failed.
+            SecurityBlock: Credential-shaped text was found.
         """
         composed: dict[str, object] = {}
-        for reference in files:
-            document = self._read_document(reference, project_root=project_root)
+        for reference in request.files:
+            document = self._read_document(reference, project_root=request.project_root)
             composed = cast("dict[str, object]", merge_json(composed, document))
         return prepare_composed_config(
             composed,
-            local_endpoint=local_endpoint,
-            inference_mode=inference_mode,
-            variables=variables,
+            local_endpoint=request.local_endpoint,
+            inference_mode=request.inference_mode,
+            variables=request.variables,
         )
 
     def write_composed_config(self, path: str | Path, composed: Mapping[str, object]) -> Path:

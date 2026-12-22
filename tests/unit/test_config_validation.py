@@ -26,6 +26,7 @@ from sandboxspec.domain.catalog import (
     TemplateSpec,
 )
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.operations import ReferenceExistence, RuleTemplateMode
 from sandboxspec.domain.project import Receipt, WorkspaceContract, WorkspaceGitSpec
 
 
@@ -306,7 +307,7 @@ def test_destination_validation_precedence(destination: str, message: str) -> No
             {"destination": destination},
             "allow",
             decision="allow",
-            allow_template=True,
+            template_mode=RuleTemplateMode.ALLOWED,
         )
     assert str(excinfo.value) == message
 
@@ -366,7 +367,7 @@ def test_resolve_repo_path_error_precedence_and_boundaries(tmp_path: Path) -> No
     outside.write_text("a: 1\n", encoding="utf-8")
     (root / "link.yaml").symlink_to(outside)
     with pytest.raises(ConfigError) as excinfo:
-        config_files.resolve_repo_path(root, "link.yaml", must_exist=False)
+        config_files.resolve_repo_path(root, "link.yaml", existence=ReferenceExistence.OPTIONAL)
     assert str(excinfo.value) == "configuration path escapes the reviewed root: link.yaml"
 
 

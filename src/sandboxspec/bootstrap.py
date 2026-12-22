@@ -45,7 +45,7 @@ from sandboxspec.services.connect_project import (
     ConnectProjectService,
 )
 from sandboxspec.services.discover_capabilities import DiscoverCapabilitiesService
-from sandboxspec.services.host_baseline import HostBaselineService
+from sandboxspec.services.host_baseline import HostBaselinePorts, HostBaselineService
 from sandboxspec.services.manage_user_config import (
     ManageUserConfigPorts,
     ManageUserConfigService,
@@ -572,11 +572,13 @@ def build_host_baseline_service(
     security_issues: SettingAssertionProvider = _setting_assertion_issues
     policy_issues: HostPolicyIssueProvider = _HostPolicyIssueProvider(native_runner)
     return HostBaselineService(
-        catalog=catalog,
-        settings_gateway=gateway,
-        state=state,
-        security_issues=security_issues,
-        policy_issues=policy_issues,
+        HostBaselinePorts(
+            catalog=catalog,
+            settings_gateway=gateway,
+            state=state,
+            security_issues=security_issues,
+            policy_issues=policy_issues,
+        )
     )
 
 

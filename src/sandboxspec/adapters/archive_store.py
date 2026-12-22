@@ -13,7 +13,7 @@ import shutil
 import tarfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from sandboxspec.adapters.state_store import BackupIndex, atomic_write_json
 from sandboxspec.domain.backup import (
@@ -107,14 +107,14 @@ def _read_manifest_json(path: Path) -> object:
         raise BackupError(f"backup manifest is invalid JSON: {exc}") from exc
 
 
-def _archive_record(manifest: Mapping[str, Any]) -> Mapping[str, Any]:
+def _archive_record(manifest: Mapping[str, object]) -> Mapping[str, object]:
     archive_record = manifest.get("archive")
     if not isinstance(archive_record, dict):
         raise BackupError("backup archive metadata is missing")
-    return cast("Mapping[str, Any]", archive_record)
+    return cast("Mapping[str, object]", archive_record)
 
 
-def _archive_file(directory: Path, archive_record: Mapping[str, Any]) -> Path:
+def _archive_file(directory: Path, archive_record: Mapping[str, object]) -> Path:
     archive = directory / str(archive_record.get("path", "backup.tar.gz"))
     if not archive.is_file():
         raise BackupError("backup archive is missing")
@@ -174,19 +174,23 @@ class ArchiveStore(BackupArchiveGateway):
         """Remove a staging directory after a failed backup."""
         shutil.rmtree(staging, ignore_errors=True)
 
-    def load_manifest(self, backup_dir: str | Path) -> dict[str, Any]:
-        """Load and schema-check a backup manifest."""
+    def load_manifest(self, backup_dir: str | Path) -> dict[str, object]:
+        """Load and schema-check a backup manifest.
+
+        Raises:
+            BackupError: The manifest file is missing, not JSON or malformed.
+        """
         path = Path(backup_dir) / "manifest.json"
         if not path.is_file():
             raise BackupError(f"backup manifest is missing: {path}")
         return validate_manifest_document(_read_manifest_json(path))
 
-    def _verify_archive_checksum(self, archive: Path, archive_record: Mapping[str, Any]) -> None:
+    def _verify_archive_checksum(self, archive: Path, archive_record: Mapping[str, object]) -> None:
         expected = archive_record.get("sha256")
         if not isinstance(expected, str) or self.sha256(archive) != expected:
             raise BackupError("backup archive checksum does not match the manifest")
 
-    def _guest_archive_path(self, directory: Path, manifest: Mapping[str, Any]) -> Path:
+    def _guest_archive_path(self, directory: Path, manifest: Mapping[str, object]) -> Path:
         archive_record = _archive_record(manifest)
         archive = _archive_file(directory, archive_record)
         self._verify_archive_checksum(archive, archive_record)
@@ -195,7 +199,7 @@ class ArchiveStore(BackupArchiveGateway):
     def _validate_guest_backup(
         self,
         directory: Path,
-        manifest: Mapping[str, Any],
+        manifest: Mapping[str, object],
         *,
         max_uncompressed_gib: int,
     ) -> None:
@@ -205,8 +209,19 @@ class ArchiveStore(BackupArchiveGateway):
 
     def validate_backup(
         self, backup_dir: str | Path, *, max_uncompressed_gib: int
-    ) -> dict[str, Any]:
-        """Validate a backup manifest, archive checksum and archive members."""
+    ) -> dict[str, object]:
+        """Validate a backup manifest, archive checksum and archive members.
+
+        Args:
+            backup_dir: Completed backup directory containing the manifest.
+            max_uncompressed_gib: Maximum allowed uncompressed archive size.
+
+        Returns:
+            The validated manifest document.
+
+        Raises:
+            BackupError: The manifest, archive or completion rules do not hold.
+        """
         directory = Path(backup_dir)
         manifest = self.load_manifest(directory)
         workspace_backup = manifest.get("workspace_backup", "guest-archive")

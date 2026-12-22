@@ -13,7 +13,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, cast
+from typing import cast
 
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.errors import (
@@ -22,6 +22,7 @@ from sandboxspec.domain.errors import (
     ConflictError,
     SecurityBlock,
 )
+from sandboxspec.domain.operations import Confirmation
 from sandboxspec.domain.secrets import display_argv, redact_text
 
 TRUE_TEXT = "true"
@@ -59,8 +60,8 @@ class SettingMeta:
 
     key: str
     type: SettingType
-    value: Any
-    default: Any
+    value: object
+    default: object
     source: str
     description: str = ""
     requires_restart: bool = False
@@ -77,8 +78,8 @@ class SettingChange:
 
     action: str
     key: str
-    current: Any
-    desired: Any
+    current: object
+    desired: object
     source: str
     native_type: SettingType
     argv: tuple[str, ...]
@@ -105,8 +106,8 @@ class AssertionViolation:
     """One failed generic setting assertion."""
 
     key: str
-    expected: Any
-    actual: Any
+    expected: object
+    actual: object
     source: str
     reason: str
 
@@ -346,13 +347,13 @@ def plan_settings(
 def actionable_changes(
     changes: Sequence[SettingChange],
     *,
-    confirmed: bool,
+    confirmation: Confirmation,
 ) -> list[SettingChange]:
     """Validate confirmation and env-override blocks, returning actionable changes.
 
     Args:
         changes: Reviewed setting changes produced by :func:`plan_settings`.
-        confirmed: Caller approved the exact reviewed plan.
+        confirmation: Whether the caller approved the exact reviewed plan.
 
     Returns:
         Changes that are not already effectively unchanged.
@@ -360,7 +361,7 @@ def actionable_changes(
     Raises:
         SecurityBlock: Confirmation is missing or an env override blocks apply.
     """
-    if not confirmed:
+    if confirmation is not Confirmation.CONFIRMED:
         raise SecurityBlock("explicit confirmation is required before applying host settings")
     actionable = [change for change in changes if not change.effective_unchanged]
     blocked = [change for change in actionable if change.blocked_reason]

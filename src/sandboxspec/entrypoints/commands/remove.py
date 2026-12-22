@@ -6,6 +6,7 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
+from sandboxspec.domain.operations import UnverifiedBackupAcknowledgement
 from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints.cli import (
     add_confirm_hash_argument,
@@ -35,7 +36,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     data = service.plan(
         context,
         inspection,
-        acknowledge_unverified=args.acknowledge_unverified,
+        acknowledgement=(
+            UnverifiedBackupAcknowledgement.ACKNOWLEDGED
+            if args.acknowledge_unverified
+            else UnverifiedBackupAcknowledgement.NOT_ACKNOWLEDGED
+        ),
     )
     reviewed = presentation.build_remove_plan(data)
     presentation.print_plan(reviewed.title, reviewed.body, digest=reviewed.digest)

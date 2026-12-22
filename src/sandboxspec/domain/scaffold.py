@@ -14,6 +14,10 @@ from pathlib import Path
 
 from sandboxspec.domain import values, variables
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.operations import (
+    TemplateLayerPresence,
+    WorkspaceMountMode,
+)
 from sandboxspec.domain.project import normalize_inference_endpoint
 
 LOCAL_DEFAULT_PROFILES = ("local-llm", "local-only")
@@ -139,10 +143,119 @@ def validate_inference_mode(inference_mode: str) -> str:
     return inference_mode
 
 
-def starter_environment(name: str, *, host_workspace: bool = False) -> dict[str, object]:
-    """Return the schema-1 native environment layer data for a scaffolded project."""
-    data: dict[str, object] = {"schemaVersion": "1", "name": name, "agent": "opencode"}
-    if host_workspace:
+@dataclass(frozen=True)
+class StarterEnvironmentRequest:
+    """Inputs for building the project-owned native environment layer data.
+
+    Args:
+        name: Validated project and sandbox name written into the layer.
+        workspace_mount: Mountless default or explicit host workspace contract.
+    """
+
+    name: str
+    workspace_mount: WorkspaceMountMode = WorkspaceMountMode.NONE
+
+
+@dataclass(frozen=True)
+class WorkspaceBlockRequest:
+    """Inputs for building the starter manifest workspace block.
+
+    Args:
+        name: Validated project name used for the mountless guest directory.
+        workspace_mount: Mountless default or explicit host workspace contract.
+    """
+
+    name: str
+    workspace_mount: WorkspaceMountMode = WorkspaceMountMode.NONE
+
+
+@dataclass(frozen=True)
+class EnvironmentFilesRequest:
+    """Inputs for ordered environment layer references in a starter manifest.
+
+    Args:
+        name: Project name of the final project-owned layer.
+        template: Catalog template name.
+        template_layer: Whether the template has a dedicated native layer.
+    """
+
+    name: str
+    template: str
+    template_layer: TemplateLayerPresence = TemplateLayerPresence.ABSENT
+
+
+@dataclass(frozen=True)
+class StarterProfileRequest:
+    """Inputs for deriving the reviewed starter profile set.
+
+    Args:
+        template_name: Template whose recommendations seed the profile set.
+        recommended_profiles: Ordered template-recommended profiles.
+        extra_profiles: Additional profiles appended after recommendations.
+        excluded_profiles: Recommended or local-default profiles to omit.
+        inference_mode: ``local-only`` or ``hosted`` inference composition mode.
+    """
+
+    template_name: str
+    recommended_profiles: Sequence[str] = ()
+    extra_profiles: Sequence[str] = ()
+    excluded_profiles: Sequence[str] = ()
+    inference_mode: str = "local-only"
+
+
+@dataclass(frozen=True)
+class ProfileSelectionRequest:
+    """Inputs for validating an explicit starter profile selection.
+
+    Args:
+        profiles: Explicit profile names to validate and deduplicate.
+        inference_mode: ``local-only`` or ``hosted`` inference composition mode.
+    """
+
+    profiles: Sequence[str]
+    inference_mode: str = "local-only"
+
+
+@dataclass(frozen=True)
+class StarterManifestSpec:
+    """Inputs for building the project-owned starter composition manifest.
+
+    Args:
+        name: Validated project and sandbox name.
+        template: Validated catalog template name.
+        profiles: Ordered reviewed starter profiles.
+        connection: OpenCode connection strategy (``desktop-ssh`` or ``managed-server``).
+        workspace_mount: Mountless default or explicit host workspace contract.
+        inference_mode: ``local-only`` or ``hosted`` inference composition mode.
+        local_endpoint: Optional local inference endpoint URL or variable reference.
+        template_layer: Whether the template has a dedicated native layer.
+    """
+
+    name: str
+    template: str
+    profiles: Sequence[str]
+    connection: str = "desktop-ssh"
+    workspace_mount: WorkspaceMountMode = WorkspaceMountMode.NONE
+    inference_mode: str = "local-only"
+    local_endpoint: str | None = None
+    template_layer: TemplateLayerPresence = TemplateLayerPresence.ABSENT
+
+
+def starter_environment(request: StarterEnvironmentRequest) -> dict[str, object]:
+    """Return the schema-1 native environment layer data for a scaffolded project.
+
+    Args:
+        request: Project name and reviewed workspace mount mode.
+
+    Returns:
+        Native environment document with legacy keys in stable order.
+    """
+    data: dict[str, object] = {
+        "schemaVersion": "1",
+        "name": request.name,
+        "agent": "opencode",
+    }
+    if request.workspace_mount is WorkspaceMountMode.HOST:
         data["workspace"] = ".."
     return data
 
@@ -184,38 +297,49 @@ def _require_local_only_profile(profiles: Sequence[str], inference_mode: str) ->
         )
 
 
-def derive_starter_profiles(
-    recommended_profiles: Sequence[str],
-    *,
-    template_name: str,
-    extra_profiles: Sequence[str] = (),
-    excluded_profiles: Sequence[str] = (),
-    inference_mode: str = "local-only",
-) -> list[str]:
-    """Build the reviewed starter profile set for a template and inference mode."""
-    validate_inference_mode(inference_mode)
-    excluded = set(excluded_profiles)
+def derive_starter_profiles(request: StarterProfileRequest) -> list[str]:
+    """Build the reviewed starter profile set for a template and inference mode.
+
+    Args:
+        request: Template recommendation context, profile adjustments and mode.
+
+    Returns:
+        Ordered starter profile names after validation.
+
+    Raises:
+        ConfigError: The inference mode or excluded profile is invalid, or a
+            local-only selection omits the required ``local-only`` profile.
+    """
+    validate_inference_mode(request.inference_mode)
+    excluded = set(request.excluded_profiles)
     profiles = _apply_excluded_profiles(
-        list(recommended_profiles), excluded_profiles, template_name
+        list(request.recommended_profiles), request.excluded_profiles, request.template_name
     )
-    profiles = _apply_extra_profiles(profiles, extra_profiles)
-    if inference_mode == "local-only":
+    profiles = _apply_extra_profiles(profiles, request.extra_profiles)
+    if request.inference_mode == "local-only":
         profiles = _apply_local_defaults(profiles, excluded)
-    _require_local_only_profile(profiles, inference_mode)
+    _require_local_only_profile(profiles, request.inference_mode)
     return profiles
 
 
-def validate_profile_selection(
-    profiles: Sequence[str],
-    *,
-    inference_mode: str = "local-only",
-) -> list[str]:
-    """Validate and deduplicate an explicit starter profile selection."""
-    validate_inference_mode(inference_mode)
-    ordered = list(dict.fromkeys(profiles))
+def validate_profile_selection(request: ProfileSelectionRequest) -> list[str]:
+    """Validate and deduplicate an explicit starter profile selection.
+
+    Args:
+        request: Explicit profile names and the selected inference mode.
+
+    Returns:
+        Deduplicated profile names in first-seen order.
+
+    Raises:
+        ConfigError: The selection is empty, the mode is invalid or local-only
+            inference omits the required ``local-only`` profile.
+    """
+    validate_inference_mode(request.inference_mode)
+    ordered = list(dict.fromkeys(request.profiles))
     if not ordered:
         raise ConfigError("starter profile selection may not be empty")
-    _require_local_only_profile(ordered, inference_mode)
+    _require_local_only_profile(ordered, request.inference_mode)
     return ordered
 
 
@@ -264,70 +388,88 @@ def build_inference_block(
     return _hosted_inference_block(local_endpoint)
 
 
-def build_workspace_block(*, name: str, host_workspace: bool = False) -> dict[str, object]:
-    """Build the manifest workspace block for host or mountless layout."""
-    if host_workspace:
+def build_workspace_block(request: WorkspaceBlockRequest) -> dict[str, object]:
+    """Build the manifest workspace block for host or mountless layout.
+
+    Args:
+        request: Project name and reviewed workspace mount mode.
+
+    Returns:
+        Workspace mapping using host-existing or mountless-init semantics.
+    """
+    if request.workspace_mount is WorkspaceMountMode.HOST:
         return {"mount": "host", "git": {"mode": "existing"}}
     return {
-        "directory": f"/home/agent/workspace/{name}",
+        "directory": f"/home/agent/workspace/{request.name}",
         "git": {"mode": "init", "branch": "main"},
     }
 
 
-def build_environment_files(
-    *,
-    name: str,
-    template: str,
-    template_layer_exists: bool = False,
-) -> list[str]:
-    """Build ordered environment layer references for a scaffolded project."""
+def build_environment_files(request: EnvironmentFilesRequest) -> list[str]:
+    """Build ordered environment layer references for a scaffolded project.
+
+    Args:
+        request: Project name, template name and template layer presence.
+
+    Returns:
+        Ordered catalog/project environment layer references.
+    """
     files = ["catalog:environments/base.sbxenv.yaml"]
-    if template != "base" and template_layer_exists:
-        files.append(f"catalog:environments/{template}.sbxenv.yaml")
-    files.append(f"{name}.sbxenv.yaml")
+    if request.template != "base" and request.template_layer is TemplateLayerPresence.PRESENT:
+        files.append(f"catalog:environments/{request.template}.sbxenv.yaml")
+    files.append(f"{request.name}.sbxenv.yaml")
     return files
 
 
-def build_starter_manifest(
-    *,
-    name: str,
-    template: str,
-    profiles: Sequence[str],
-    connection: str = "desktop-ssh",
-    host_workspace: bool = False,
-    inference_mode: str = "local-only",
-    local_endpoint: str | None = None,
-    template_layer_exists: bool = False,
-) -> dict[str, object]:
-    """Build the project-owned composition manifest for a starter."""
-    validate_connection(connection)
-    validate_inference_mode(inference_mode)
+def build_starter_manifest(request: StarterManifestSpec) -> dict[str, object]:
+    """Build the project-owned composition manifest for a starter.
+
+    Args:
+        request: Validated starter identity, profiles, connection, workspace,
+            inference and template layer options.
+
+    Returns:
+        Manifest mapping preserving the legacy key order and values.
+
+    Raises:
+        ConfigError: Connection, inference mode, profiles, endpoint or
+            template-profile composition is invalid.
+    """
+    validate_connection(request.connection)
+    validate_inference_mode(request.inference_mode)
     inference_block, opencode_files = build_inference_block(
-        profiles,
-        inference_mode=inference_mode,
-        local_endpoint=local_endpoint,
+        request.profiles,
+        inference_mode=request.inference_mode,
+        local_endpoint=request.local_endpoint,
     )
     return {
         "schema_version": 1,
-        "name": name,
+        "name": request.name,
         "environment": {
             "files": build_environment_files(
-                name=name,
-                template=template,
-                template_layer_exists=template_layer_exists,
+                EnvironmentFilesRequest(
+                    name=request.name,
+                    template=request.template,
+                    template_layer=request.template_layer,
+                )
             )
         },
-        "template": template,
+        "template": request.template,
         "network": {
-            "profiles": list(profiles),
+            "profiles": list(request.profiles),
             "additional_profiles": [],
             "allow": [],
             "deny": [],
         },
-        "workspace": build_workspace_block(name=name, host_workspace=host_workspace),
+        "workspace": build_workspace_block(
+            WorkspaceBlockRequest(
+                name=request.name,
+                workspace_mount=request.workspace_mount,
+            )
+        ),
         "opencode": {
             "files": opencode_files,
-            "connection": connection,
+            "connection": request.connection,
         },
         "inference": inference_block,
         "secrets": {"references": []},

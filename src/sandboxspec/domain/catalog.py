@@ -16,6 +16,7 @@ from typing import Protocol, cast
 
 from sandboxspec.domain import values
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.operations import RuleTemplateMode
 
 
 class CatalogSettings(Protocol):
@@ -311,7 +312,7 @@ class ProfileRuleSpec:
             self._raw_mapping(),
             "network rule",
             decision=self.decision,
-            allow_template=True,
+            template_mode=RuleTemplateMode.ALLOWED,
         )
         object.__setattr__(self, "destination", cast("str", validated["destination"]))
         object.__setattr__(self, "reason", _optional_str(validated.get("reason")))

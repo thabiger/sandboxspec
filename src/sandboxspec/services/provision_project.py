@@ -16,17 +16,39 @@ from sandboxspec.domain import environment as environment_domain
 from sandboxspec.domain.errors import ConflictError, SecurityBlock
 from sandboxspec.domain.guardrails import GuardrailFinding
 from sandboxspec.domain.network import PolicyApplyResult, PolicyPlan
+from sandboxspec.domain.operations import (
+    Confirmation,
+    NativePlanApproval,
+    ProvisionMode,
+    ReceiptAdoptionMode,
+)
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.domain.templates import BootstrapResult
 from sandboxspec.services import policy_reconciliation
 from sandboxspec.services import project_commissioning as commissioning
 from sandboxspec.services import project_context as context_service
 from sandboxspec.services.guest_bootstrap import GuestBootstrapService
+from sandboxspec.services.ports import EnvironmentCreateRequest
 from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
 from sandboxspec.services.project_context import ProjectContext
 from sandboxspec.services.receipts import ProvisionReceiptRequest
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ProvisionRequest:
+    """Reviewed provisioning inputs for creating or resuming one project.
+
+    Args:
+        context: Fully loaded project context.
+        mode: Fresh creation (default) or resume of interrupted commissioning.
+        native_plan: Approval to pass native ``--force`` to the reviewed plan.
+    """
+
+    context: ProjectContext
+    mode: ProvisionMode = ProvisionMode.CREATE
+    native_plan: NativePlanApproval = NativePlanApproval.UNAPPROVED
 
 
 @dataclass(frozen=True)
@@ -110,32 +132,33 @@ class ProvisionProjectService:
         """Run security, workspace, host baseline and disk preflight checks."""
         commissioning.preflight(context, self._ports)
 
-    def _check_existing(self, context: ProjectContext, *, resume: bool) -> None:
+    def _check_existing(self, request: ProvisionRequest) -> None:
+        context = request.context
         existing = self._ports.environment.find_sandbox(context.project.name)
-        if existing is not None and not resume:
+        if existing is not None and request.mode is not ProvisionMode.RESUME:
             raise ConflictError(
                 f"sandbox {context.project.name!r} already exists; use reconciliation, "
                 "or `--resume` to finish commissioning an interrupted create"
             )
-        if existing is None and resume:
+        if existing is None and request.mode is ProvisionMode.RESUME:
             raise ConflictError(f"cannot resume: sandbox {context.project.name!r} does not exist")
 
     def _create_and_inspect(
         self,
-        context: ProjectContext,
-        *,
-        native_plan_approved: bool,
-        resume: bool,
+        request: ProvisionRequest,
     ) -> tuple[str, list[GuardrailFinding]]:
+        context = request.context
         creation_warnings: list[GuardrailFinding] = []
-        if not resume:
+        if request.mode is not ProvisionMode.RESUME:
             creation_warnings = self._ports.environment.create_environment(
-                context.files,
-                context.project.name,
-                confirmed=True,
-                native_plan_approved=native_plan_approved,
-                mode=context.mode,
-                workspace=context.project.workspace,
+                EnvironmentCreateRequest(
+                    files=context.files,
+                    name=context.project.name,
+                    confirmation=Confirmation.CONFIRMED,
+                    native_plan=request.native_plan,
+                    mode=context.mode,
+                    workspace=context.project.workspace,
+                )
             )
         info = self._ports.environment.inspect_sandbox(context.project.name)
         inspection_warnings = environment_domain.assert_project_identity(
@@ -146,17 +169,11 @@ class ProvisionProjectService:
 
     def _provision_locked(
         self,
-        context: ProjectContext,
-        *,
-        native_plan_approved: bool,
-        resume: bool,
+        request: ProvisionRequest,
     ) -> ProvisionResult:
+        context = request.context
         name = context.project.name
-        sandbox_id, warnings = self._create_and_inspect(
-            context,
-            native_plan_approved=native_plan_approved,
-            resume=resume,
-        )
+        sandbox_id, warnings = self._create_and_inspect(request)
         policy_service = policy_reconciliation.PolicyReconciliationService(self._ports.policy)
         planned_policy = commissioning.load_policy_plan(context, self._ports)
         if planned_policy.conflicts:
@@ -166,7 +183,11 @@ class ProvisionProjectService:
         native_after = (
             policy_result.native_rules if policy_result else policy_service.load_native_rules()
         )
-        adopted = commissioning.adopted_rule_ids(context, native_after, only_without_receipt=True)
+        adopted = commissioning.adopted_rule_ids(
+            context,
+            native_after,
+            adoption=ReceiptAdoptionMode.WITHOUT_RECEIPT_ONLY,
+        )
         bootstrap = GuestBootstrapService(self._ports.guest).bootstrap_guest(name, context.template)
         commissioning.initialize_workspace(context, self._ports)
         commissioning.deploy_config(context, self._ports)
@@ -205,13 +226,7 @@ class ProvisionProjectService:
             inherited_rule_ids=inherited_rule_ids,
         )
 
-    def provision(
-        self,
-        context: ProjectContext,
-        *,
-        native_plan_approved: bool = False,
-        resume: bool = False,
-    ) -> ProvisionResult:
+    def provision(self, request: ProvisionRequest) -> ProvisionResult:
         """Create and commission a project after plan approval.
 
         Runs security, workspace, baseline and disk preflight, takes the
@@ -224,10 +239,8 @@ class ProvisionProjectService:
         reviewed plan confirmation and for a separate explicit removal decision.
 
         Args:
-            context: Fully loaded project context.
-            native_plan_approved: Use native ``--force`` only after the reviewed
-                native environment plan has been approved.
-            resume: Continue commissioning an existing interrupted create.
+            request: Loaded project context, fresh/resume mode and native plan
+                approval state.
 
         Returns:
             Successful provision result including sandbox ID and policy ownership.
@@ -235,19 +248,21 @@ class ProvisionProjectService:
         Raises:
             SecurityBlock: Preflight or effective security verification failed.
             ConflictError: The sandbox exists unexpectedly or policy conflicts.
+
+        Side effects:
+            Holds the project state lock, creates a native sandbox, mutates guest
+            and native policy state, writes a receipt and appends journal events.
         """
+        context = request.context
         commissioning.preflight(context, self._ports)
-        self._check_existing(context, resume=resume)
+        self._check_existing(request)
         name = context.project.name
+        resume = request.mode is ProvisionMode.RESUME
         logger.info("provisioning project %s (resume=%s)", name, resume)
         with context.state.lock(f"project-{name}"):
             context.state.journal("provision.start", {"project": name, "resume": resume})
             try:
-                result = self._provision_locked(
-                    context,
-                    native_plan_approved=native_plan_approved,
-                    resume=resume,
-                )
+                result = self._provision_locked(request)
             except Exception as exc:
                 error_text = redact_text(str(exc))
                 context.state.journal(
@@ -259,4 +274,4 @@ class ProvisionProjectService:
         return result
 
 
-__all__ = ["ProvisionPlanData", "ProvisionProjectService", "ProvisionResult"]
+__all__ = ["ProvisionPlanData", "ProvisionProjectService", "ProvisionRequest", "ProvisionResult"]

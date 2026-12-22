@@ -7,13 +7,14 @@ overwritten; partial writes are removed when a later write fails.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 import yaml
 
 from sandboxspec.domain import values
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.services.ports import ScaffoldFileWriteRequest
 
 _MANIFEST_HEADER = (
     "# Project-owned sandbox composition; reviewed catalog layers are\n"
@@ -74,28 +75,35 @@ class WorkspaceFiles:
         root = Path(project_root).resolve()
         return tuple(pattern for pattern in patterns if _pattern_matches(root, pattern))
 
-    def write_scaffold_files(
-        self,
-        config_dir: str | Path,
-        manifest_path: str | Path,
-        environment_path: str | Path,
-        *,
-        environment_data: Mapping[str, object],
-        manifest_data: Mapping[str, object],
-    ) -> list[Path]:
-        """Write reviewed scaffold documents exclusively and return created paths."""
-        directory = Path(config_dir)
-        manifest = Path(manifest_path)
-        environment = Path(environment_path)
+    def write_scaffold_files(self, request: ScaffoldFileWriteRequest) -> list[Path]:
+        """Write reviewed scaffold documents exclusively and return created paths.
+
+        Args:
+            request: Validated configuration paths and YAML-compatible documents.
+
+        Returns:
+            Created environment and manifest paths in creation order.
+
+        Raises:
+            FileExistsError: A target path already exists.
+            OSError: The configuration directory or a target file cannot be written.
+
+        Side effects:
+            Creates the configuration directory, writes both files and removes
+            any created file again when a later write fails.
+        """
+        directory = Path(request.config_dir)
+        manifest = Path(request.manifest_path)
+        environment = Path(request.environment_path)
         directory.mkdir(parents=True, exist_ok=True, mode=0o755)
         created: list[Path] = []
         try:
             with environment.open("x", encoding="utf-8") as handle:
-                handle.write(yaml.safe_dump(dict(environment_data), sort_keys=False))
+                handle.write(yaml.safe_dump(dict(request.environment_data), sort_keys=False))
             created.append(environment)
             with manifest.open("x", encoding="utf-8") as handle:
                 handle.write(_MANIFEST_HEADER)
-                handle.write(yaml.safe_dump(dict(manifest_data), sort_keys=False))
+                handle.write(yaml.safe_dump(dict(request.manifest_data), sort_keys=False))
             created.append(manifest)
         except Exception:
             self.remove_created(created)

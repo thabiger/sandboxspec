@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
 
 from sandboxspec.domain import network as network_domain
 from sandboxspec.domain.catalog import ProfileRuleSpec, ProfileSpec
@@ -28,6 +27,7 @@ from sandboxspec.domain.network import (
     PolicyViolation,
     RuleDecision,
 )
+from sandboxspec.domain.operations import DuplicateOriginPolicy
 from sandboxspec.services.ports import NativePolicyGateway, ProfileCatalog
 
 logger = logging.getLogger(__name__)
@@ -35,14 +35,24 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ProfileCompositionRequest:
-    """Inputs for composing profile and project network rules."""
+    """Inputs for composing profile and project network rules.
 
-    profiles: ProfileCatalog
+    Args:
+        profile_names: Ordered profile names to compose (duplicates ignored).
+        project_allow: Project-scoped allow rule entries.
+        project_deny: Project-scoped deny rule entries.
+        project_root: Optional project-owned configuration root.
+        variables: Optional strict ``${NAME}`` resolution mapping.
+        profiles: Profile catalog port; required by the module function and
+            filled from the bound service catalog when omitted there.
+    """
+
     profile_names: Sequence[str]
-    project_allow: Sequence[Mapping[str, Any] | ProfileRuleSpec]
-    project_deny: Sequence[Mapping[str, Any] | ProfileRuleSpec]
+    project_allow: Sequence[Mapping[str, object] | ProfileRuleSpec]
+    project_deny: Sequence[Mapping[str, object] | ProfileRuleSpec]
     project_root: str | Path | None = None
     variables: Mapping[str, str] | None = None
+    profiles: ProfileCatalog | None = None
 
 
 def _load_profile_chain(
@@ -82,11 +92,11 @@ def _ordered_profiles(
 class _CompositionBuilder:
     composed: ComposedRules
     variables: Mapping[str, str] | None
-    seen_rules: set[tuple[Any, ...]] = field(default_factory=set)
+    seen_rules: set[tuple[object, ...]] = field(default_factory=set)
 
     def _resolve_rule(
         self,
-        entry: Mapping[str, Any] | ProfileRuleSpec,
+        entry: Mapping[str, object] | ProfileRuleSpec,
         where: str,
         decision: RuleDecision,
     ) -> NetworkRule:
@@ -102,7 +112,8 @@ class _CompositionBuilder:
     def _target_for(self, decision: RuleDecision) -> list[NetworkRule]:
         return self.composed.allows if decision == RuleDecision.ALLOW else self.composed.denies
 
-    def _record_origin(self, identity: tuple[Any, ...], origin: str) -> None:
+    def _record_origin(self, identity: tuple[object, ...], origin: str) -> None:
+        """Append the contributing profile or project origin for one rule identity."""
         self.composed.origins.setdefault(identity, []).append(origin)
 
     def _record_rule(
@@ -111,11 +122,12 @@ class _CompositionBuilder:
         *,
         target: list[NetworkRule],
         origin: str,
-        keep_duplicate_origin: bool,
+        duplicate_origins: DuplicateOriginPolicy,
     ) -> None:
+        """Record one rule once and optionally its duplicate source origin."""
         identity = rule.identity()
         if identity in self.seen_rules:
-            if keep_duplicate_origin:
+            if duplicate_origins is DuplicateOriginPolicy.RECORD:
                 self._record_origin(identity, origin)
             return
         self.seen_rules.add(identity)
@@ -123,6 +135,7 @@ class _CompositionBuilder:
         self._record_origin(identity, origin)
 
     def add_profile_rules(self, name: str, profile: ProfileSpec) -> None:
+        """Resolve and record one profile's allow and deny rules in order."""
         for decision, entries in (
             (RuleDecision.ALLOW, profile.allow),
             (RuleDecision.DENY, profile.deny),
@@ -135,14 +148,15 @@ class _CompositionBuilder:
                     rule,
                     target=target,
                     origin=name,
-                    keep_duplicate_origin=True,
+                    duplicate_origins=DuplicateOriginPolicy.RECORD,
                 )
 
     def add_project_rules(
         self,
         decision: RuleDecision,
-        entries: Sequence[Mapping[str, Any] | ProfileRuleSpec],
+        entries: Sequence[Mapping[str, object] | ProfileRuleSpec],
     ) -> None:
+        """Resolve and record project allow or deny rules without duplicate origins."""
         target = self._target_for(decision)
         for index, entry in enumerate(entries):
             where = f"project.network.{decision}[{index}]"
@@ -151,10 +165,11 @@ class _CompositionBuilder:
                 rule,
                 target=target,
                 origin="project",
-                keep_duplicate_origin=False,
+                duplicate_origins=DuplicateOriginPolicy.SKIP,
             )
 
     def suppress_allows(self) -> None:
+        """Move allows covered by a composed deny into suppressed allows in order."""
         deny_rules = list(self.composed.denies)
         kept_allows: list[NetworkRule] = []
         for rule in self.composed.allows:
@@ -174,8 +189,21 @@ def compose_profiles(request: ProfileCompositionRequest) -> ComposedRules:
     Profile and project rule destinations may contain strict ``${NAME}``
     placeholders resolved from ``request.variables`` before validation and
     composition.
+
+    Args:
+        request: Ordered profile names, project rules, catalog and variables.
+
+    Returns:
+        Composed desired allow/deny rules, suppression and origin metadata.
+
+    Raises:
+        ConfigError: The catalog is missing, a profile extends cycle, a rule or
+            template is invalid or a template variable is unresolved.
     """
-    ordered = _ordered_profiles(request.profiles, request.profile_names, request.project_root)
+    profiles = request.profiles
+    if profiles is None:
+        raise ConfigError("profile catalog is required for network policy composition")
+    ordered = _ordered_profiles(profiles, request.profile_names, request.project_root)
     builder = _CompositionBuilder(ComposedRules(), request.variables)
     for name, profile in ordered:
         builder.add_profile_rules(name, profile)
@@ -259,28 +287,22 @@ class PolicyReconciliationService:
         """Load parsed native network policy rules through the gateway."""
         return self._gateway.list_rules()
 
-    def compose_profiles(
-        self,
-        profile_names: Sequence[str],
-        project_allow: Sequence[Mapping[str, Any] | ProfileRuleSpec],
-        project_deny: Sequence[Mapping[str, Any] | ProfileRuleSpec],
-        *,
-        project_root: str | Path | None = None,
-        variables: Mapping[str, str] | None = None,
-    ) -> ComposedRules:
-        """Compose profiles and project rules using the bound profile catalog."""
+    def compose_profiles(self, request: ProfileCompositionRequest) -> ComposedRules:
+        """Compose profiles and project rules using the bound profile catalog.
+
+        Args:
+            request: Composition request; the service fills its bound catalog.
+
+        Returns:
+            Composed desired rules with suppression and origin metadata.
+
+        Raises:
+            ConfigError: No profile catalog is bound to this service or the
+                composition inputs are invalid.
+        """
         if self._profiles is None:
             raise ConfigError("profile catalog is required for network policy composition")
-        return compose_profiles(
-            ProfileCompositionRequest(
-                profiles=self._profiles,
-                profile_names=profile_names,
-                project_allow=project_allow,
-                project_deny=project_deny,
-                project_root=project_root,
-                variables=variables,
-            )
-        )
+        return compose_profiles(replace(request, profiles=self._profiles))
 
     def plan_policy(
         self,

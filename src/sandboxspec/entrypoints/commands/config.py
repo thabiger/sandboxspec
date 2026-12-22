@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
+from sandboxspec.domain.operations import UserConfigSeedMode
 from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints.cli import build_command_parser, run_cli, settings_bound
 
@@ -31,7 +32,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     catalog_root = app.catalog_root()
     service = bootstrap.build_manage_user_config_service(catalog_root, settings=app.settings)
-    created = service.seed(force=args.force)
+    created = service.seed(
+        mode=UserConfigSeedMode.OVERWRITE if args.force else UserConfigSeedMode.REFUSE_EXISTING
+    )
     for line in presentation.format_config_seed_output(service.user_config_root, created):
         print(line)
     return 0

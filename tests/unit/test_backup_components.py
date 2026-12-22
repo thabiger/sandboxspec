@@ -42,6 +42,12 @@ from sandboxspec.domain.errors import (
     ConfigError,
     ConflictError,
 )
+from sandboxspec.domain.operations import (
+    CommandFailureMode,
+    CommandOptions,
+    ReferenceExistence,
+    WorkspaceMountMode,
+)
 from sandboxspec.domain.project import (
     BackupIndexEntry,
     ProjectSpec,
@@ -50,7 +56,11 @@ from sandboxspec.domain.project import (
 )
 from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints.commands import backup as backup_command
-from sandboxspec.services.backup_project import BackupProjectPorts, BackupProjectService
+from sandboxspec.services.backup_project import (
+    BackupProjectPorts,
+    BackupProjectService,
+    BackupRequest,
+)
 from sandboxspec.services.ports import BackupArchiveGateway, StateRepository
 from sandboxspec.services.receipts import BackupReceiptUpdate
 from tests.support import new_backup_id, repository
@@ -176,16 +186,17 @@ def _host_project(project: ProjectSpec, host_dir: Path) -> ProjectSpec:
 
 
 def _plan(*, host_mounted: bool = False) -> BackupPlan:
+    workspace_mount = WorkspaceMountMode.HOST if host_mounted else WorkspaceMountMode.NONE
     return BackupPlan(
         backup_id=_FIXED_BACKUP_ID,
         project="demo-api",
         sandbox=_sandbox_info(),
         workspace="/home/agent/workspace/demo-api",
-        categories=backup_domain.backup_categories(host_mounted=host_mounted),
+        categories=backup_domain.backup_categories(workspace_mount=workspace_mount),
         session_count=0,
-        archive_estimate=backup_domain.backup_archive_estimate(host_mounted=host_mounted),
+        archive_estimate=backup_domain.backup_archive_estimate(workspace_mount=workspace_mount),
         warnings=[],
-        workspace_mount=backup_domain.backup_workspace_mount(host_mounted=host_mounted),
+        workspace_mount=backup_domain.backup_workspace_mount(workspace_mount=workspace_mount),
     )
 
 
@@ -255,12 +266,10 @@ class _FakeRunner:
         self,
         argv: Sequence[str],
         *,
-        timeout: float | None = None,
-        check: bool = True,
-        cwd: str | Path | None = None,
-        env: object = None,
+        options: CommandOptions | None = None,
     ) -> Any:
-        del timeout, cwd, env
+        resolved = options if options is not None else CommandOptions()
+        check = resolved.failure_mode is CommandFailureMode.RAISE
         args = list(argv)
         self.events.append(f"runner.run:{' '.join(args)}:check={check}")
         self.calls.append((args, check))
@@ -281,10 +290,10 @@ class _FakeResolver:
         reference: str,
         *,
         project_root: str | Path | None = None,
-        must_exist: bool = True,
+        existence: ReferenceExistence = ReferenceExistence.REQUIRED,
         allowed_suffixes: tuple[str, ...] | None = None,
     ) -> Path:
-        del must_exist, allowed_suffixes
+        del existence, allowed_suffixes
         self.events.append(f"resolver.resolve:{reference}:{project_root}")
         self.requests.append((reference, project_root))
         return self.mapping[reference]
@@ -590,29 +599,29 @@ def test_domain_backup_constants_rules_and_timestamp() -> None:
         ".npmrc",
         ".pypirc",
     )
-    assert backup_domain.backup_categories(host_mounted=False) == [
+    assert backup_domain.backup_categories(workspace_mount=WorkspaceMountMode.NONE) == [
         "source",
         "git",
         "sessions",
         "configuration",
     ]
-    assert backup_domain.backup_categories(host_mounted=True) == [
+    assert backup_domain.backup_categories(workspace_mount=WorkspaceMountMode.HOST) == [
         "sessions",
         "configuration",
     ]
-    assert backup_domain.backup_archive_estimate(host_mounted=False) == (
+    assert backup_domain.backup_archive_estimate(workspace_mount=WorkspaceMountMode.NONE) == (
         "bounded by workspace size and backup.max_archive_gib"
     )
-    assert backup_domain.backup_archive_estimate(host_mounted=True) == (
+    assert backup_domain.backup_archive_estimate(workspace_mount=WorkspaceMountMode.HOST) == (
         "source not archived (host-owned workspace; host backup is authoritative)"
     )
-    assert backup_domain.backup_workspace_mount(host_mounted=False) == "none"
-    assert backup_domain.backup_workspace_mount(host_mounted=True) == "host"
-    assert backup_domain.manifest_notes(host_mounted=False) == [
+    assert backup_domain.backup_workspace_mount(workspace_mount=WorkspaceMountMode.NONE) == "none"
+    assert backup_domain.backup_workspace_mount(workspace_mount=WorkspaceMountMode.HOST) == "host"
+    assert backup_domain.manifest_notes(workspace_mount=WorkspaceMountMode.NONE) == [
         "Hashes prove integrity of captured bytes, not trustworthiness of guest content.",
         "Credentials, caches and common secret files are excluded; this is not a lossless archive.",
     ]
-    assert backup_domain.manifest_notes(host_mounted=True) == [
+    assert backup_domain.manifest_notes(workspace_mount=WorkspaceMountMode.HOST) == [
         "Hashes prove integrity of captured bytes, not trustworthiness of guest content.",
         "Workspace source is host-owned and was not archived; host backup and VCS "
         "are authoritative.",
@@ -672,7 +681,7 @@ def test_domain_manifest_builder_guest_and_host_shapes() -> None:
         "complete": True,
         "restore_test_status": "not-run",
         "verified_at": None,
-        "notes": backup_domain.manifest_notes(host_mounted=False),
+        "notes": backup_domain.manifest_notes(workspace_mount=WorkspaceMountMode.NONE),
     }
 
     host_plan = _plan(host_mounted=True)
@@ -694,7 +703,9 @@ def test_domain_manifest_builder_guest_and_host_shapes() -> None:
     assert host_manifest["git"] is None
     assert host_manifest["categories_included"] == ["sessions", "configuration"]
     assert host_manifest["sessions"] == {"count": 0, "ids": [], "path": None}
-    assert host_manifest["notes"] == backup_domain.manifest_notes(host_mounted=True)
+    assert host_manifest["notes"] == backup_domain.manifest_notes(
+        workspace_mount=WorkspaceMountMode.HOST
+    )
 
 
 def test_domain_manifest_validation_helpers() -> None:
@@ -1036,7 +1047,12 @@ def test_service_create_mountless_call_order_and_artifacts(repo_root: Path, tmp_
     events: list[str] = []
     setup = _mountless_setup(repo_root, tmp_path, events)
     result_obj = setup.service.create(
-        setup.project, setup.files, setup.platform, repo_root=repo_root
+        BackupRequest(
+            project=setup.project,
+            files=setup.files,
+            platform=setup.platform,
+            repo_root=repo_root,
+        )
     )
     stage_name = f".{_FIXED_BACKUP_ID}.tmp"
     staging = setup.state.path("backups", stage_name)
@@ -1136,7 +1152,7 @@ def _expected_mountless_manifest(result_obj: BackupResult, repo_root: Path) -> d
         "complete": True,
         "restore_test_status": "not-run",
         "verified_at": None,
-        "notes": backup_domain.manifest_notes(host_mounted=False),
+        "notes": backup_domain.manifest_notes(workspace_mount=WorkspaceMountMode.NONE),
     }
 
 
@@ -1146,7 +1162,12 @@ def test_service_create_manifest_bytes_modes_index_and_journal(
     events: list[str] = []
     setup = _mountless_setup(repo_root, tmp_path, events)
     result_obj = setup.service.create(
-        setup.project, setup.files, setup.platform, repo_root=repo_root
+        BackupRequest(
+            project=setup.project,
+            files=setup.files,
+            platform=setup.platform,
+            repo_root=repo_root,
+        )
     )
     expected = _expected_mountless_manifest(result_obj, repo_root)
     assert result_obj.manifest == expected
@@ -1203,11 +1224,13 @@ def test_service_create_host_mounted_skips_source_archive_and_git(
         effective_working_dir=str(host_dir.resolve()),
     )
     result_obj = setup.service.create(
-        host_project,
-        setup.files,
-        setup.platform,
-        repo_root=repo_root,
-        project_root=host_dir,
+        BackupRequest(
+            project=host_project,
+            files=setup.files,
+            platform=setup.platform,
+            repo_root=repo_root,
+            project_root=host_dir,
+        )
     )
     assert result_obj.backup_id == _FIXED_BACKUP_ID
     assert result_obj.archive_sha256 is None
@@ -1219,7 +1242,9 @@ def test_service_create_host_mounted_skips_source_archive_and_git(
     assert manifest["categories_included"] == ["sessions", "configuration"]
     assert manifest["categories_excluded"] == list(EXCLUDES)
     assert manifest["sessions"] == {"count": 0, "ids": [], "path": None}
-    assert manifest["notes"] == backup_domain.manifest_notes(host_mounted=True)
+    assert manifest["notes"] == backup_domain.manifest_notes(
+        workspace_mount=WorkspaceMountMode.HOST
+    )
     assert (
         manifest["configuration_hashes"]["project"]
         == hashlib.sha256(project_file.read_bytes()).hexdigest()
@@ -1243,7 +1268,14 @@ def test_service_create_copy_failure_cleans_staging_and_skips_guest_rm(
         caplog.at_level(logging.INFO, logger="sandboxspec.services.backup_project"),
         pytest.raises(BackupError) as excinfo,
     ):
-        setup.service.create(setup.project, setup.files, setup.platform, repo_root=repo_root)
+        setup.service.create(
+            BackupRequest(
+                project=setup.project,
+                files=setup.files,
+                platform=setup.platform,
+                repo_root=repo_root,
+            )
+        )
     assert str(excinfo.value) == "native backup copy failed: copy failed <redacted>"
     assert list(setup.state.path("backups").iterdir()) == []
     assert BackupIndex(setup.state).list() == []
@@ -1268,7 +1300,14 @@ def test_service_create_validation_failure_cleans_staging(repo_root: Path, tmp_p
     setup = _mountless_setup(repo_root, tmp_path, events)
     setup.runner.member = "../evil"
     with pytest.raises(BackupError) as excinfo:
-        setup.service.create(setup.project, setup.files, setup.platform, repo_root=repo_root)
+        setup.service.create(
+            BackupRequest(
+                project=setup.project,
+                files=setup.files,
+                platform=setup.platform,
+                repo_root=repo_root,
+            )
+        )
     assert str(excinfo.value) == "archive entry escapes the workspace: '../evil'"
     assert list(setup.state.path("backups").iterdir()) == []
     assert setup.guest.export_calls == []
@@ -1283,7 +1322,14 @@ def test_service_create_export_failure_stops_after_capture_and_cleans_staging(
     setup = _mountless_setup(repo_root, tmp_path, events)
     setup.guest.export_error = AppError("session export failed")
     with pytest.raises(AppError, match="session export failed"):
-        setup.service.create(setup.project, setup.files, setup.platform, repo_root=repo_root)
+        setup.service.create(
+            BackupRequest(
+                project=setup.project,
+                files=setup.files,
+                platform=setup.platform,
+                repo_root=repo_root,
+            )
+        )
     assert setup.guest.archive_calls
     assert len(setup.guest.run_calls) == 1
     assert setup.guest.export_calls
@@ -1304,7 +1350,14 @@ def test_service_create_conflict_rejects_existing_final_directory(
     final = setup.state.path("backups", _FIXED_BACKUP_ID)
     final.mkdir()
     with pytest.raises(ConflictError) as excinfo:
-        setup.service.create(setup.project, setup.files, setup.platform, repo_root=repo_root)
+        setup.service.create(
+            BackupRequest(
+                project=setup.project,
+                files=setup.files,
+                platform=setup.platform,
+                repo_root=repo_root,
+            )
+        )
     assert str(excinfo.value) == (
         f"backup staging/final directory already exists: {_FIXED_BACKUP_ID}"
     )
@@ -1364,16 +1417,16 @@ class _StubBackupService:
         self.plan_calls.append(project)
         return self.plan_result
 
-    def create(
-        self,
-        project: ProjectSpec,
-        files: Sequence[NativeEnvFile],
-        platform: object,
-        *,
-        repo_root: str | Path,
-        project_root: str | Path | None = None,
-    ) -> BackupResult:
-        self.create_calls.append((project, files, platform, repo_root, project_root))
+    def create(self, request: BackupRequest) -> BackupResult:
+        self.create_calls.append(
+            (
+                request.project,
+                request.files,
+                request.platform,
+                request.repo_root,
+                request.project_root,
+            )
+        )
         return self.create_result
 
 

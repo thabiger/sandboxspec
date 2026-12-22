@@ -28,6 +28,7 @@ from sandboxspec.domain.opencode import (
     prepare_composed_config,
     resolve_settings_strings,
 )
+from sandboxspec.domain.operations import WorkspaceMountMode
 
 _NON_LOOPBACK = "192.0.2.1"
 _MANIFEST_KEYS = [
@@ -81,16 +82,17 @@ def _native_env_data(workspace: object) -> dict[str, Any]:
 
 
 def _manifest_plan(*, host_mounted: bool) -> BackupPlan:
+    workspace_mount = WorkspaceMountMode.HOST if host_mounted else WorkspaceMountMode.NONE
     return BackupPlan(
         backup_id="demo-api-20310203t040506z",
         project="demo-api",
         sandbox=_sandbox_info(),
         workspace="/home/agent/workspace/demo-api",
-        categories=backup_domain.backup_categories(host_mounted=host_mounted),
+        categories=backup_domain.backup_categories(workspace_mount=workspace_mount),
         session_count=0,
-        archive_estimate=backup_domain.backup_archive_estimate(host_mounted=host_mounted),
+        archive_estimate=backup_domain.backup_archive_estimate(workspace_mount=workspace_mount),
         warnings=[],
-        workspace_mount=backup_domain.backup_workspace_mount(host_mounted=host_mounted),
+        workspace_mount=backup_domain.backup_workspace_mount(workspace_mount=workspace_mount),
     )
 
 

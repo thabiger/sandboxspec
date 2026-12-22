@@ -15,6 +15,7 @@ from sandboxspec.entrypoints.cli import (
     run_cli,
     settings_bound,
 )
+from sandboxspec.services.backup_project import BackupRequest
 from sandboxspec.services.receipts import BackupReceiptUpdate
 
 logger = logging.getLogger(__name__)
@@ -50,11 +51,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         typed_value=name,
     )
     result = service.create(
-        context.project,
-        context.files,
-        context.platform,
-        repo_root=context.root,
-        project_root=context.project_root,
+        BackupRequest(
+            project=context.project,
+            files=context.files,
+            platform=context.platform,
+            repo_root=context.root,
+            project_root=context.project_root,
+        )
     )
     bootstrap.build_receipt_service(context).record_backup(
         context,

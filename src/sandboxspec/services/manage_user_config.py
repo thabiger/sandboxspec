@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sandboxspec.domain.errors import ConfigError, ConflictError
+from sandboxspec.domain.operations import UserConfigSeedMode
 from sandboxspec.services.ports import WorkspaceFilesGateway
 
 _USER_FILES = ("platform.yaml",)
@@ -54,18 +55,21 @@ class ManageUserConfigService:
             exists=self._ports.files.is_directory(self._user_config_root),
         )
 
-    def seed(self, *, force: bool) -> list[Path]:
+    def seed(self, *, mode: UserConfigSeedMode) -> list[Path]:
         """Seed allowlisted user configuration files from the catalog.
 
         Args:
-            force: Whether existing user configuration files may be overwritten.
+            mode: Overwrite existing files or refuse existing targets.
 
         Returns:
             Created or overwritten target paths in allowlisted order.
 
         Raises:
             ConfigError: The catalog root or a shipped source file is missing.
-            ConflictError: A target exists and ``force`` is false.
+            ConflictError: A target exists and ``mode`` is refuse-existing.
+
+        Side effects:
+            Copies shipped configuration files to private user targets.
         """
         if self._catalog_root is None:
             raise ConfigError("catalog root is required to seed user configuration")
@@ -75,7 +79,7 @@ class ManageUserConfigService:
             (user_root / relative, catalog / "config" / relative) for relative in _USER_FILES
         ]
         for target, _source in targets:
-            if self._ports.files.path_exists(target) and not force:
+            if self._ports.files.path_exists(target) and mode is not UserConfigSeedMode.OVERWRITE:
                 raise ConflictError(
                     f"user configuration file already exists: {target} (use --force to overwrite)"
                 )

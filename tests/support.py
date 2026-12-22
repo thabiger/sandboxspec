@@ -16,14 +16,30 @@ from sandboxspec.adapters.sbx_guest import SbxGuestGateway
 from sandboxspec.domain.backup import backup_id_for
 from sandboxspec.domain.catalog import PlatformSpec, ProfileRuleSpec
 from sandboxspec.domain.environment import NativeEnvFile
+from sandboxspec.domain.operations import (
+    Confirmation,
+    NativePlanApproval,
+    ProvisionMode,
+    WorkspaceMountMode,
+)
 from sandboxspec.domain.project import ProjectSpec, WorkspaceContract
 from sandboxspec.domain.templates import BootstrapResult, TemplateChain, load_template_chain
 from sandboxspec.entrypoints import presentation
-from sandboxspec.services.backup_project import BackupProjectPorts, BackupProjectService
+from sandboxspec.services.backup_project import (
+    BackupProjectPorts,
+    BackupProjectService,
+    BackupRequest,
+)
 from sandboxspec.services.policy_reconciliation import ProfileCompositionRequest
 from sandboxspec.services.policy_reconciliation import compose_profiles as _compose_profiles
+from sandboxspec.services.ports import (
+    EnvironmentCreateRequest,
+    OpenCodeCompositionRequest,
+)
 from sandboxspec.services.project_context import config_hashes as _config_hashes
+from sandboxspec.services.provision_project import ProvisionRequest
 from sandboxspec.services.receipts import ProvisionReceiptRequest, ReceiptService
+from sandboxspec.services.scaffold_project import ScaffoldProjectRequest
 
 
 def repository(
@@ -39,8 +55,8 @@ def repository(
 def compose_profiles(  # noqa: PLR0913  # test helper mirrors composition request fields
     repo_root: str | Path,
     profile_names: Sequence[str],
-    project_allow: Sequence[Mapping[str, Any] | ProfileRuleSpec],
-    project_deny: Sequence[Mapping[str, Any] | ProfileRuleSpec],
+    project_allow: Sequence[Mapping[str, object] | ProfileRuleSpec],
+    project_deny: Sequence[Mapping[str, object] | ProfileRuleSpec],
     *,
     project_root: str | Path | None = None,
     variables: Mapping[str, str] | None = None,
@@ -48,12 +64,12 @@ def compose_profiles(  # noqa: PLR0913  # test helper mirrors composition reques
     """Compose profile rules through the policy reconciliation service."""
     return _compose_profiles(
         ProfileCompositionRequest(
-            profiles=repository(repo_root),
             profile_names=profile_names,
             project_allow=project_allow,
             project_deny=project_deny,
             project_root=project_root,
             variables=variables,
+            profiles=repository(repo_root),
         )
     )
 
@@ -122,12 +138,18 @@ def create_environment(  # noqa: PLR0913  # test helper forwards gateway keyword
 ) -> list[Any]:
     """Create a native environment through the adapter gateway."""
     return SbxEnvironmentGateway(runner).create_environment(
-        files,
-        name,
-        confirmed=confirmed,
-        native_plan_approved=native_plan_approved,
-        mode=mode,
-        workspace=workspace,
+        EnvironmentCreateRequest(
+            files=files,
+            name=name,
+            confirmation=Confirmation.CONFIRMED if confirmed else Confirmation.UNCONFIRMED,
+            native_plan=(
+                NativePlanApproval.APPROVED
+                if native_plan_approved
+                else NativePlanApproval.UNAPPROVED
+            ),
+            mode=mode,
+            workspace=workspace,
+        )
     )
 
 
@@ -142,11 +164,13 @@ def compose_opencode_config(  # noqa: PLR0913  # test helper forwards store keyw
 ) -> dict[str, object]:
     """Compose native OpenCode JSON through the adapter store."""
     return OpenCodeStore(repository(repo_root)).compose_config(
-        files,
-        local_endpoint=local_endpoint,
-        inference_mode=inference_mode,
-        project_root=project_root,
-        variables=variables,
+        OpenCodeCompositionRequest(
+            files=files,
+            local_endpoint=local_endpoint,
+            inference_mode=inference_mode,
+            project_root=project_root,
+            variables=variables,
+        )
     )
 
 
@@ -158,7 +182,15 @@ def scaffold_project(
 ) -> Any:
     """Scaffold project-owned config through the composition-root service builder."""
     service = bootstrap.build_scaffold_project_service(catalog_root)
-    return service.scaffold_project(project_root, **kwargs)
+    host_workspace = kwargs.pop("host_workspace", False)
+    if not isinstance(host_workspace, bool):
+        raise TypeError("host_workspace must be a boolean test helper input")
+    request = ScaffoldProjectRequest(
+        project_root=project_root,
+        workspace_mount=(WorkspaceMountMode.HOST if host_workspace else WorkspaceMountMode.NONE),
+        **kwargs,
+    )
+    return service.scaffold_project(request)
 
 
 def load_project_context(
@@ -226,9 +258,15 @@ def provision_project(
 ) -> Any:
     """Provision a project through the composition-root service builder."""
     return bootstrap.build_provision_project_service(context).provision(
-        context,
-        native_plan_approved=native_plan_approved,
-        resume=resume,
+        ProvisionRequest(
+            context=context,
+            mode=ProvisionMode.RESUME if resume else ProvisionMode.CREATE,
+            native_plan=(
+                NativePlanApproval.APPROVED
+                if native_plan_approved
+                else NativePlanApproval.UNAPPROVED
+            ),
+        )
     )
 
 
@@ -287,9 +325,11 @@ def create_backup(  # noqa: PLR0913  # test helper forwards backup service input
         hasher=ConfigFileHasher(),
     )
     return BackupProjectService(ports).create(
-        project,
-        files,
-        platform,
-        repo_root=repo_root,
-        project_root=project_root,
+        BackupRequest(
+            project=project,
+            files=files,
+            platform=platform,
+            repo_root=repo_root,
+            project_root=project_root,
+        )
     )

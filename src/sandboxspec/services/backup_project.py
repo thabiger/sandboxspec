@@ -12,7 +12,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import cast
 
 from sandboxspec.domain import values
 from sandboxspec.domain.backup import (
@@ -34,6 +34,11 @@ from sandboxspec.domain.errors import (
     BackupError,
     CapabilityError,
     ConflictError,
+)
+from sandboxspec.domain.operations import (
+    CommandFailureMode,
+    CommandOptions,
+    WorkspaceMountMode,
 )
 from sandboxspec.domain.project import BackupIndexEntry, ProjectSpec
 from sandboxspec.domain.secrets import redact_text
@@ -66,6 +71,25 @@ class BackupProjectPorts:
 
 
 @dataclass(frozen=True)
+class BackupRequest:
+    """Reviewed inputs for creating one manifest-backed project backup.
+
+    Args:
+        project: Validated project composition and workspace contract.
+        files: Ordered project native environment files.
+        platform: Effective platform backup limits.
+        repo_root: Catalog/repository root for legacy project files.
+        project_root: Optional project-owned workspace root.
+    """
+
+    project: ProjectSpec
+    files: Sequence[NativeEnvFile]
+    platform: PlatformSpec
+    repo_root: str | Path
+    project_root: str | Path | None = None
+
+
+@dataclass(frozen=True)
 class _BackupCapture:
     """Captured archive, session and Git values used to build one manifest."""
 
@@ -73,7 +97,15 @@ class _BackupCapture:
     archive_bytes: int | None
     archive_members: int | None
     session_ids: list[str]
-    git_state: dict[str, Any] | None
+    git_state: dict[str, object] | None
+
+
+def _workspace_mount(project: ProjectSpec) -> WorkspaceMountMode:
+    return (
+        WorkspaceMountMode.HOST
+        if project.workspace.mount == WorkspaceMountMode.HOST
+        else WorkspaceMountMode.NONE
+    )
 
 
 class BackupProjectService:
@@ -102,7 +134,7 @@ class BackupProjectService:
         info = self._ports.environment.inspect_sandbox(project.name)
         mode = project.security.mode
         findings = assert_workspace_contract(info, project.workspace, mode=mode)
-        host_mounted = project.workspace.mount == "host"
+        workspace_mount = _workspace_mount(project)
         warnings = [finding.display() for finding in findings]
         sessions = self._list_sessions(project, warnings)
         free = self._ports.archive.free_gib(self._ports.state.root)
@@ -113,11 +145,11 @@ class BackupProjectService:
             project=project.name,
             sandbox=info,
             workspace=project.workspace.directory,
-            categories=backup_categories(host_mounted=host_mounted),
+            categories=backup_categories(workspace_mount=workspace_mount),
             session_count=sessions,
-            archive_estimate=backup_archive_estimate(host_mounted=host_mounted),
+            archive_estimate=backup_archive_estimate(workspace_mount=workspace_mount),
             warnings=warnings,
-            workspace_mount=backup_workspace_mount(host_mounted=host_mounted),
+            workspace_mount=backup_workspace_mount(workspace_mount=workspace_mount),
         )
 
     def _archive_workspace(
@@ -127,9 +159,9 @@ class BackupProjectService:
         backup_id: str,
         platform: PlatformSpec,
         *,
-        host_mounted: bool,
+        workspace_mount: WorkspaceMountMode,
     ) -> tuple[str | None, int | None, int | None]:
-        if host_mounted:
+        if workspace_mount is WorkspaceMountMode.HOST:
             return None, None, None
         guest_archive = str(_GUEST_TMP_ROOT / f"sandboxspec-{backup_id}.tar.gz")
         self._ports.guest.archive_workspace(
@@ -138,7 +170,7 @@ class BackupProjectService:
         archive_path = staging / "backup.tar.gz"
         copy = self._ports.runner.run(
             ["sbx", "cp", f"{project.name}:{guest_archive}", str(archive_path)],
-            check=False,
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
         )
         if copy.returncode != 0:
             raise BackupError(f"native backup copy failed: {redact_text(copy.stderr)}")
@@ -162,9 +194,9 @@ class BackupProjectService:
         self,
         project: ProjectSpec,
         *,
-        host_mounted: bool,
-    ) -> dict[str, Any] | None:
-        if host_mounted:
+        workspace_mount: WorkspaceMountMode,
+    ) -> dict[str, object] | None:
+        if workspace_mount is WorkspaceMountMode.HOST:
             return None
         return self._ports.guest.git_state(project.name, project.workspace.directory)
 
@@ -175,21 +207,21 @@ class BackupProjectService:
         backup_id: str,
         platform: PlatformSpec,
         *,
-        host_mounted: bool,
+        workspace_mount: WorkspaceMountMode,
     ) -> _BackupCapture:
         archive_sha256, archive_bytes, archive_members = self._archive_workspace(
             project,
             staging,
             backup_id,
             platform,
-            host_mounted=host_mounted,
+            workspace_mount=workspace_mount,
         )
         return _BackupCapture(
             archive_sha256=archive_sha256,
             archive_bytes=archive_bytes,
             archive_members=archive_members,
             session_ids=self._export_sessions(project, staging),
-            git_state=self._git_state(project, host_mounted=host_mounted),
+            git_state=self._git_state(project, workspace_mount=workspace_mount),
         )
 
     @staticmethod
@@ -217,7 +249,7 @@ class BackupProjectService:
         project_file: Path,
         *,
         project_root: str | Path | None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         resolver, hasher = self._hashing_ports()
         opencode_hashes = {
             reference: hasher.file_sha256(
@@ -240,8 +272,8 @@ class BackupProjectService:
         self,
         plan: BackupPlan,
         capture: _BackupCapture,
-        configuration_hashes: Mapping[str, Any],
-    ) -> dict[str, Any]:
+        configuration_hashes: Mapping[str, object],
+    ) -> dict[str, object]:
         return build_backup_manifest(
             plan,
             BackupManifestData(
@@ -261,7 +293,7 @@ class BackupProjectService:
         backup_id: str,
         staging: Path,
         final_dir: Path,
-        manifest: dict[str, Any],
+        manifest: Mapping[str, object],
     ) -> None:
         self._ports.archive.write_manifest(staging, manifest)
         self._ports.archive.publish_staging(staging, final_dir)
@@ -277,25 +309,40 @@ class BackupProjectService:
         self._ports.state.journal(
             "backup.created", {"project": project.name, "backup_id": backup_id}
         )
+        sessions = cast("Mapping[str, object]", manifest["sessions"])
+        session_ids = cast("Sequence[object]", sessions["ids"])
         logger.info(
             "created backup: backup_id=%s project=%s sessions=%d",
             backup_id,
             project.name,
-            len(manifest["sessions"]["ids"]),
+            len(session_ids),
         )
 
-    def create(
-        self,
-        project: ProjectSpec,
-        files: Sequence[NativeEnvFile],
-        platform: PlatformSpec,
-        *,
-        repo_root: str | Path,
-        project_root: str | Path | None = None,
-    ) -> BackupResult:
-        """Create a manifest-backed backup of source, Git state and sessions."""
+    def create(self, request: BackupRequest) -> BackupResult:
+        """Create a manifest-backed backup of source, Git state and sessions.
+
+        Args:
+            request: Validated project, ordered files, platform limits and roots.
+
+        Returns:
+            Completed backup result with directory, manifest and archive digest.
+
+        Raises:
+            BackupError: Staging space or archive validation failed.
+            CapabilityError: The native copy failed or hashing ports are missing.
+            ConflictError: The staging or final backup directory already exists.
+
+        Side effects:
+            Copies and stages archive data, writes the manifest and backup index,
+            appends a journal event and discards staging when creation fails.
+        """
+        project = request.project
+        files = request.files
+        platform = request.platform
+        repo_root = request.repo_root
+        project_root = request.project_root
         plan = self.plan(project)
-        host_mounted = project.workspace.mount == "host"
+        workspace_mount = _workspace_mount(project)
         backup_id = plan.backup_id
         logger.info(
             "creating backup: backup_id=%s project=%s",
@@ -311,7 +358,7 @@ class BackupProjectService:
                 staging,
                 backup_id,
                 platform,
-                host_mounted=host_mounted,
+                workspace_mount=workspace_mount,
             )
             project_file = self._project_file(
                 project, repo_root=repo_root, project_root=project_root

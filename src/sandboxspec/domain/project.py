@@ -878,26 +878,45 @@ def _workspace_reason(receipt: Receipt | None, workspace: WorkspaceContract) -> 
     return "workspace mount contract changed (creation-time option)"
 
 
-def recreation_reasons(
-    *,
-    environment_hashes: Mapping[str, str],
-    receipt: Receipt | None,
-    inference: InferenceSpec,
-    opencode: OpencodeSpec,
-    workspace: WorkspaceContract,
-) -> list[str]:
-    """Return reasons the project requires recreation or migration."""
+@dataclass(frozen=True)
+class RecreationCheck:
+    """Inputs for determining whether a project requires recreation or migration.
+
+    Args:
+        environment_hashes: Current reference-to-digest native environment hashes.
+        receipt: Recorded ownership receipt, or None when absent.
+        inference: Desired inference composition.
+        opencode: Desired OpenCode connection composition.
+        workspace: Desired workspace mount contract.
+    """
+
+    environment_hashes: Mapping[str, str]
+    receipt: Receipt | None
+    inference: InferenceSpec
+    opencode: OpencodeSpec
+    workspace: WorkspaceContract
+
+
+def recreation_reasons(check: RecreationCheck) -> list[str]:
+    """Return reasons the project requires recreation or migration.
+
+    Args:
+        check: Current hashes, receipt and desired project composition.
+
+    Returns:
+        Ordered blocking reasons; empty when the existing sandbox matches.
+    """
     reasons: list[str] = []
-    if receipt_config_hashes(receipt).get("environment") != environment_hashes:
+    if receipt_config_hashes(check.receipt).get("environment") != check.environment_hashes:
         reasons.append("native environment layers changed (creation-time options or ports)")
-    if not receipt:
+    if not check.receipt:
         reasons.append("no ownership receipt exists for this sandbox")
     reasons.extend(
         reason
         for reason in (
-            _inference_reason(receipt, inference),
-            _connection_reason(receipt, opencode),
-            _workspace_reason(receipt, workspace),
+            _inference_reason(check.receipt, check.inference),
+            _connection_reason(check.receipt, check.opencode),
+            _workspace_reason(check.receipt, check.workspace),
         )
         if reason is not None
     )

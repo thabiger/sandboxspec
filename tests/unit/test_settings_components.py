@@ -21,6 +21,7 @@ from sandboxspec.domain.errors import (
     ConflictError,
     SecurityBlock,
 )
+from sandboxspec.domain.operations import Confirmation
 from sandboxspec.domain.settings import (
     AssertionViolation,
     SettingChange,
@@ -273,7 +274,7 @@ def test_apply_settings_with_fake_gateway_converges_and_skips() -> None:
     gateway = _FakeSettingsGateway(metadata)
     assert isinstance(gateway, NativeSettingsGateway)
     result_value = apply_settings_with_gateway(
-        gateway, changes, confirmed=True, extra_keys=("k", "u")
+        gateway, changes, confirmation=Confirmation.CONFIRMED, extra_keys=("k", "u")
     )
     assert result_value.applied == [changes[1], changes[2]]
     assert result_value.skipped == [changes[0]]
@@ -289,12 +290,12 @@ def test_apply_settings_confirmation_and_envvar_blocks_before_loading() -> None:
     changes = domain_settings.plan_settings(metadata, {"k": 2}, [])
     gateway = _FakeSettingsGateway(metadata)
     with pytest.raises(SecurityBlock) as excinfo:
-        apply_settings_with_gateway(gateway, changes, confirmed=False)
+        apply_settings_with_gateway(gateway, changes, confirmation=Confirmation.UNCONFIRMED)
     assert str(excinfo.value) == "explicit confirmation is required before applying host settings"
     assert gateway.load_calls == []
 
     with pytest.raises(SecurityBlock) as excinfo:
-        apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmation=Confirmation.CONFIRMED)
     assert str(excinfo.value) == "settings plan is blocked by environment overrides: k"
     assert gateway.load_calls == []
 
@@ -305,14 +306,14 @@ def test_apply_settings_rejects_stale_and_missing_before_execute() -> None:
     gateway = _FakeSettingsGateway(metadata)
     gateway.before = {"k": dataclasses.replace(metadata["k"], value=9)}
     with pytest.raises(ConflictError) as excinfo:
-        apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmation=Confirmation.CONFIRMED)
     assert str(excinfo.value) == ("settings plan is stale for k: observed 9, plan expected 1")
     assert gateway.executed == []
 
     gateway = _FakeSettingsGateway(metadata)
     gateway.before = {}
     with pytest.raises(ConflictError) as excinfo:
-        apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmation=Confirmation.CONFIRMED)
     assert str(excinfo.value) == "setting disappeared before apply: k"
     assert gateway.executed == []
 
@@ -323,14 +324,14 @@ def test_apply_settings_rejects_non_convergence_and_missing_after_execute() -> N
     gateway = _FakeSettingsGateway(metadata)
     gateway.after = {"k": dataclasses.replace(metadata["k"], value=99, source="override")}
     with pytest.raises(ConflictError) as excinfo:
-        apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmation=Confirmation.CONFIRMED)
     assert str(excinfo.value) == ("effective value did not converge for k: 99 (source: override)")
     assert gateway.executed == changes
 
     gateway = _FakeSettingsGateway(metadata)
     gateway.after = {}
     with pytest.raises(ConflictError) as excinfo:
-        apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmation=Confirmation.CONFIRMED)
     assert str(excinfo.value) == "setting disappeared after apply: k"
 
     metadata = {"k": _meta("k", "int", 1, default=0, source="override")}
@@ -338,7 +339,7 @@ def test_apply_settings_rejects_non_convergence_and_missing_after_execute() -> N
     gateway = _FakeSettingsGateway(metadata)
     gateway.after = dict(metadata)
     with pytest.raises(ConflictError) as excinfo:
-        apply_settings_with_gateway(gateway, changes, confirmed=True)
+        apply_settings_with_gateway(gateway, changes, confirmation=Confirmation.CONFIRMED)
     assert str(excinfo.value) == "setting override still present after unset: k"
 
 

@@ -13,6 +13,7 @@ from sandboxspec import bootstrap
 from sandboxspec.domain import scaffold as scaffold_domain
 from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import Cancelled, ConfigError, ConflictError
+from sandboxspec.domain.operations import WorkspaceMountMode
 from sandboxspec.domain.scaffold import (
     DEFAULT_LOCAL_ENDPOINT,
     InitSelection,
@@ -21,9 +22,13 @@ from sandboxspec.domain.scaffold import (
 )
 from sandboxspec.entrypoints import tui as entrypoint_tui
 from sandboxspec.entrypoints.commands import init as init_command
+from sandboxspec.services.ports import ScaffoldFileWriteRequest
 from sandboxspec.services.scaffold_project import (
     ScaffoldProjectPorts,
+    ScaffoldProjectRequest,
     ScaffoldProjectService,
+    StarterProfilesRequest,
+    ValidateStarterProfilesRequest,
 )
 
 
@@ -44,7 +49,7 @@ class _FakeScaffoldService:
         self.templates_dir = Path("/catalog/config/templates")
         self.validated_profiles: list[str] | None = None
         self.existing_root: Path | None = None
-        self.scaffold_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.scaffold_calls: list[ScaffoldProjectRequest] = []
         self.scaffold_result: ScaffoldResult | None = None
 
     def require_project_directory(self, project_root: str | Path) -> Path:
@@ -78,23 +83,15 @@ class _FakeScaffoldService:
             raise value
         return value
 
-    def starter_profiles(
-        self,
-        template_name: str,
-        *,
-        project_root: str | Path | None = None,
-        extra_profiles: Sequence[str] = (),
-        excluded_profiles: Sequence[str] = (),
-        inference_mode: str = "local-only",
-    ) -> list[str]:
+    def starter_profiles(self, request: StarterProfilesRequest) -> list[str]:
         self.events.append(
             (
                 "starter_profiles",
-                template_name,
-                project_root,
-                tuple(extra_profiles),
-                tuple(excluded_profiles),
-                inference_mode,
+                request.template_name,
+                request.project_root,
+                tuple(request.extra_profiles),
+                tuple(request.excluded_profiles),
+                request.inference_mode,
             )
         )
         return list(self.starter_profile_list)
@@ -114,26 +111,25 @@ class _FakeScaffoldService:
         self.events.append(("resolve_named_profile", name, project_root))
         return Path(f"/catalog/profiles/{name}.yaml")
 
-    def validate_starter_profiles(
-        self,
-        profiles: Sequence[str],
-        *,
-        project_root: str | Path | None = None,
-        inference_mode: str = "local-only",
-    ) -> list[str]:
+    def validate_starter_profiles(self, request: ValidateStarterProfilesRequest) -> list[str]:
         self.events.append(
-            ("validate_starter_profiles", tuple(profiles), project_root, inference_mode)
+            (
+                "validate_starter_profiles",
+                tuple(request.profiles),
+                request.project_root,
+                request.inference_mode,
+            )
         )
         if self.validated_profiles is not None:
             return list(self.validated_profiles)
-        return list(profiles)
+        return list(request.profiles)
 
     def existing_project_root(self, directory: str | Path) -> Path | None:
         self.events.append(("existing_project_root", str(directory)))
         return self.existing_root
 
-    def scaffold_project(self, project_root: str | Path, **kwargs: object) -> ScaffoldResult:
-        self.scaffold_calls.append(((project_root,), dict(kwargs)))
+    def scaffold_project(self, request: ScaffoldProjectRequest) -> ScaffoldResult:
+        self.scaffold_calls.append(request)
         assert self.scaffold_result is not None
         return self.scaffold_result
 
@@ -887,18 +883,16 @@ def test_init_main_noninteractive_forwards_flags(
     )
     assert builds == [((catalog,), {"settings": app.settings})]
     assert service.scaffold_calls == [
-        (
-            ("project",),
-            {
-                "name": "demo",
-                "template": "base",
-                "connection": "managed-server",
-                "host_workspace": True,
-                "extra_profiles": ["git", "docker"],
-                "excluded_profiles": ["vscode"],
-                "inference_mode": "hosted",
-                "local_endpoint": "http://127.0.0.1:8080/v1",
-            },
+        ScaffoldProjectRequest(
+            project_root="project",
+            name="demo",
+            template="base",
+            connection="managed-server",
+            workspace_mount=WorkspaceMountMode.HOST,
+            extra_profiles=["git", "docker"],
+            excluded_profiles=["vscode"],
+            inference_mode="hosted",
+            local_endpoint="http://127.0.0.1:8080/v1",
         )
     ]
     assert capsys.readouterr().out.startswith(
@@ -960,17 +954,15 @@ def test_init_main_interactive_forwards_selection_and_requires_tty(
         )
     ]
     assert service.scaffold_calls == [
-        (
-            ("project",),
-            {
-                "name": None,
-                "template": "python",
-                "connection": "managed-server",
-                "host_workspace": True,
-                "profiles": ("base", "local-only"),
-                "inference_mode": "hosted",
-                "local_endpoint": "http://127.0.0.1:8080/v1",
-            },
+        ScaffoldProjectRequest(
+            project_root="project",
+            name=None,
+            template="python",
+            connection="managed-server",
+            workspace_mount=WorkspaceMountMode.HOST,
+            profiles=("base", "local-only"),
+            inference_mode="hosted",
+            local_endpoint="http://127.0.0.1:8080/v1",
         )
     ]
     capsys.readouterr()
@@ -1127,25 +1119,24 @@ class _RecordingFiles:
         self.events.append("files.match_patterns")
         return self.matched_patterns
 
-    def write_scaffold_files(
-        self,
-        config_dir: str | Path,
-        manifest_path: str | Path,
-        environment_path: str | Path,
-        *,
-        environment_data: dict[str, object],
-        manifest_data: dict[str, object],
-    ) -> list[Path]:
+    def write_scaffold_files(self, request: ScaffoldFileWriteRequest) -> list[Path]:
         self.events.append("files.write_scaffold_files")
         self.written.append(
             (
-                (config_dir, manifest_path, environment_path),
-                {"environment_data": environment_data, "manifest_data": manifest_data},
+                (
+                    request.config_dir,
+                    request.manifest_path,
+                    request.environment_path,
+                ),
+                {
+                    "environment_data": dict(request.environment_data),
+                    "manifest_data": dict(request.manifest_data),
+                },
             )
         )
         if self.write_error is not None:
             raise self.write_error
-        return [Path(environment_path), Path(manifest_path)]
+        return [Path(request.environment_path), Path(request.manifest_path)]
 
     def remove_created(self, paths: Sequence[str | Path]) -> None:
         self.events.append("files.remove_created")
@@ -1168,10 +1159,12 @@ def _staged_service(
 def test_scaffold_project_staged_call_order_and_result(tmp_path: Path) -> None:
     service, _catalog, files, events = _staged_service(tmp_path)
     result = service.scaffold_project(
-        tmp_path / "project",
-        name="demo",
-        template="python",
-        profiles=["base", "local-only"],
+        ScaffoldProjectRequest(
+            project_root=tmp_path / "project",
+            name="demo",
+            template="python",
+            profiles=["base", "local-only"],
+        )
     )
     assert events == [
         "files.resolve_project_root",
@@ -1220,7 +1213,9 @@ def test_scaffold_project_detection_path_before_profiles(tmp_path: Path) -> None
     service, catalog, files, events = _staged_service(tmp_path)
     catalog.templates["python"].detect = SimpleNamespace(files=("pyproject.toml",), priority=10)
     files.matched_patterns = ("pyproject.toml",)
-    result = service.scaffold_project(tmp_path / "project", name="demo", template=None)
+    result = service.scaffold_project(
+        ScaffoldProjectRequest(project_root=tmp_path / "project", name="demo", template=None)
+    )
     assert result.template == "python"
     assert events[:11] == [
         "files.resolve_project_root",
@@ -1240,14 +1235,26 @@ def test_scaffold_project_detection_path_before_profiles(tmp_path: Path) -> None
 def test_scaffold_project_missing_directory_precedes_unsafe_check(tmp_path: Path) -> None:
     service, _catalog, _files, events = _staged_service(tmp_path, directory=False, unsafe=True)
     with pytest.raises(ConfigError, match="project directory does not exist"):
-        service.scaffold_project(tmp_path / "project", template="base", host_workspace=True)
+        service.scaffold_project(
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                template="base",
+                workspace_mount=WorkspaceMountMode.HOST,
+            )
+        )
     assert events == ["files.resolve_project_root", "files.is_directory"]
 
 
 def test_scaffold_project_host_workspace_checks_safety_before_manifest(tmp_path: Path) -> None:
     service, _catalog, _files, events = _staged_service(tmp_path, unsafe=True)
     with pytest.raises(ConfigError) as excinfo:
-        service.scaffold_project(tmp_path / "project", template="base", host_workspace=True)
+        service.scaffold_project(
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                template="base",
+                workspace_mount=WorkspaceMountMode.HOST,
+            )
+        )
     assert str(excinfo.value) == (
         "host workspace may not mount the filesystem root or home directory"
     )
@@ -1262,10 +1269,12 @@ def test_scaffold_project_rejects_profile_flag_conflict_before_io(tmp_path: Path
     service, _catalog, _files, events = _staged_service(tmp_path)
     with pytest.raises(ConfigError) as excinfo:
         service.scaffold_project(
-            tmp_path / "project",
-            template="base",
-            profiles=["base"],
-            extra_profiles=("git",),
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                template="base",
+                profiles=["base"],
+                extra_profiles=("git",),
+            )
         )
     assert str(excinfo.value) == (
         "profiles may not be combined with extra_profiles or excluded_profiles"
@@ -1278,7 +1287,11 @@ def test_scaffold_project_existing_manifest_precedes_validation(tmp_path: Path) 
     manifest = files.root / ".sandbox/sandbox.yaml"
     files.existing.add(manifest)
     with pytest.raises(ConflictError) as excinfo:
-        service.scaffold_project(tmp_path / "project", name="Bad Name!", template="Bad Template")
+        service.scaffold_project(
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project", name="Bad Name!", template="Bad Template"
+            )
+        )
     assert str(excinfo.value) == f"workspace is already initialized: {manifest}"
     assert events == [
         "files.resolve_project_root",
@@ -1291,7 +1304,11 @@ def test_scaffold_project_existing_manifest_precedes_validation(tmp_path: Path) 
 def test_scaffold_project_invalid_name_precedes_template_detection(tmp_path: Path) -> None:
     service, _catalog, _files, events = _staged_service(tmp_path)
     with pytest.raises(ConfigError, match=r"project\.name does not match"):
-        service.scaffold_project(tmp_path / "project", name="Bad Name!", template=None)
+        service.scaffold_project(
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project", name="Bad Name!", template=None
+            )
+        )
     assert events == [
         "files.resolve_project_root",
         "files.is_directory",
@@ -1303,7 +1320,11 @@ def test_scaffold_project_invalid_name_precedes_template_detection(tmp_path: Pat
 def test_scaffold_project_invalid_template_name_precedes_chain_load(tmp_path: Path) -> None:
     service, _catalog, _files, events = _staged_service(tmp_path)
     with pytest.raises(ConfigError) as excinfo:
-        service.scaffold_project(tmp_path / "project", name="demo", template="Bad Template")
+        service.scaffold_project(
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project", name="demo", template="Bad Template"
+            )
+        )
     assert str(excinfo.value) == "invalid template name: 'Bad Template'"
     assert events == [
         "files.resolve_project_root",
@@ -1320,11 +1341,13 @@ def test_scaffold_project_manifest_validation_precedes_environment_conflict(
     files.existing.add(files.root / ".sandbox/demo.sbxenv.yaml")
     with pytest.raises(ConfigError) as excinfo:
         service.scaffold_project(
-            tmp_path / "project",
-            name="demo",
-            template="python",
-            profiles=["base", "local-llm"],
-            inference_mode="hosted",
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                name="demo",
+                template="python",
+                profiles=["base", "local-llm"],
+                inference_mode="hosted",
+            )
         )
     assert str(excinfo.value) == "profile 'local-llm' requires --endpoint in hosted mode"
     assert "files.workspace_config_dir" not in events
@@ -1337,10 +1360,12 @@ def test_scaffold_project_environment_conflict_stops_before_writes(tmp_path: Pat
     files.existing.add(environment_path)
     with pytest.raises(ConflictError) as excinfo:
         service.scaffold_project(
-            tmp_path / "project",
-            name="demo",
-            template="python",
-            profiles=["base", "local-only"],
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                name="demo",
+                template="python",
+                profiles=["base", "local-only"],
+            )
         )
     assert str(excinfo.value) == f"project environment layer already exists: {environment_path}"
     assert events[-3:] == [
@@ -1358,10 +1383,12 @@ def test_scaffold_project_removes_created_files_when_project_load_fails(
     catalog.project_error = ConfigError("invalid composition")
     with pytest.raises(ConfigError, match="invalid composition"):
         service.scaffold_project(
-            tmp_path / "project",
-            name="demo",
-            template="python",
-            profiles=["base", "local-only"],
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                name="demo",
+                template="python",
+                profiles=["base", "local-only"],
+            )
         )
     assert files.removed == [
         [
@@ -1376,10 +1403,12 @@ def test_scaffold_project_skips_cleanup_when_write_fails(tmp_path: Path) -> None
     files.write_error = OSError("disk full")
     with pytest.raises(OSError, match="disk full"):
         service.scaffold_project(
-            tmp_path / "project",
-            name="demo",
-            template="python",
-            profiles=["base", "local-only"],
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                name="demo",
+                template="python",
+                profiles=["base", "local-only"],
+            )
         )
     assert files.removed == []
     assert events[-1] == "files.write_scaffold_files"
@@ -1395,12 +1424,14 @@ def test_scaffold_project_result_maps_hosted_loaded_spec(tmp_path: Path) -> None
         inference=SimpleNamespace(mode="hosted", local=None),
     )
     result = service.scaffold_project(
-        tmp_path / "project",
-        name="hosted-demo",
-        template="base",
-        profiles=["base"],
-        inference_mode="hosted",
-        host_workspace=True,
+        ScaffoldProjectRequest(
+            project_root=tmp_path / "project",
+            name="hosted-demo",
+            template="base",
+            profiles=["base"],
+            inference_mode="hosted",
+            workspace_mount=WorkspaceMountMode.HOST,
+        )
     )
     assert result.project_name == "hosted-demo"
     assert result.template == "base"

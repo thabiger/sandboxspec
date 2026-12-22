@@ -6,6 +6,7 @@ import logging
 from collections.abc import Sequence
 
 from sandboxspec import bootstrap
+from sandboxspec.domain.operations import ManagedServiceSelection
 from sandboxspec.domain.plan import digest_for
 from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints.cli import (
@@ -14,8 +15,55 @@ from sandboxspec.entrypoints.cli import (
     run_cli,
     settings_bound,
 )
+from sandboxspec.services.connect_project import (
+    ConnectInspection,
+    ConnectPlan,
+    ConnectProjectService,
+)
+from sandboxspec.services.project_context import ProjectContext
 
 logger = logging.getLogger(__name__)
+
+
+def _run_managed_connection(
+    service: ConnectProjectService,
+    context: ProjectContext,
+    plan: ConnectPlan,
+    *,
+    name: str,
+    apply: bool,
+) -> int:
+    managed = plan.require_managed()
+    if not apply:
+        for line in presentation.format_managed_service_preview(managed):
+            print(line)
+        return 0
+    presentation.require_confirmation(
+        digest=digest_for(name, "managed-service"),
+        provided_hash=None,
+        prompt="Configure and start the guest OpenCode background service?",
+        typed_value=name,
+    )
+    status_text = service.apply_managed(context, plan)
+    logger.info("configured managed OpenCode service: sandbox=%s", name)
+    print(status_text)
+    print(presentation.format_connect_managed_apply_guidance())
+    return 0
+
+
+def _run_desktop_connection(
+    service: ConnectProjectService,
+    context: ProjectContext,
+    inspection: ConnectInspection,
+    plan: ConnectPlan,
+) -> int:
+    print(presentation.format_connect_desktop_strategy())
+    issues = service.desktop_issues(context, inspection)
+    for line in presentation.format_connect_desktop_warnings(issues):
+        print(line)
+    for line in presentation.format_connect_desktop_guidance(plan):
+        print(line)
+    return 0
 
 
 @settings_bound
@@ -42,34 +90,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     plan = service.plan(
         context,
         inspection,
-        managed_service=args.managed_service,
+        managed_service=(
+            ManagedServiceSelection.SELECTED
+            if args.managed_service
+            else ManagedServiceSelection.PROJECT_DEFAULT
+        ),
     )
     for line in presentation.format_connect_summary(plan):
         print(line)
     if plan.strategy == "managed":
-        managed = plan.require_managed()
-        if not args.apply:
-            for line in presentation.format_managed_service_preview(managed):
-                print(line)
-            return 0
-        presentation.require_confirmation(
-            digest=digest_for(name, "managed-service"),
-            provided_hash=None,
-            prompt="Configure and start the guest OpenCode background service?",
-            typed_value=name,
+        return _run_managed_connection(
+            service,
+            context,
+            plan,
+            name=name,
+            apply=args.apply,
         )
-        status_text = service.apply_managed(context, plan)
-        logger.info("configured managed OpenCode service: sandbox=%s", name)
-        print(status_text)
-        print(presentation.format_connect_managed_apply_guidance())
-        return 0
-    print(presentation.format_connect_desktop_strategy())
-    issues = service.desktop_issues(context, inspection)
-    for line in presentation.format_connect_desktop_warnings(issues):
-        print(line)
-    for line in presentation.format_connect_desktop_guidance(plan):
-        print(line)
-    return 0
+    return _run_desktop_connection(service, context, inspection, plan)
 
 
 if __name__ == "__main__":

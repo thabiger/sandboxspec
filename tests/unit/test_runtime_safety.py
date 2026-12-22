@@ -16,6 +16,7 @@ from sandboxspec.adapters.sbx_policy import SbxPolicyGateway
 from sandboxspec.domain import network
 from sandboxspec.domain.errors import CapabilityError, ConflictError, RuntimeFailure, SecurityBlock
 from sandboxspec.domain.network import ComposedRules, NetworkRule, PolicyPlan
+from sandboxspec.domain.operations import CommandOptions
 from sandboxspec.services import project_commissioning
 from sandboxspec.services.policy_reconciliation import PolicyReconciliationService
 from tests.fake_runner import FakeRunner, native_rule, policy_payload, result
@@ -36,7 +37,7 @@ def test_runner_timeout_raises_runtime_failure(tmp_path: Path) -> None:
     with pytest.raises(RuntimeFailure, match="command timed out"):
         runner.run(["sbx", "ls"])
     with pytest.raises(RuntimeFailure, match="command timed out"):
-        runner.run(["sbx", "ls"], timeout=0)
+        runner.run(["sbx", "ls"], options=CommandOptions(timeout=0))
 
 
 @pytest.mark.parametrize("name", ["SBX_CLOUD", "DOCKER_SANDBOXES_CLOUD", "DOCKER_CLOUD"])
@@ -66,7 +67,7 @@ def test_runner_rejects_cloud_argv_and_runtime_environment_override(tmp_path: Pa
             runner.run(argv)
 
     with pytest.raises(SecurityBlock, match="cloud selection is forbidden"):
-        runner.run(["sbx", "ls"], env={"DOCKER_CLOUD": "true"})
+        runner.run(["sbx", "ls"], options=CommandOptions(env={"DOCKER_CLOUD": "true"}))
 
 
 @pytest.mark.parametrize(

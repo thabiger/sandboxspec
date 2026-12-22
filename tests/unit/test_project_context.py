@@ -7,7 +7,7 @@ import dataclasses
 import json
 import logging
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,7 @@ from sandboxspec.services.ports import (
     CommandRunner,
     EnvironmentCompositionLoader,
     FileHasher,
+    OpenCodeCompositionRequest,
     ProjectCatalog,
     StateRepository,
 )
@@ -195,31 +196,17 @@ class _RecordingOpenCode:
         self.inner = inner
         self.calls: list[dict[str, object]] = []
 
-    def compose_config(
-        self,
-        files: Sequence[str],
-        *,
-        local_endpoint: str | None = None,
-        inference_mode: str,
-        project_root: str | Path | None = None,
-        variables: Mapping[str, str] | None = None,
-    ) -> dict[str, object]:
+    def compose_config(self, request: OpenCodeCompositionRequest) -> dict[str, object]:
         self.calls.append(
             {
-                "files": tuple(files),
-                "local_endpoint": local_endpoint,
-                "inference_mode": inference_mode,
-                "project_root": project_root,
-                "variables": None if variables is None else dict(variables),
+                "files": tuple(request.files),
+                "local_endpoint": request.local_endpoint,
+                "inference_mode": request.inference_mode,
+                "project_root": request.project_root,
+                "variables": None if request.variables is None else dict(request.variables),
             }
         )
-        return self.inner.compose_config(
-            files,
-            local_endpoint=local_endpoint,
-            inference_mode=inference_mode,
-            project_root=project_root,
-            variables=variables,
-        )
+        return self.inner.compose_config(request)
 
     def write_composed_config(self, path: str | Path, composed: Mapping[str, object]) -> Path:
         return self.inner.write_composed_config(path, composed)
@@ -881,23 +868,15 @@ class _OrderOpenCode:
         self.events = events
         self.calls: list[dict[str, Any]] = []
 
-    def compose_config(
-        self,
-        files: Sequence[str],
-        *,
-        local_endpoint: str | None = None,
-        inference_mode: str,
-        project_root: str | Path | None = None,
-        variables: Mapping[str, str] | None = None,
-    ) -> dict[str, object]:
+    def compose_config(self, request: OpenCodeCompositionRequest) -> dict[str, object]:
         self.events.append("opencode")
         self.calls.append(
             {
-                "files": tuple(files),
-                "local_endpoint": local_endpoint,
-                "inference_mode": inference_mode,
-                "project_root": project_root,
-                "variables": None if variables is None else dict(variables),
+                "files": tuple(request.files),
+                "local_endpoint": request.local_endpoint,
+                "inference_mode": request.inference_mode,
+                "project_root": request.project_root,
+                "variables": None if request.variables is None else dict(request.variables),
             }
         )
         return {}

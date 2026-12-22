@@ -14,6 +14,7 @@ from sandboxspec import config
 from sandboxspec.adapters import config_files
 from sandboxspec.domain import values as domain_values
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.operations import ReferenceExistence, RuleTemplateMode
 
 _LOADER_MODULES = [
     pytest.param(config_files, id="config-files-adapter"),
@@ -114,7 +115,7 @@ def test_wrapper_signatures_and_defaults_are_preserved() -> None:
     assert endpoint.return_annotation == "tuple[str, str]"
     rule = inspect.signature(domain_values.validate_rule)
     assert rule.parameters["decision"].kind == inspect.Parameter.KEYWORD_ONLY
-    assert rule.parameters["allow_template"].default is False
+    assert rule.parameters["template_mode"].default is RuleTemplateMode.FORBIDDEN
     assert (
         inspect.signature(config.platform_config_path).parameters["settings"].kind
         == inspect.Parameter.KEYWORD_ONLY
@@ -292,7 +293,7 @@ def test_resolve_repo_path_contract(module: object, tmp_path: Path) -> None:
     target = _write(root / "config" / "file.yaml", "a: 1\n")
     assert module.resolve_repo_path(root, "config/file.yaml") == target.resolve()
     assert (
-        module.resolve_repo_path(root, "config/missing.yaml", must_exist=False)
+        module.resolve_repo_path(root, "config/missing.yaml", existence=ReferenceExistence.OPTIONAL)
         == (root / "config" / "missing.yaml").resolve()
     )
 
@@ -554,7 +555,9 @@ def test_validate_rule_normalizes_all_supported_fields() -> None:
         "path": "/v1/items",
         "query": {"page": "1", "limit": "10"},
     }
-    result = domain_values.validate_rule(entry, "allow", decision="allow", allow_template=True)
+    result = domain_values.validate_rule(
+        entry, "allow", decision="allow", template_mode=RuleTemplateMode.ALLOWED
+    )
     assert result == {
         "destination": "Example.COM:443",
         "reason": "api access",
@@ -654,34 +657,48 @@ def test_validate_rule_normalizes_all_supported_fields() -> None:
 )
 def test_validate_rule_rejections_are_exact(entry: object, message: str) -> None:
     with pytest.raises(ConfigError) as excinfo:
-        domain_values.validate_rule(entry, "allow", decision="allow", allow_template=True)
+        domain_values.validate_rule(
+            entry, "allow", decision="allow", template_mode=RuleTemplateMode.ALLOWED
+        )
     assert str(excinfo.value) == message
 
 
 def test_validate_rule_template_rules_are_exact() -> None:
     assert domain_values.validate_rule(
-        {"destination": "${HOST}:443"}, "allow", decision="allow", allow_template=True
+        {"destination": "${HOST}:443"},
+        "allow",
+        decision="allow",
+        template_mode=RuleTemplateMode.ALLOWED,
     ) == {"destination": "${HOST}:443"}
     assert domain_values.validate_rule(
-        {"destination": "*:${PORT}"}, "deny", decision="deny", allow_template=True
+        {"destination": "*:${PORT}"},
+        "deny",
+        decision="deny",
+        template_mode=RuleTemplateMode.ALLOWED,
     ) == {"destination": "*:${PORT}"}
     with pytest.raises(ConfigError) as excinfo:
         domain_values.validate_rule(
             {"destination": "${HOST}:443/path"},
             "allow",
             decision="allow",
-            allow_template=True,
+            template_mode=RuleTemplateMode.ALLOWED,
         )
     assert str(excinfo.value) == (
         "allow.destination may not contain a path or CIDR when using variables"
     )
     with pytest.raises(ConfigError) as excinfo:
         domain_values.validate_rule(
-            {"destination": "${HOST"}, "allow", decision="allow", allow_template=True
+            {"destination": "${HOST"},
+            "allow",
+            decision="allow",
+            template_mode=RuleTemplateMode.ALLOWED,
         )
     assert str(excinfo.value) == ("allow.destination has an unterminated variable placeholder")
     with pytest.raises(ConfigError) as excinfo:
         domain_values.validate_rule(
-            {"destination": "*:${PORT}"}, "allow", decision="allow", allow_template=True
+            {"destination": "*:${PORT}"},
+            "allow",
+            decision="allow",
+            template_mode=RuleTemplateMode.ALLOWED,
         )
     assert str(excinfo.value) == "allow.destination broad wildcard allow rules are forbidden"

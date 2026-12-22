@@ -6,6 +6,7 @@ live in :mod:`sandboxspec.domain.verification`.
 
 from __future__ import annotations
 
+from sandboxspec.domain.operations import CommandFailureMode, CommandOptions
 from sandboxspec.services.ports import CommandResultView, CommandRunner
 
 
@@ -18,4 +19,7 @@ class SbxSecretGateway:
 
     def read_secret_metadata(self) -> CommandResultView:
         """Run the native read-only custom secret listing and return its result."""
-        return self._runner.run(["sbx", "secret", "ls", "--json"], check=False)
+        return self._runner.run(
+            ["sbx", "secret", "ls", "--json"],
+            options=CommandOptions(failure_mode=CommandFailureMode.RETURN),
+        )

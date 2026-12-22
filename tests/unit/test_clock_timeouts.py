@@ -17,6 +17,7 @@ from sandboxspec import bootstrap, config
 from sandboxspec.adapters import native_runner
 from sandboxspec.adapters.native_runner import Runner
 from sandboxspec.adapters.state_store import StateStore, utc_now
+from sandboxspec.domain.operations import CommandOptions
 from sandboxspec.entrypoints.commands import discover as discover_command
 from sandboxspec.entrypoints.commands import verify as verify_command
 from tests.fake_runner import FakeRunner
@@ -173,8 +174,8 @@ def test_runner_timeout_policy_and_interactive_no_timeout(
     monkeypatch.setattr(native_runner.subprocess, "run", fake_run)
     runner = Runner(path_env=str(tmp_path), env={"PATH": str(tmp_path)}, timeout=7.5)
     runner.run(["sbx", "ls"])
-    runner.run(["sbx", "ls"], timeout=60)
-    runner.run(["sbx", "ls"], timeout=0)
+    runner.run(["sbx", "ls"], options=CommandOptions(timeout=60))
+    runner.run(["sbx", "ls"], options=CommandOptions(timeout=0))
     assert [call["timeout"] for call in captured] == [7.5, 60, 7.5]
 
     settings = dataclasses.replace(

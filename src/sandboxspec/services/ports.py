@@ -13,7 +13,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, override, runtime_checkable
+from typing import Protocol, override, runtime_checkable
 
 from sandboxspec.domain.catalog import (
     CatalogEntry,
@@ -24,6 +24,13 @@ from sandboxspec.domain.catalog import (
 )
 from sandboxspec.domain.environment import GuardrailFinding, NativeEnvFile, SandboxInfo
 from sandboxspec.domain.network import NativeRule, PolicyCheck, PolicyOperation
+from sandboxspec.domain.operations import (
+    CommandOptions,
+    Confirmation,
+    LockWaitMode,
+    NativePlanApproval,
+    ReferenceExistence,
+)
 from sandboxspec.domain.project import (
     BackupIndexEntry,
     ProjectSpec,
@@ -40,6 +47,80 @@ from sandboxspec.domain.templates import (
 )
 
 Clock = Callable[[], datetime]
+
+
+@dataclass(frozen=True)
+class EnvironmentCreateRequest:
+    """Reviewed inputs for creating one native sandbox environment.
+
+    Args:
+        files: Reviewed native environment layers in order.
+        name: Stable project sandbox name.
+        confirmation: Explicit operator confirmation at the boundary.
+        native_plan: Approval state for passing native ``--force``.
+        mode: Project guardrail mode (enforced or warn).
+        workspace: Normalized workspace contract, or None for mountless legacy.
+    """
+
+    files: Sequence[NativeEnvFile]
+    name: str
+    confirmation: Confirmation
+    native_plan: NativePlanApproval = NativePlanApproval.UNAPPROVED
+    mode: str = "enforced"
+    workspace: WorkspaceContract | None = None
+
+
+@dataclass(frozen=True)
+class EnvironmentRemoveRequest:
+    """Reviewed inputs for stopping and removing one native sandbox environment.
+
+    Args:
+        files: Reviewed native environment layers in order.
+        name: Stable project sandbox name.
+        confirmation: Explicit operator confirmation at the boundary.
+    """
+
+    files: Sequence[NativeEnvFile]
+    name: str
+    confirmation: Confirmation
+
+
+@dataclass(frozen=True)
+class OpenCodeCompositionRequest:
+    """Inputs for composing ordered native OpenCode JSON files.
+
+    Args:
+        files: Ordered native OpenCode JSON references.
+        inference_mode: Project inference composition mode.
+        local_endpoint: Optional normalized local endpoint override.
+        project_root: Optional project-owned configuration root.
+        variables: Optional strict ``${NAME}`` template variables.
+    """
+
+    files: Sequence[str]
+    inference_mode: str
+    local_endpoint: str | None = None
+    project_root: str | Path | None = None
+    variables: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class ScaffoldFileWriteRequest:
+    """Reviewed scaffold documents to create exclusively under a project root.
+
+    Args:
+        config_dir: Project-owned configuration directory.
+        manifest_path: Project-owned sandbox manifest path.
+        environment_path: Project-owned native environment layer path.
+        environment_data: Validated environment layer document.
+        manifest_data: Validated project composition manifest document.
+    """
+
+    config_dir: str | Path
+    manifest_path: str | Path
+    environment_path: str | Path
+    environment_data: Mapping[str, object]
+    manifest_data: Mapping[str, object]
 
 
 @runtime_checkable
@@ -72,14 +153,20 @@ class WorkspaceFilesGateway(Protocol):
 
     def write_scaffold_files(
         self,
-        config_dir: str | Path,
-        manifest_path: str | Path,
-        environment_path: str | Path,
-        *,
-        environment_data: Mapping[str, object],
-        manifest_data: Mapping[str, object],
+        request: ScaffoldFileWriteRequest,
     ) -> builtins.list[Path]:
-        """Write reviewed scaffold documents exclusively and return created paths."""
+        """Write reviewed scaffold documents exclusively and return created paths.
+
+        Args:
+            request: Validated configuration directory, target paths and documents.
+
+        Returns:
+            Created environment and manifest paths in creation order.
+
+        Raises:
+            FileExistsError: Any target path already exists.
+            OSError: The directory or a target file cannot be written.
+        """
 
     def remove_created(self, paths: Sequence[str | Path]) -> None:
         """Remove previously created scaffold files in reverse order."""
@@ -162,12 +249,22 @@ class _CommandRunnerBase(Protocol):
         self,
         argv: Sequence[str],
         *,
-        timeout: float | None = None,
-        check: bool = True,
-        cwd: str | Path | None = None,
-        env: Mapping[str, str] | None = None,
+        options: CommandOptions | None = None,
     ) -> CommandResultView:
-        """Execute a trusted argv vector and return the captured result."""
+        """Execute a trusted argv vector without a shell and return the result.
+
+        Args:
+            argv: Command and literal arguments validated by the runner.
+            options: Optional timeout, failure mode, cwd, env additions and input.
+
+        Returns:
+            Captured command result with redactable output.
+
+        Raises:
+            CapabilityError: The executable is missing, invalid or not runnable.
+            SecurityBlock: Cloud execution was requested via argv or env.
+            RuntimeFailure: The command timed out or failed in raise mode.
+        """
 
 
 @runtime_checkable
@@ -179,13 +276,27 @@ class CommandRunner(_CommandRunnerBase, Protocol):
         self,
         argv: Sequence[str],
         *,
-        timeout: float | None = None,
-        check: bool = True,
-        cwd: str | Path | None = None,
-        env: Mapping[str, str] | None = None,
-        input_text: str | None = None,
+        options: CommandOptions | None = None,
     ) -> CommandResultView:
-        """Execute a trusted argv vector and return the captured result."""
+        """Execute a trusted argv vector without a shell and return the result.
+
+        The runner resolves the executable from the trusted PATH, rejects cloud
+        execution via argv and environment, and captures text output. Defaults
+        match the legacy contract: runner timeout, raise on non-zero exit,
+        inherited cwd and environment, no standard input.
+
+        Args:
+            argv: Command and literal arguments.
+            options: Optional timeout, failure mode, cwd, env additions and input.
+
+        Returns:
+            Captured command result.
+
+        Raises:
+            CapabilityError: The executable is missing, invalid or not runnable.
+            SecurityBlock: Cloud execution was requested via argv or env.
+            RuntimeFailure: The command timed out or failed in raise mode.
+        """
 
     def run_interactive(
         self,
@@ -378,26 +489,49 @@ class CatalogReferenceResolver(Protocol):
         reference: str,
         *,
         project_root: str | Path | None = None,
-        must_exist: bool = True,
+        existence: ReferenceExistence = ReferenceExistence.REQUIRED,
         allowed_suffixes: tuple[str, ...] | None = None,
     ) -> Path:
-        """Resolve a reference to a checked file path."""
+        """Resolve a reference to a checked path without escaping its root.
+
+        Args:
+            reference: Catalog-prefixed, project-local or repository-relative path.
+            project_root: Optional project-owned configuration root.
+            existence: Whether a resolved regular file must already exist.
+            allowed_suffixes: Optional allowed resolved path suffixes.
+
+        Returns:
+            Resolved path contained in the applicable configuration root.
+
+        Raises:
+            ConfigError: The path is invalid, escapes its root, has a rejected
+                suffix or is missing when existence is ``REQUIRED``.
+        """
 
 
 @runtime_checkable
 class OpenCodeStore(Protocol):
     """Read, compose, validate and privately write OpenCode JSON files."""
 
-    def compose_config(
-        self,
-        files: Sequence[str],
-        *,
-        local_endpoint: str | None = None,
-        inference_mode: str,
-        project_root: str | Path | None = None,
-        variables: Mapping[str, str] | None = None,
-    ) -> dict[str, object]:
-        """Compose and validate native OpenCode JSON files."""
+    def compose_config(self, request: OpenCodeCompositionRequest) -> dict[str, object]:
+        """Compose and validate native OpenCode JSON files.
+
+        Reads each referenced JSON document in order, merges it and applies
+        reviewed inference and strict template variable resolution before
+        returning the validated composed document.
+
+        Args:
+            request: Ordered file references, inference mode, endpoint, root and
+                optional strict variables.
+
+        Returns:
+            Composed OpenCode configuration document.
+
+        Raises:
+            CapabilityError: A reference cannot be resolved or parsed as JSON.
+            ConfigError: Composition or inference validation failed.
+            SecurityBlock: Credential-shaped text was found in a source file.
+        """
 
     def write_composed_config(self, path: str | Path, composed: Mapping[str, object]) -> Path:
         """Write a private composed OpenCode JSON file."""
@@ -409,24 +543,36 @@ class _EnvironmentCreator(Protocol):
 
     def create_environment(
         self,
-        files: Sequence[NativeEnvFile],
-        name: str,
-        *,
-        confirmed: bool,
-        mode: str = "enforced",
-        workspace: WorkspaceContract | None = None,
+        request: EnvironmentCreateRequest,
     ) -> builtins.list[GuardrailFinding]:
-        """Create a reviewed native environment and assert the workspace contract."""
+        """Create a reviewed native environment and assert the workspace contract.
+
+        Refuses an existing same-name sandbox, passes native ``--force`` only
+        with ``NativePlanApproval.APPROVED``, and inspects the created sandbox
+        for the reviewed workspace contract and guardrail findings.
+
+        Args:
+            request: Reviewed files, name, confirmation, native plan approval,
+                guardrail mode and optional workspace contract.
+
+        Returns:
+            Inspection warnings accepted in ``warn`` mode.
+
+        Raises:
+            SecurityBlock: Confirmation is missing or workspace/guardrail
+                assertions fail in enforced mode.
+            ConflictError: The name already exists or native creation failed.
+        """
 
 
 @runtime_checkable
 class NativeEnvironmentGateway(_EnvironmentCreator, Protocol):
     """Native environment listing, inspection, lifecycle and file loading gateway."""
 
-    def list_sandboxes(self) -> builtins.list[dict[str, Any]]:
+    def list_sandboxes(self) -> builtins.list[dict[str, object]]:
         """List native sandboxes as parsed JSON records."""
 
-    def find_sandbox(self, name: str) -> dict[str, Any] | None:
+    def find_sandbox(self, name: str) -> dict[str, object] | None:
         """Return a named native sandbox record, or None."""
 
     def inspect_sandbox(self, name: str) -> SandboxInfo:
@@ -440,20 +586,40 @@ class NativeEnvironmentGateway(_EnvironmentCreator, Protocol):
     @override
     def create_environment(
         self,
-        files: Sequence[NativeEnvFile],
-        name: str,
-        *,
-        confirmed: bool,
-        native_plan_approved: bool = False,
-        mode: str = "enforced",
-        workspace: WorkspaceContract | None = None,
+        request: EnvironmentCreateRequest,
     ) -> builtins.list[GuardrailFinding]:
-        """Create a reviewed native environment and assert the workspace contract."""
+        """Create a reviewed native environment and assert the workspace contract.
 
-    def remove_environment(
-        self, files: Sequence[NativeEnvFile], name: str, *, confirmed: bool
-    ) -> None:
-        """Stop and remove a native environment with explicit confirmation."""
+        Refuses an existing same-name sandbox, passes native ``--force`` only
+        with ``NativePlanApproval.APPROVED``, and inspects the created sandbox
+        for the reviewed workspace contract and guardrail findings.
+
+        Args:
+            request: Reviewed files, name, confirmation, native plan approval,
+                guardrail mode and optional workspace contract.
+
+        Returns:
+            Inspection warnings accepted in ``warn`` mode.
+
+        Raises:
+            SecurityBlock: Confirmation is missing or workspace/guardrail
+                assertions fail in enforced mode.
+            ConflictError: The name already exists or native creation failed.
+        """
+
+    def remove_environment(self, request: EnvironmentRemoveRequest) -> None:
+        """Stop and remove a native environment with explicit confirmation.
+
+        Stops the sandbox best-effort, runs the native interactive removal and
+        confirms the sandbox is gone before returning.
+
+        Args:
+            request: Reviewed files, name and confirmation at the boundary.
+
+        Raises:
+            SecurityBlock: Confirmation is missing.
+            ConflictError: Native removal failed or the sandbox remains present.
+        """
 
     def load_native_env(
         self,
@@ -520,7 +686,7 @@ class GuestGateway(Protocol):
     ) -> None:
         """Copy a validated host archive into the guest and extract it."""
 
-    def git_state(self, sandbox: str, workspace: str) -> dict[str, Any]:
+    def git_state(self, sandbox: str, workspace: str) -> dict[str, object]:
         """Read guest Git branch, head and dirty state."""
 
     def configure_opencode_service(self, sandbox: str, port: str) -> GuestCommandResult:
@@ -578,8 +744,22 @@ class Journal(Protocol):
 class Lock(Protocol):
     """Exclusive advisory lock acquisition for state operations."""
 
-    def lock(self, name: str, *, blocking: bool = True) -> AbstractContextManager[None]:
-        """Hold a named exclusive lock for the context duration."""
+    def lock(
+        self,
+        name: str,
+        *,
+        wait_mode: LockWaitMode = LockWaitMode.BLOCKING,
+    ) -> AbstractContextManager[None]:
+        """Hold a named exclusive lock for the context duration.
+
+        Args:
+            name: Validated lowercase lock name.
+            wait_mode: Block until available or fail immediately when held.
+
+        Raises:
+            ConfigError: The lock name is invalid.
+            RuntimeFailure: A nonblocking lock is already held.
+        """
 
 
 @runtime_checkable
@@ -659,12 +839,12 @@ class BackupArchiveGateway(DiskSpaceProbe, Protocol):
     def discard_staging(self, staging: Path) -> None:
         """Remove a staging directory after a failed backup."""
 
-    def load_manifest(self, backup_dir: str | Path) -> dict[str, Any]:
+    def load_manifest(self, backup_dir: str | Path) -> dict[str, object]:
         """Load and schema-check a backup manifest."""
 
     def validate_backup(
         self, backup_dir: str | Path, *, max_uncompressed_gib: int
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Validate a backup manifest, archive checksum and archive members."""
 
     def latest_backup_for_project(

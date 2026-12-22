@@ -14,10 +14,15 @@ from dataclasses import dataclass
 from sandboxspec.domain.environment import SandboxInfo, assert_project_identity
 from sandboxspec.domain.errors import BackupError, ConflictError, SecurityBlock
 from sandboxspec.domain.guardrails import GuardrailFinding
+from sandboxspec.domain.operations import (
+    Confirmation,
+    UnverifiedBackupAcknowledgement,
+)
 from sandboxspec.domain.project import BackupIndexEntry
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.services.ports import (
     BackupArchiveGateway,
+    EnvironmentRemoveRequest,
     FileHasher,
     NativeEnvironmentGateway,
 )
@@ -109,12 +114,24 @@ class RemoveProjectService:
         context: ProjectContext,
         inspection: RemovalInspection,
         *,
-        acknowledge_unverified: bool,
+        acknowledgement: UnverifiedBackupAcknowledgement,
     ) -> RemovalPlanData:
-        """Validate the latest backup and apply the removal safety gate."""
+        """Validate the latest backup and apply the removal safety gate.
+
+        Args:
+            context: Loaded project context.
+            inspection: Existing sandbox identity inspection.
+            acknowledgement: Whether unverified backup warnings are acknowledged.
+
+        Returns:
+            Reviewed removal plan inputs.
+
+        Raises:
+            SecurityBlock: Unverified backup warnings exist without acknowledgement.
+        """
         name = context.project.name
         latest, warnings = self._collect_warnings(context, name)
-        if warnings and not acknowledge_unverified:
+        if warnings and acknowledgement is not UnverifiedBackupAcknowledgement.ACKNOWLEDGED:
             raise SecurityBlock(
                 "removal is blocked by backup safety:\n"
                 + "\n".join(f"- {warning}" for warning in warnings)
@@ -133,8 +150,33 @@ class RemoveProjectService:
         )
 
     def remove(self, context: ProjectContext, data: RemovalPlanData) -> RemovalResult:
-        """Stop and remove the reviewed sandbox, then update its receipt and journal."""
-        self._ports.environment.remove_environment(context.files, data.name, confirmed=True)
+        """Stop and remove the reviewed sandbox, then update its receipt and journal.
+
+        Confirmation is performed by the entry point before this call; the
+        boundary request carries explicit confirmation to the native adapter.
+
+        Args:
+            context: Loaded project context.
+            data: Reviewed removal plan inputs.
+
+        Returns:
+            Removed project name and sandbox ID.
+
+        Raises:
+            SecurityBlock: Native confirmation is missing or removal is blocked.
+            ConflictError: Native removal failed or the sandbox remains present.
+
+        Side effects:
+            Stops and removes the native sandbox, updates the receipt and appends
+            a journal event.
+        """
+        self._ports.environment.remove_environment(
+            EnvironmentRemoveRequest(
+                files=context.files,
+                name=data.name,
+                confirmation=Confirmation.CONFIRMED,
+            )
+        )
         ReceiptService(context.state, self._ports.hasher).write_removed(
             context, sandbox_id=data.sandbox.id
         )

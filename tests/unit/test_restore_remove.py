@@ -33,6 +33,11 @@ from sandboxspec.domain.errors import (
 )
 from sandboxspec.domain.guardrails import GuardrailFinding
 from sandboxspec.domain.network import ComposedRules, PolicyCheck, PolicyPlan
+from sandboxspec.domain.operations import (
+    Confirmation,
+    LockWaitMode,
+    UnverifiedBackupAcknowledgement,
+)
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.project import (
     BackupIndexEntry,
@@ -49,6 +54,10 @@ from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints.commands import remove as remove_command
 from sandboxspec.entrypoints.commands import restore as restore_command
 from sandboxspec.services import project_context as project_context_service
+from sandboxspec.services.ports import (
+    EnvironmentCreateRequest,
+    EnvironmentRemoveRequest,
+)
 from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
 from sandboxspec.services.remove_project import (
     RemovalInspection,
@@ -195,10 +204,12 @@ class _RecordingState:
         return self.inner.now()
 
     @contextmanager
-    def lock(self, name: str, *, blocking: bool = True) -> Generator[None, None, None]:
+    def lock(
+        self, name: str, *, wait_mode: LockWaitMode = LockWaitMode.BLOCKING
+    ) -> Generator[None, None, None]:
         self.events.append(f"state.lock:{name}")
         try:
-            with self.inner.lock(name, blocking=blocking):
+            with self.inner.lock(name, wait_mode=wait_mode):
                 yield
         finally:
             self.events.append("state.lock.end")
@@ -221,9 +232,9 @@ class _FakeEnvironment:
         self.native_output = str(options.get("native_output", "ENVIRONMENT\n  Name: demo-go"))
         self.find_calls: list[str] = []
         self.plan_calls: list[tuple[object, str]] = []
-        self.create_calls: list[tuple[object, ...]] = []
+        self.create_calls: list[EnvironmentCreateRequest] = []
         self.inspect_calls: list[str] = []
-        self.remove_calls: list[tuple[object, str, bool]] = []
+        self.remove_calls: list[EnvironmentRemoveRequest] = []
 
     def find_sandbox(self, name: str) -> dict[str, object] | None:
         self.events.append("environment.find")
@@ -235,14 +246,9 @@ class _FakeEnvironment:
         self.plan_calls.append((files, name))
         return ["sbx", "env", "plan", "--name", name], self.native_output
 
-    def create_environment(
-        self,
-        files: object,
-        name: str,
-        **kwargs: Any,
-    ) -> list[GuardrailFinding]:
+    def create_environment(self, request: EnvironmentCreateRequest) -> list[GuardrailFinding]:
         self.events.append("environment.create")
-        self.create_calls.append((files, name, kwargs))
+        self.create_calls.append(request)
         self.exists = True
         return list(self.creation_warnings)
 
@@ -251,9 +257,9 @@ class _FakeEnvironment:
         self.inspect_calls.append(name)
         return self.info
 
-    def remove_environment(self, files: object, name: str, *, confirmed: bool) -> None:
+    def remove_environment(self, request: EnvironmentRemoveRequest) -> None:
         self.events.append("environment.remove")
-        self.remove_calls.append((files, name, confirmed))
+        self.remove_calls.append(request)
         self.exists = False
 
 
@@ -691,7 +697,7 @@ class _StubRemoveService:
         self.data = options["data"]
         self.result_obj = options["result_obj"]
         self.fail_gate = bool(options.get("fail_gate", True))
-        self.plan_calls: list[tuple[object, object, bool]] = []
+        self.plan_calls: list[tuple[object, object, UnverifiedBackupAcknowledgement]] = []
         self.remove_calls: list[tuple[object, object]] = []
 
     def inspect(self, active: object) -> object:
@@ -704,10 +710,10 @@ class _StubRemoveService:
         active_context: object,
         active_inspection: object,
         *,
-        acknowledge_unverified: bool,
+        acknowledgement: UnverifiedBackupAcknowledgement,
     ) -> object:
         self.events.append("plan")
-        self.plan_calls.append((active_context, active_inspection, acknowledge_unverified))
+        self.plan_calls.append((active_context, active_inspection, acknowledgement))
         if self.fail_gate:
             raise SecurityBlock("gate")
         return self.data
@@ -1096,14 +1102,12 @@ def test_restore_service_full_success_order_and_calls(
     ]
     assert setup.commissioning.environment.inspect_calls == ["demo-go"]
     assert setup.commissioning.environment.create_calls == [
-        (
-            setup.context.files,
-            "demo-go",
-            {
-                "confirmed": True,
-                "mode": "warn",
-                "workspace": setup.context.project.workspace,
-            },
+        EnvironmentCreateRequest(
+            files=setup.context.files,
+            name="demo-go",
+            confirmation=Confirmation.CONFIRMED,
+            mode="warn",
+            workspace=setup.context.project.workspace,
         )
     ]
     assert setup.commissioning.policy.executed == []
@@ -1297,12 +1301,18 @@ def test_remove_service_plan_missing_backup_gate_and_override(
     setup = _remove_setup(repo_root, tmp_path, events, latest=None)
     inspection = setup.service.inspect(setup.context)
     with pytest.raises(SecurityBlock) as blocked:
-        setup.service.plan(setup.context, inspection, acknowledge_unverified=False)
+        setup.service.plan(
+            setup.context,
+            inspection,
+            acknowledgement=UnverifiedBackupAcknowledgement.NOT_ACKNOWLEDGED,
+        )
     assert str(blocked.value) == (
         "removal is blocked by backup safety:\n- no complete backup is registered for this project"
     )
     assert setup.archive.validate_calls == []
-    override = setup.service.plan(setup.context, inspection, acknowledge_unverified=True)
+    override = setup.service.plan(
+        setup.context, inspection, acknowledgement=UnverifiedBackupAcknowledgement.ACKNOWLEDGED
+    )
     assert override == RemovalPlanData(
         name="demo-api",
         sandbox=inspection.sandbox,
@@ -1334,7 +1344,11 @@ def test_remove_service_plan_logs_redacted_validation_warning_and_gates(
         caplog.at_level(logging.WARNING, logger="sandboxspec.services.remove_project"),
         pytest.raises(SecurityBlock) as blocked,
     ):
-        setup.service.plan(setup.context, inspection, acknowledge_unverified=False)
+        setup.service.plan(
+            setup.context,
+            inspection,
+            acknowledgement=UnverifiedBackupAcknowledgement.NOT_ACKNOWLEDGED,
+        )
     expected_warning = f"latest backup failed validation: {error}"
     assert str(blocked.value) == (f"removal is blocked by backup safety:\n- {expected_warning}")
     assert setup.archive.latest_calls == [(setup.state, "demo-api")]
@@ -1371,11 +1385,17 @@ def test_remove_service_plan_restore_status_gate_and_host_workspace(
     )
     inspection = RemovalInspection(name="demo-api", sandbox=_sandbox_info("demo-api"), warnings=[])
     with pytest.raises(SecurityBlock) as blocked:
-        setup.service.plan(setup.context, inspection, acknowledge_unverified=False)
+        setup.service.plan(
+            setup.context,
+            inspection,
+            acknowledgement=UnverifiedBackupAcknowledgement.NOT_ACKNOWLEDGED,
+        )
     assert str(blocked.value) == (
         "removal is blocked by backup safety:\n- latest backup has not passed a restore test"
     )
-    data = setup.service.plan(setup.context, inspection, acknowledge_unverified=True)
+    data = setup.service.plan(
+        setup.context, inspection, acknowledgement=UnverifiedBackupAcknowledgement.ACKNOWLEDGED
+    )
     assert data == RemovalPlanData(
         name="demo-api",
         sandbox=inspection.sandbox,
@@ -1393,7 +1413,9 @@ def test_remove_service_plan_passed_latest_allows_without_override(
     latest = _entry(restore_test_status="passed")
     setup = _remove_setup(repo_root, tmp_path, events, latest=latest)
     inspection = RemovalInspection(name="demo-api", sandbox=_sandbox_info("demo-api"), warnings=[])
-    data = setup.service.plan(setup.context, inspection, acknowledge_unverified=False)
+    data = setup.service.plan(
+        setup.context, inspection, acknowledgement=UnverifiedBackupAcknowledgement.NOT_ACKNOWLEDGED
+    )
     assert data == RemovalPlanData(
         name="demo-api",
         sandbox=inspection.sandbox,
@@ -1430,7 +1452,13 @@ def test_remove_service_remove_native_receipt_journal_and_no_output(
     events.clear()
     removed = setup.service.remove(setup.context, data)
     assert removed == RemovalResult(project="demo-api", sandbox_id="sandbox-id-123")
-    assert setup.environment.remove_calls == [(setup.context.files, "demo-api", True)]
+    assert setup.environment.remove_calls == [
+        EnvironmentRemoveRequest(
+            files=setup.context.files,
+            name="demo-api",
+            confirmation=Confirmation.CONFIRMED,
+        )
+    ]
     assert events == [
         "environment.remove",
         "state.now",
@@ -1758,7 +1786,7 @@ def test_thin_remove_command_prints_warnings_before_gate(
     assert captured.out == ("WARNING: [S02] workspace: host mount exposed (environment)\n")
     assert captured.err == ""
     assert run.events == ["context", "build", "inspect", "plan"]
-    assert run.service.plan_calls[-1][2] is False
+    assert run.service.plan_calls[-1][2] is UnverifiedBackupAcknowledgement.NOT_ACKNOWLEDGED
     assert run.printer.calls == []
     assert run.confirmer.calls == []
     assert run.service.remove_calls == []
@@ -1790,7 +1818,11 @@ def test_thin_remove_command_delegates_confirmation_output_and_log(
         "confirm",
         "remove",
     ]
-    assert run.service.plan_calls[-1] == (run.context, run.inspection, True)
+    assert run.service.plan_calls[-1] == (
+        run.context,
+        run.inspection,
+        UnverifiedBackupAcknowledgement.ACKNOWLEDGED,
+    )
     assert run.builder.calls == [run.context]
     assert run.context_recorder.calls == ["demo-api"]
     reviewed = presentation.build_remove_plan(run.data)

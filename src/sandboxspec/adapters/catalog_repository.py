@@ -42,6 +42,7 @@ from sandboxspec.domain.catalog import (
 )
 from sandboxspec.domain.errors import ConfigError
 from sandboxspec.domain.guardrails import validate_mode
+from sandboxspec.domain.operations import ReferenceExistence, RuleTemplateMode
 from sandboxspec.domain.project import BackupSpec as ProjectBackupSpec
 from sandboxspec.domain.project import (
     EnvironmentSpec,
@@ -92,7 +93,9 @@ def discover_workspace_project(start: str | Path) -> WorkspaceLocation | None:
 
 
 def _rule_spec(rule: object, where: str, decision: str) -> ProfileRuleSpec:
-    normalized = values.validate_rule(rule, where, decision=decision, allow_template=True)
+    normalized = values.validate_rule(
+        rule, where, decision=decision, template_mode=RuleTemplateMode.ALLOWED
+    )
     query = normalized.get("query")
     return ProfileRuleSpec(
         destination=cast("str", normalized["destination"]),
@@ -733,7 +736,7 @@ class CatalogRepository:
         candidate = config_files.resolve_repo_path(
             root,
             relative,
-            must_exist=False,
+            existence=ReferenceExistence.OPTIONAL,
             allowed_suffixes=allowed_suffixes,
         )
         if candidate.is_file():
@@ -759,7 +762,7 @@ class CatalogRepository:
         self,
         relative: str,
         *,
-        must_exist: bool,
+        existence: ReferenceExistence,
         allowed_suffixes: tuple[str, ...] | None = None,
     ) -> Path:
         found = self._effective_catalog_file(relative, allowed_suffixes=allowed_suffixes)
@@ -768,7 +771,7 @@ class CatalogRepository:
         return config_files.resolve_repo_path(
             self._repo_root / "config",
             relative,
-            must_exist=must_exist,
+            existence=existence,
             allowed_suffixes=allowed_suffixes,
         )
 
@@ -797,34 +800,48 @@ class CatalogRepository:
         reference: str,
         *,
         project_root: str | Path | None = None,
-        must_exist: bool = True,
+        existence: ReferenceExistence = ReferenceExistence.REQUIRED,
         allowed_suffixes: tuple[str, ...] | None = None,
     ) -> Path:
-        """Resolve a catalog or project-local reference without escaping its root."""
+        """Resolve a catalog or project-local reference without escaping its root.
+
+        Args:
+            reference: Catalog-prefixed, project-local or repository-relative path.
+            project_root: Optional project-owned configuration root.
+            existence: Whether the resolved file must already exist.
+            allowed_suffixes: Optional allowed resolved path suffixes.
+
+        Returns:
+            The resolved path contained in the applicable configuration root.
+
+        Raises:
+            ConfigError: The path is invalid, escapes its root or is missing when
+                required.
+        """
         if project_root is not None:
             if isinstance(reference, str) and reference.startswith(values.CATALOG_PREFIX):
                 relative = reference[len(values.CATALOG_PREFIX) :]
                 return self._catalog_reference_path(
                     relative,
-                    must_exist=must_exist,
+                    existence=existence,
                     allowed_suffixes=allowed_suffixes,
                 )
             return config_files.resolve_repo_path(
                 workspace_config_dir(project_root),
                 reference,
-                must_exist=must_exist,
+                existence=existence,
                 allowed_suffixes=allowed_suffixes,
             )
         if isinstance(reference, str) and reference.startswith("config/"):
             return self._catalog_reference_path(
                 reference[len("config/") :],
-                must_exist=must_exist,
+                existence=existence,
                 allowed_suffixes=allowed_suffixes,
             )
         return config_files.resolve_repo_path(
             self._repo_root,
             reference,
-            must_exist=must_exist,
+            existence=existence,
             allowed_suffixes=allowed_suffixes,
         )
 

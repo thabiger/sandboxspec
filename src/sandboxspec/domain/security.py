@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
 
 from sandboxspec.domain.catalog import PlatformSpec, SecretCatalog
 from sandboxspec.domain.errors import SecurityBlock
@@ -20,11 +19,12 @@ from sandboxspec.domain.network import (
     destination_covers,
     split_destination,
 )
+from sandboxspec.domain.operations import WhitespaceHandling
 from sandboxspec.domain.project import ProjectSpec, inference_endpoint_destination
 from sandboxspec.domain.secrets import contains_secret_shape, redact_text
 from sandboxspec.domain.settings import SettingMeta, check_assertions
 
-_MANDATORY_SETTING_ASSERTIONS: dict[str, Any] = {
+_MANDATORY_SETTING_ASSERTIONS: dict[str, object] = {
     "ssh.agentForwardingEnabled": False,
     "ssh.autoCreate": False,
     "browser.enabled": False,
@@ -171,7 +171,8 @@ def raise_for_issues(issues: Sequence[SecurityIssue]) -> None:
 def _deny_covers(denies: Sequence[NetworkRule], target: str) -> bool:
     """Return whether any deny rule covers a target destination."""
     return any(
-        destination_covers(rule.destination, target, strip_whitespace=False) for rule in denies
+        destination_covers(rule.destination, target, whitespace=WhitespaceHandling.PRESERVE)
+        for rule in denies
     )
 
 
@@ -187,7 +188,7 @@ def _missing_hosted_denies(composed: ComposedRules) -> list[SecurityIssue]:
 
 
 def _destination_host(destination: str) -> str:
-    return split_destination(destination, strip_whitespace=False)[0]
+    return split_destination(destination, whitespace=WhitespaceHandling.PRESERVE)[0]
 
 
 def _local_endpoint_issues(project: ProjectSpec) -> list[SecurityIssue]:
@@ -279,7 +280,7 @@ def assert_native_rules_have_no_raw_secrets(rules: Sequence[NativeRule]) -> None
         assert_no_secret_text(" ".join(rule.resources), where=f"native rule {rule.id}")
 
 
-def required_settings_document() -> dict[str, Any]:
+def required_settings_document() -> dict[str, object]:
     """Return the mandatory secure settings document."""
     return {
         "feature.ssh": {"enabled": True},

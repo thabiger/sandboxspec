@@ -21,13 +21,25 @@ from sandboxspec.adapters.workspace_files import WorkspaceFiles
 from sandboxspec.domain import scaffold as scaffold_domain
 from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import Cancelled, ConfigError, ConflictError
+from sandboxspec.domain.operations import TemplateLayerPresence, WorkspaceMountMode
+from sandboxspec.domain.scaffold import (
+    ProfileSelectionRequest,
+    StarterEnvironmentRequest,
+    StarterManifestSpec,
+    StarterProfileRequest,
+)
 from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints import tui as entrypoint_tui
 from sandboxspec.entrypoints.commands import init as init_entrypoint
 from sandboxspec.services import ports
+from sandboxspec.services.ports import ScaffoldFileWriteRequest
 from sandboxspec.services.scaffold_project import (
     ScaffoldProjectPorts,
+    ScaffoldProjectRequest,
     ScaffoldProjectService,
+    StarterManifestRequest,
+    StarterProfilesRequest,
+    ValidateStarterProfilesRequest,
 )
 from tests.support import repository
 
@@ -88,6 +100,8 @@ def test_scaffold_layer_import_boundaries() -> None:
         "sandboxspec.domain.errors",
         "sandboxspec.domain.errors.ConfigError",
         "sandboxspec.domain.values",
+        "sandboxspec.services.ports",
+        "sandboxspec.services.ports.ScaffoldFileWriteRequest",
     }
     assert not adapter_imports & {
         "sandboxspec.config",
@@ -108,7 +122,7 @@ def test_scaffold_layer_import_boundaries() -> None:
     assert "sandboxspec.entrypoints.tui" in entrypoint_imports
     assert "sandboxspec.adapters.catalog_repository" not in entrypoint_imports
     assert "sandboxspec.config" not in entrypoint_imports
-    assert "sandboxspec.services.scaffold_project" not in entrypoint_imports
+    assert "sandboxspec.services.scaffold_project" in entrypoint_imports
 
     tui_imports = _imports(_ROOT / "entrypoints" / "tui.py")
     assert "sandboxspec.bootstrap" in tui_imports
@@ -147,12 +161,14 @@ def test_domain_scaffold_models_and_template_rules(tmp_path: Path) -> None:
 
 
 def test_domain_scaffold_starter_profiles_and_validation() -> None:
-    assert scaffold_domain.starter_environment("demo") == {
+    assert scaffold_domain.starter_environment(StarterEnvironmentRequest(name="demo")) == {
         "schemaVersion": "1",
         "name": "demo",
         "agent": "opencode",
     }
-    assert scaffold_domain.starter_environment("demo", host_workspace=True) == {
+    assert scaffold_domain.starter_environment(
+        StarterEnvironmentRequest(name="demo", workspace_mount=WorkspaceMountMode.HOST)
+    ) == {
         "schemaVersion": "1",
         "name": "demo",
         "agent": "opencode",
@@ -164,41 +180,55 @@ def test_domain_scaffold_starter_profiles_and_validation() -> None:
         scaffold_domain.validate_connection("cloud")
 
     profiles = scaffold_domain.derive_starter_profiles(
-        ["base", "git", "git"],
-        template_name="python",
-        extra_profiles=("docker", "base"),
-        excluded_profiles=("git",),
+        StarterProfileRequest(
+            template_name="python",
+            recommended_profiles=["base", "git", "git"],
+            extra_profiles=("docker", "base"),
+            excluded_profiles=("git",),
+        )
     )
     assert profiles == ["base", "docker", "local-llm", "local-only"]
     hosted = scaffold_domain.derive_starter_profiles(
-        ["base", "local-llm"],
-        template_name="python",
-        inference_mode="hosted",
+        StarterProfileRequest(
+            template_name="python",
+            recommended_profiles=["base", "local-llm"],
+            inference_mode="hosted",
+        )
     )
     assert hosted == ["base", "local-llm"]
     with pytest.raises(ConfigError, match="not recommended"):
         scaffold_domain.derive_starter_profiles(
-            ["base"], template_name="python", excluded_profiles=("git",)
+            StarterProfileRequest(
+                template_name="python",
+                recommended_profiles=["base"],
+                excluded_profiles=("git",),
+            )
         )
     with pytest.raises(ConfigError, match="requires the 'local-only' profile"):
         scaffold_domain.derive_starter_profiles(
-            ["base"], template_name="python", excluded_profiles=("local-only",)
+            StarterProfileRequest(
+                template_name="python",
+                recommended_profiles=["base"],
+                excluded_profiles=("local-only",),
+            )
         )
     assert scaffold_domain.validate_profile_selection(
-        ["g", "g", "local-only"], inference_mode="local-only"
+        ProfileSelectionRequest(profiles=["g", "g", "local-only"], inference_mode="local-only")
     ) == ["g", "local-only"]
     with pytest.raises(ConfigError, match="may not be empty"):
-        scaffold_domain.validate_profile_selection([])
+        scaffold_domain.validate_profile_selection(ProfileSelectionRequest(profiles=[]))
     with pytest.raises(ConfigError, match="requires the 'local-only' profile"):
-        scaffold_domain.validate_profile_selection(["base"])
+        scaffold_domain.validate_profile_selection(ProfileSelectionRequest(profiles=["base"]))
 
 
 def test_domain_scaffold_manifest_rules_exact_shape() -> None:
     manifest = scaffold_domain.build_starter_manifest(
-        name="demo",
-        template="python",
-        profiles=["base", "local-llm", "local-only"],
-        template_layer_exists=True,
+        StarterManifestSpec(
+            name="demo",
+            template="python",
+            profiles=["base", "local-llm", "local-only"],
+            template_layer=TemplateLayerPresence.PRESENT,
+        )
     )
     assert list(manifest) == [
         "schema_version",
@@ -242,12 +272,14 @@ def test_domain_scaffold_manifest_rules_exact_shape() -> None:
     assert manifest["backup"] == {"sessions": True, "databases": []}
 
     hosted = scaffold_domain.build_starter_manifest(
-        name="demo",
-        template="base",
-        profiles=["base"],
-        connection="managed-server",
-        host_workspace=True,
-        inference_mode="hosted",
+        StarterManifestSpec(
+            name="demo",
+            template="base",
+            profiles=["base"],
+            connection="managed-server",
+            workspace_mount=WorkspaceMountMode.HOST,
+            inference_mode="hosted",
+        )
     )
     assert hosted["workspace"] == {"mount": "host", "git": {"mode": "existing"}}
     assert hosted["opencode"] == {
@@ -276,7 +308,12 @@ def test_domain_scaffold_manifest_rules_exact_shape() -> None:
         scaffold_domain.build_inference_block([], local_endpoint="not-a-url")
     with pytest.raises(ConfigError, match="connection must be"):
         scaffold_domain.build_starter_manifest(
-            name="demo", template="base", profiles=["local-only"], connection="cloud"
+            StarterManifestSpec(
+                name="demo",
+                template="base",
+                profiles=["local-only"],
+                connection="cloud",
+            )
         )
 
 
@@ -314,11 +351,13 @@ def test_workspace_files_adapter_writes_and_cleanup(tmp_path: Path) -> None:
     env_data = {"schemaVersion": "1", "name": "demo", "agent": "opencode"}
     manifest_data = {"schema_version": 1, "name": "demo"}
     created = files.write_scaffold_files(
-        config_dir,
-        manifest_path,
-        env_path,
-        environment_data=env_data,
-        manifest_data=manifest_data,
+        ScaffoldFileWriteRequest(
+            config_dir=config_dir,
+            manifest_path=manifest_path,
+            environment_path=env_path,
+            environment_data=env_data,
+            manifest_data=manifest_data,
+        )
     )
     assert created == [env_path, manifest_path]
     assert stat.S_IMODE(config_dir.stat().st_mode) & 0o700
@@ -335,11 +374,13 @@ def test_workspace_files_adapter_writes_and_cleanup(tmp_path: Path) -> None:
     existing_manifest.write_text("existing\n", encoding="utf-8")
     with pytest.raises(FileExistsError):
         files.write_scaffold_files(
-            other_config,
-            existing_manifest,
-            other_config / "demo.sbxenv.yaml",
-            environment_data=env_data,
-            manifest_data=manifest_data,
+            ScaffoldFileWriteRequest(
+                config_dir=other_config,
+                manifest_path=existing_manifest,
+                environment_path=other_config / "demo.sbxenv.yaml",
+                environment_data=env_data,
+                manifest_data=manifest_data,
+            )
         )
     assert not (other_config / "demo.sbxenv.yaml").exists()
     assert existing_manifest.read_text(encoding="utf-8") == "existing\n"
@@ -446,18 +487,12 @@ class _FakeFiles:
     def match_patterns(self, project_root: str | Path, patterns: Sequence[str]) -> tuple[str, ...]:
         return tuple(pattern for pattern in patterns if pattern != "missing")
 
-    def write_scaffold_files(
-        self,
-        config_dir: str | Path,
-        manifest_path: str | Path,
-        environment_path: str | Path,
-        *,
-        environment_data: dict[str, object],
-        manifest_data: dict[str, object],
-    ) -> list[Path]:
-        env = Path(environment_path)
-        manifest = Path(manifest_path)
-        self.written.append((env, manifest, dict(environment_data), dict(manifest_data)))
+    def write_scaffold_files(self, request: ScaffoldFileWriteRequest) -> list[Path]:
+        env = Path(request.environment_path)
+        manifest = Path(request.manifest_path)
+        self.written.append(
+            (env, manifest, dict(request.environment_data), dict(request.manifest_data))
+        )
         return [env, manifest]
 
     def remove_created(self, paths: Sequence[str | Path]) -> None:
@@ -536,18 +571,26 @@ def test_scaffold_service_detection_listing_and_profiles(tmp_path: Path) -> None
     assert "  base         [shipped]  Base" in listing
     assert "  python       [shipped]  Python" in listing
     assert "  local-only   [shipped] (default for local inference)  Local only" in listing
-    assert service.starter_profiles("python") == ["base", "git", "local-llm", "local-only"]
-    assert ("resolve", "profiles", "git") in catalog.calls
-    assert service.validate_starter_profiles(["git", "git", "local-only"]) == [
+    assert service.starter_profiles(StarterProfilesRequest(template_name="python")) == [
+        "base",
         "git",
+        "local-llm",
         "local-only",
     ]
+    assert ("resolve", "profiles", "git") in catalog.calls
+    assert service.validate_starter_profiles(
+        ValidateStarterProfilesRequest(profiles=["git", "git", "local-only"])
+    ) == ["git", "local-only"]
     with pytest.raises(ConfigError, match="not recommended"):
-        service.starter_profiles("python", excluded_profiles=("docker",))
+        service.starter_profiles(
+            StarterProfilesRequest(template_name="python", excluded_profiles=("docker",))
+        )
     with pytest.raises(ConfigError, match="not found"):
-        service.validate_starter_profiles(["missing", "local-only"])
+        service.validate_starter_profiles(
+            ValidateStarterProfilesRequest(profiles=["missing", "local-only"])
+        )
     with pytest.raises(ConfigError, match="requires the 'local-only' profile"):
-        service.validate_starter_profiles(["base"])
+        service.validate_starter_profiles(ValidateStarterProfilesRequest(profiles=["base"]))
 
 
 def test_scaffold_service_detection_errors_and_listing_invalid(tmp_path: Path) -> None:
@@ -583,7 +626,7 @@ def test_scaffold_service_detection_errors_and_listing_invalid(tmp_path: Path) -
 def test_scaffold_service_starter_manifest(tmp_path: Path) -> None:
     service, catalog, _fake_files = _service(tmp_path)
     manifest = service.starter_manifest(
-        name="demo", template="python", profiles=["base", "local-only"]
+        StarterManifestRequest(name="demo", template="python", profiles=["base", "local-only"])
     )
     assert manifest["environment"] == {
         "files": [
@@ -595,7 +638,7 @@ def test_scaffold_service_starter_manifest(tmp_path: Path) -> None:
     assert ("reference", "environments/python.sbxenv.yaml", (".yaml", ".yml")) in catalog.calls
     catalog.calls.clear()
     manifest_base = service.starter_manifest(
-        name="demo", template="base", profiles=["base", "local-only"]
+        StarterManifestRequest(name="demo", template="base", profiles=["base", "local-only"])
     )
     assert manifest_base["environment"] == {
         "files": ["catalog:environments/base.sbxenv.yaml", "demo.sbxenv.yaml"]
@@ -603,17 +646,24 @@ def test_scaffold_service_starter_manifest(tmp_path: Path) -> None:
     assert [call for call in catalog.calls if call[0] == "reference"] == []
     with pytest.raises(ConfigError, match="requires --endpoint"):
         service.starter_manifest(
-            name="demo",
-            template="python",
-            profiles=["base", "local-llm", "local-only"],
-            inference_mode="hosted",
+            StarterManifestRequest(
+                name="demo",
+                template="python",
+                profiles=["base", "local-llm", "local-only"],
+                inference_mode="hosted",
+            )
         )
 
 
 def test_scaffold_service_scaffold_success(tmp_path: Path) -> None:
     service, _catalog, fake_files = _service(tmp_path)
     result = service.scaffold_project(
-        tmp_path / "project", name="demo", template="python", profiles=["base", "local-only"]
+        ScaffoldProjectRequest(
+            project_root=tmp_path / "project",
+            name="demo",
+            template="python",
+            profiles=["base", "local-only"],
+        )
     )
     assert result.project_root == (tmp_path / "project").resolve()
     assert result.project_name == "demo"
@@ -634,33 +684,47 @@ def test_scaffold_service_scaffold_directory_and_conflict_errors(tmp_path: Path)
     missing_files = _FakeFiles(tmp_path / "missing", directory=False)
     missing_service, _, _ = _service(tmp_path, files=missing_files)
     with pytest.raises(ConfigError, match="project directory does not exist"):
-        missing_service.scaffold_project(tmp_path / "missing", template="base")
+        missing_service.scaffold_project(
+            ScaffoldProjectRequest(project_root=tmp_path / "missing", template="base")
+        )
 
     unsafe_files = _FakeFiles(tmp_path / "project", unsafe=True)
     unsafe_service, _, _ = _service(tmp_path, files=unsafe_files)
     with pytest.raises(ConfigError, match="host workspace may not mount"):
-        unsafe_service.scaffold_project(tmp_path / "project", template="base", host_workspace=True)
+        unsafe_service.scaffold_project(
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                template="base",
+                workspace_mount=WorkspaceMountMode.HOST,
+            )
+        )
 
     conflict_files = _FakeFiles(tmp_path / "project")
     conflict_files.existing.add((tmp_path / "project").resolve() / ".sandbox" / "sandbox.yaml")
     conflict_service, _, _ = _service(tmp_path, files=conflict_files)
     with pytest.raises(ConflictError, match="workspace is already initialized"):
-        conflict_service.scaffold_project(tmp_path / "project", template="base")
+        conflict_service.scaffold_project(
+            ScaffoldProjectRequest(project_root=tmp_path / "project", template="base")
+        )
 
     env_conflict = _FakeFiles(tmp_path / "project")
     env_conflict.existing.add((tmp_path / "project").resolve() / ".sandbox" / "demo.sbxenv.yaml")
     env_service, _, _ = _service(tmp_path, files=env_conflict)
     with pytest.raises(ConflictError, match="project environment layer already exists"):
-        env_service.scaffold_project(tmp_path / "project", name="demo", template="base")
+        env_service.scaffold_project(
+            ScaffoldProjectRequest(project_root=tmp_path / "project", name="demo", template="base")
+        )
 
     with pytest.raises(
         ConfigError, match="profiles may not be combined with extra_profiles or excluded_profiles"
     ):
         service.scaffold_project(
-            tmp_path / "project",
-            template="base",
-            profiles=["base"],
-            extra_profiles=("git",),
+            ScaffoldProjectRequest(
+                project_root=tmp_path / "project",
+                template="base",
+                profiles=["base"],
+                extra_profiles=("git",),
+            )
         )
 
 
@@ -672,7 +736,9 @@ def test_scaffold_service_cleanup_on_validation_failure(tmp_path: Path) -> None:
         project_errors=ConfigError("invalid composition"),
     )
     with pytest.raises(ConfigError, match="invalid composition"):
-        service.scaffold_project(tmp_path / "project", name="demo", template="base")
+        service.scaffold_project(
+            ScaffoldProjectRequest(project_root=tmp_path / "project", name="demo", template="base")
+        )
     assert cleanup_files.removed == [
         [
             (tmp_path / "project").resolve() / ".sandbox/demo.sbxenv.yaml",
@@ -756,7 +822,7 @@ def test_scaffold_domain_entrypoint_exports_and_deleted_shims(tmp_path: Path) ->
     assert scaffold_domain.DEFAULT_LOCAL_ENDPOINT == "http://127.0.0.1:11434/v1"
     assert scaffold_domain.LOCAL_DEFAULT_PROFILES == ("local-llm", "local-only")
     assert scaffold_domain.derive_project_name(tmp_path / "Demo Project") == "demo-project"
-    assert scaffold_domain.starter_environment("demo") == {
+    assert scaffold_domain.starter_environment(StarterEnvironmentRequest(name="demo")) == {
         "schemaVersion": "1",
         "name": "demo",
         "agent": "opencode",
@@ -779,11 +845,14 @@ def test_scaffold_domain_entrypoint_exports_and_deleted_shims(tmp_path: Path) ->
 def test_scaffold_service_and_tui_entrypoint_signatures() -> None:
     assert list(inspect.signature(ScaffoldProjectService.scaffold_project).parameters) == [
         "self",
+        "request",
+    ]
+    assert list(inspect.signature(ScaffoldProjectRequest).parameters) == [
         "project_root",
         "name",
         "template",
         "connection",
-        "host_workspace",
+        "workspace_mount",
         "extra_profiles",
         "excluded_profiles",
         "profiles",
@@ -792,10 +861,13 @@ def test_scaffold_service_and_tui_entrypoint_signatures() -> None:
     ]
     assert list(inspect.signature(ScaffoldProjectService.starter_manifest).parameters) == [
         "self",
+        "request",
+    ]
+    assert list(inspect.signature(StarterManifestRequest).parameters) == [
         "name",
         "template",
         "connection",
-        "host_workspace",
+        "workspace_mount",
         "project_root",
         "profiles",
         "inference_mode",
@@ -803,6 +875,9 @@ def test_scaffold_service_and_tui_entrypoint_signatures() -> None:
     ]
     assert list(inspect.signature(ScaffoldProjectService.starter_profiles).parameters) == [
         "self",
+        "request",
+    ]
+    assert list(inspect.signature(StarterProfilesRequest).parameters) == [
         "template_name",
         "project_root",
         "extra_profiles",

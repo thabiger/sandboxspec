@@ -11,10 +11,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from sandboxspec.domain.environment import SandboxInfo
 from sandboxspec.domain.errors import BackupError, ConfigError
+from sandboxspec.domain.operations import WorkspaceMountMode
 from sandboxspec.domain.project import validate_backup_id
 
 BACKUP_SCHEMA = 1
@@ -61,7 +62,7 @@ class BackupResult:
 
     backup_id: str
     directory: Path
-    manifest: dict[str, Any]
+    manifest: dict[str, object]
     archive_sha256: str | None
     session_ids: list[str]
 
@@ -80,29 +81,29 @@ def backup_id_for(project: str, moment: datetime) -> str:
     return value
 
 
-def backup_categories(*, host_mounted: bool) -> list[str]:
+def backup_categories(*, workspace_mount: WorkspaceMountMode) -> list[str]:
     """Return the ordered captured categories for a workspace mount mode."""
-    if host_mounted:
+    if workspace_mount is WorkspaceMountMode.HOST:
         return ["sessions", "configuration"]
     return ["source", "git", "sessions", "configuration"]
 
 
-def backup_archive_estimate(*, host_mounted: bool) -> str:
+def backup_archive_estimate(*, workspace_mount: WorkspaceMountMode) -> str:
     """Return the reviewed archive size estimate label for a workspace mount mode."""
-    if host_mounted:
+    if workspace_mount is WorkspaceMountMode.HOST:
         return "source not archived (host-owned workspace; host backup is authoritative)"
     return "bounded by workspace size and backup.max_archive_gib"
 
 
-def backup_workspace_mount(*, host_mounted: bool) -> str:
+def backup_workspace_mount(*, workspace_mount: WorkspaceMountMode) -> str:
     """Return the reviewed workspace mount label for a backup plan."""
-    return "host" if host_mounted else "none"
+    return "host" if workspace_mount is WorkspaceMountMode.HOST else "none"
 
 
-def manifest_notes(*, host_mounted: bool) -> list[str]:
+def manifest_notes(*, workspace_mount: WorkspaceMountMode) -> list[str]:
     """Return the ordered manifest notes for a workspace mount mode."""
     notes = ["Hashes prove integrity of captured bytes, not trustworthiness of guest content."]
-    if host_mounted:
+    if workspace_mount is WorkspaceMountMode.HOST:
         notes.append(
             "Workspace source is host-owned and was not archived; host backup and VCS "
             "are authoritative."
@@ -120,8 +121,8 @@ class BackupManifestData:
     """Captured values recorded in one schema-1 backup manifest."""
 
     created_at: str
-    configuration_hashes: Mapping[str, Any]
-    git_state: dict[str, Any] | None
+    configuration_hashes: Mapping[str, object]
+    git_state: dict[str, object] | None
     archive_sha256: str | None = None
     archive_bytes: int | None = None
     archive_members: int | None = None
@@ -137,9 +138,9 @@ def _manifest_session_ids(data: BackupManifestData) -> list[str]:
 def _manifest_archive_record(
     data: BackupManifestData,
     *,
-    host_mounted: bool,
-) -> dict[str, Any] | None:
-    if host_mounted:
+    workspace_mount: WorkspaceMountMode,
+) -> dict[str, object] | None:
+    if workspace_mount is WorkspaceMountMode.HOST:
         return None
     return {
         "path": "backup.tar.gz",
@@ -149,7 +150,7 @@ def _manifest_archive_record(
     }
 
 
-def _manifest_sessions_record(ids: list[str]) -> dict[str, Any]:
+def _manifest_sessions_record(ids: list[str]) -> dict[str, object]:
     return {
         "count": len(ids),
         "ids": ids,
@@ -157,9 +158,22 @@ def _manifest_sessions_record(ids: list[str]) -> dict[str, Any]:
     }
 
 
-def build_backup_manifest(plan: BackupPlan, data: BackupManifestData) -> dict[str, Any]:
-    """Build the schema-1 backup manifest with the legacy key order and values."""
-    host_mounted = plan.workspace_mount == "host"
+def build_backup_manifest(plan: BackupPlan, data: BackupManifestData) -> dict[str, object]:
+    """Build the schema-1 backup manifest with the legacy key order and values.
+
+    Args:
+        plan: Reviewed backup plan with stable identity and workspace layout.
+        data: Captured timestamps, hashes, Git state, archive and session values.
+
+    Returns:
+        Manifest mapping preserving legacy key order and values.
+    """
+    workspace_mount = (
+        WorkspaceMountMode.HOST
+        if plan.workspace_mount == WorkspaceMountMode.HOST
+        else WorkspaceMountMode.NONE
+    )
+    host_mounted = workspace_mount is WorkspaceMountMode.HOST
     ids = _manifest_session_ids(data)
     return {
         "schema_version": BACKUP_SCHEMA,
@@ -175,41 +189,54 @@ def build_backup_manifest(plan: BackupPlan, data: BackupManifestData) -> dict[st
         "git": data.git_state,
         "categories_included": plan.categories,
         "categories_excluded": list(EXCLUDES),
-        "archive": _manifest_archive_record(data, host_mounted=host_mounted),
+        "archive": _manifest_archive_record(data, workspace_mount=workspace_mount),
         "sessions": _manifest_sessions_record(ids),
         "complete": True,
         "restore_test_status": "not-run",
         "verified_at": None,
-        "notes": manifest_notes(host_mounted=host_mounted),
+        "notes": manifest_notes(workspace_mount=workspace_mount),
     }
 
 
-def validate_manifest_document(value: object) -> dict[str, Any]:
-    """Validate a parsed manifest object and return the typed schema-1 document."""
+def validate_manifest_document(value: object) -> dict[str, object]:
+    """Validate a parsed manifest object and return the typed schema-1 document.
+
+    Raises:
+        BackupError: The value is not a mapping or has an unsupported schema.
+    """
     if not isinstance(value, dict) or value.get("schema_version") != BACKUP_SCHEMA:
         raise BackupError("unsupported or malformed backup manifest")
-    return cast("dict[str, Any]", value)
+    return cast("dict[str, object]", value)
 
 
-def validate_manifest_complete(manifest: Mapping[str, Any]) -> None:
-    """Reject a backup manifest that is not explicitly marked complete."""
+def validate_manifest_complete(manifest: Mapping[str, object]) -> None:
+    """Reject a backup manifest that is not explicitly marked complete.
+
+    Raises:
+        BackupError: The manifest is missing the explicit complete marker.
+    """
     if manifest.get("complete") is not True:
         raise BackupError("backup is not marked complete")
 
 
-def _validate_host_skipped_archive(manifest: Mapping[str, Any]) -> None:
+def _validate_host_skipped_archive(manifest: Mapping[str, object]) -> None:
     if manifest.get("archive") is not None:
         raise BackupError("host-skipped backup manifest must not declare an archive")
 
 
-def _validate_host_skipped_categories(manifest: Mapping[str, Any]) -> None:
+def _validate_host_skipped_categories(manifest: Mapping[str, object]) -> None:
     categories = manifest.get("categories_included", [])
     if not isinstance(categories, list) or {"source", "git"} & set(categories):
         raise BackupError("host-skipped backup must not include source or git categories")
 
 
-def validate_host_skipped_manifest(manifest: Mapping[str, Any]) -> None:
-    """Validate the host-skipped manifest archive, category and completion rules."""
+def validate_host_skipped_manifest(manifest: Mapping[str, object]) -> None:
+    """Validate the host-skipped manifest archive, category and completion rules.
+
+    Raises:
+        BackupError: The manifest declares an archive, includes host-owned
+            categories or is not marked complete.
+    """
     _validate_host_skipped_archive(manifest)
     _validate_host_skipped_categories(manifest)
     validate_manifest_complete(manifest)

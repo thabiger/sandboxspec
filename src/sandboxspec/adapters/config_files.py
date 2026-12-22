@@ -19,6 +19,7 @@ import yaml
 import yaml.resolver
 
 from sandboxspec.domain.errors import ConfigError
+from sandboxspec.domain.operations import ReferenceExistence
 from sandboxspec.domain.values import (
     MAX_CONFIG_BYTES,
     MAX_DEPTH,
@@ -206,15 +207,29 @@ def resolve_repo_path(
     repo_root: str | Path,
     reference: str,
     *,
-    must_exist: bool = True,
+    existence: ReferenceExistence = ReferenceExistence.REQUIRED,
     allowed_suffixes: tuple[str, ...] | None = None,
 ) -> Path:
-    """Resolve a trusted repository-relative path without escapes."""
+    """Resolve a trusted repository-relative path without escapes.
+
+    Args:
+        repo_root: Trusted repository or configuration root.
+        reference: Repository-relative path to resolve.
+        existence: Whether a resolved regular file must already exist.
+        allowed_suffixes: Optional allowed resolved path suffixes.
+
+    Returns:
+        The resolved path contained under ``repo_root``.
+
+    Raises:
+        ConfigError: The reference is absolute, escapes the root, has an
+            unsupported suffix or is missing when required.
+    """
     text = _validate_reference_text(reference)
     candidate = _validate_relative_candidate(text)
     _validate_reference_suffix(candidate, text, allowed_suffixes)
     resolved = _resolve_contained_path(repo_root, candidate, text)
-    if must_exist and not resolved.is_file():
+    if existence is ReferenceExistence.REQUIRED and not resolved.is_file():
         raise ConfigError(f"configuration path does not exist: {text}")
     return resolved
 

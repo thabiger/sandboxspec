@@ -17,6 +17,7 @@ import pytest
 
 from sandboxspec.adapters.sbx_settings import _parse_metadata
 from sandboxspec.domain.errors import ConflictError, SecurityBlock
+from sandboxspec.domain.operations import LockWaitMode
 from sandboxspec.domain.plan import digest_for
 from sandboxspec.domain.settings import (
     SettingChange,
@@ -24,7 +25,7 @@ from sandboxspec.domain.settings import (
     platform_keys,
 )
 from sandboxspec.entrypoints import presentation
-from sandboxspec.services.host_baseline import HostBaselineService
+from sandboxspec.services.host_baseline import HostBaselinePorts, HostBaselineService
 from tests.fake_runner import settings_payload
 from tests.support import repository
 
@@ -97,7 +98,9 @@ class _FakeState:
         self.journal_events: list[tuple[str, dict[str, object]]] = []
 
     @contextmanager
-    def lock(self, name: str, *, blocking: bool = True) -> Generator[None, None, None]:
+    def lock(
+        self, name: str, *, wait_mode: LockWaitMode = LockWaitMode.BLOCKING
+    ) -> Generator[None, None, None]:
         self.lock_calls.append(name)
         self.lock_active = True
         try:
@@ -142,11 +145,13 @@ def _service(
     gateway = _FakeGateway(metadata if metadata is not None else _metadata())
     store = _FakeState()
     service = HostBaselineService(
-        catalog=catalog,
-        settings_gateway=gateway,
-        state=store,
-        security_issues=security_issues or (lambda _platform, _meta: []),
-        policy_issues=policy_issues or _no_policy_issues,
+        HostBaselinePorts(
+            catalog=catalog,
+            settings_gateway=gateway,
+            state=store,
+            security_issues=security_issues or (lambda _platform, _meta: []),
+            policy_issues=policy_issues or _no_policy_issues,
+        )
     )
     return service, catalog, gateway, store
 

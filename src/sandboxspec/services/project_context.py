@@ -25,6 +25,7 @@ from sandboxspec.domain.project import (
     ProjectSource,
     ProjectSpec,
     Receipt,
+    RecreationCheck,
     WorkspaceReceipt,
     normalize_inference_endpoint,
     receipt_owned_rule_ids,
@@ -40,6 +41,7 @@ from sandboxspec.services.ports import (
     CommandRunner,
     EnvironmentCompositionLoader,
     FileHasher,
+    OpenCodeCompositionRequest,
     OpenCodeStore,
     ProjectCatalog,
     StateRepository,
@@ -152,12 +154,12 @@ class ProjectContextService:
     ) -> ComposedRules:
         return policy_reconciliation.compose_profiles(
             policy_reconciliation.ProfileCompositionRequest(
-                profiles=self._ports.catalog,
                 profile_names=project.network.profiles,
                 project_allow=project.network.allow,
                 project_deny=project.network.deny,
                 project_root=project_root,
                 variables=resolved_variables,
+                profiles=self._ports.catalog,
             )
         )
 
@@ -198,11 +200,13 @@ class ProjectContextService:
         )
         secrets_catalog = catalog.secrets_catalog()
         opencode_config = self._ports.opencode_store.compose_config(
-            project.opencode.files,
-            local_endpoint=local_endpoint,
-            inference_mode=project.inference.mode,
-            project_root=project_root,
-            variables=resolved_variables,
+            OpenCodeCompositionRequest(
+                files=project.opencode.files,
+                local_endpoint=local_endpoint,
+                inference_mode=project.inference.mode,
+                project_root=project_root,
+                variables=resolved_variables,
+            )
         )
         issues = security_domain.check_composition_security(
             project, composed, secrets_catalog=secrets_catalog
@@ -327,9 +331,11 @@ def policy_plan(context: ProjectContext, native: Sequence[NativeRule]) -> Policy
 def recreation_reasons(context: ProjectContext) -> list[str]:
     """Return reasons the project requires recreation or migration."""
     return domain_recreation_reasons(
-        environment_hashes={env.reference: env.sha256 for env in context.files},
-        receipt=context.receipt,
-        inference=context.project.inference,
-        opencode=context.project.opencode,
-        workspace=context.project.workspace,
+        RecreationCheck(
+            environment_hashes={env.reference: env.sha256 for env in context.files},
+            receipt=context.receipt,
+            inference=context.project.inference,
+            opencode=context.project.opencode,
+            workspace=context.project.workspace,
+        )
     )

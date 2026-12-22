@@ -20,6 +20,7 @@ from sandboxspec import bootstrap, config
 from sandboxspec.adapters import state_store
 from sandboxspec.adapters.state_store import BackupIndex, StateStore
 from sandboxspec.domain.errors import ConfigError, RuntimeFailure
+from sandboxspec.domain.operations import LockWaitMode
 from sandboxspec.domain.project import (
     BackupIndexEntry,
     Receipt,
@@ -234,10 +235,10 @@ def test_adapter_journal_and_locks(tmp_path: Path) -> None:
     with (
         store.lock("demo-lock"),
         pytest.raises(RuntimeFailure, match="lock is already held: demo-lock"),
-        store.lock("demo-lock", blocking=False),
+        store.lock("demo-lock", wait_mode=LockWaitMode.NONBLOCKING),
     ):
         pass
-    with store.lock("demo-lock", blocking=False):
+    with store.lock("demo-lock", wait_mode=LockWaitMode.NONBLOCKING):
         pass
     with pytest.raises(ConfigError, match="invalid lock name"), store.lock("Bad Lock"):
         pass
@@ -438,6 +439,7 @@ def test_ports_and_state_adapter_purity() -> None:
         "sandboxspec.domain.catalog",
         "sandboxspec.domain.environment",
         "sandboxspec.domain.network",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.project",
         "sandboxspec.domain.settings",
         "sandboxspec.domain.templates",
@@ -446,6 +448,7 @@ def test_ports_and_state_adapter_purity() -> None:
         "sandboxspec.domain.catalog",
         "sandboxspec.domain.environment",
         "sandboxspec.domain.network",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.project",
         "sandboxspec.domain.settings",
         "sandboxspec.domain.templates",
@@ -459,6 +462,7 @@ def test_ports_and_state_adapter_purity() -> None:
     }
     assert sandbox_adapter_imports <= {
         "sandboxspec.domain.errors",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.project",
         "sandboxspec.services.ports",
         "sandboxspec.adapters.config_files",

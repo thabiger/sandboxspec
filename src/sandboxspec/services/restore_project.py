@@ -10,10 +10,10 @@ ignored for legacy compatibility.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import cast
 
 from sandboxspec.domain.catalog import PlatformSpec
 from sandboxspec.domain.environment import (
@@ -22,6 +22,7 @@ from sandboxspec.domain.environment import (
     assert_project_identity,
 )
 from sandboxspec.domain.errors import AppError, ConflictError, SecurityBlock
+from sandboxspec.domain.operations import Confirmation
 from sandboxspec.domain.project import BackupIndexEntry
 from sandboxspec.domain.secrets import redact_text
 from sandboxspec.services import policy_reconciliation, project_commissioning
@@ -30,6 +31,7 @@ from sandboxspec.services.guest_bootstrap import GuestBootstrapService
 from sandboxspec.services.ports import (
     BackupArchiveGateway,
     CommandRunner,
+    EnvironmentCreateRequest,
     StateRepository,
 )
 from sandboxspec.services.project_commissioning import ProjectCommissioningPorts
@@ -59,7 +61,7 @@ class RestoreBackupSource:
 
     backup_id: str
     entry: BackupIndexEntry
-    manifest: dict[str, Any]
+    manifest: dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -76,13 +78,13 @@ class RestorePlanData:
     """Reviewed restore plan inputs collected from the backup and target context."""
 
     backup_id: str
-    source_project: object
+    source_project: str | None
     target_name: str
     target_workspace: str
     entry: BackupIndexEntry
     native_output: str
-    archive_sha256: object
-    manifest: dict[str, Any]
+    archive_sha256: str
+    manifest: dict[str, object]
     context: ProjectContext
     commissioning_ports: ProjectCommissioningPorts
 
@@ -109,7 +111,19 @@ class RestoreProjectService:
         self._ports = ports
 
     def prepare_backup(self, backup_id: str) -> RestoreBackupSource:
-        """Look up and validate the indexed backup manifest before planning."""
+        """Look up and validate the indexed backup manifest before planning.
+
+        Args:
+            backup_id: Backup ID recorded in the local private index.
+
+        Returns:
+            Validated index entry and manifest selected for restore.
+
+        Raises:
+            ConflictError: The backup ID is not in the local index.
+            BackupError: Manifest, archive or completion validation failed.
+            SecurityBlock: The backup skipped the host workspace source.
+        """
         entry = self._ports.archive.find_backup_entry(self._ports.state, backup_id)
         if entry is None:
             raise ConflictError(f"backup is not in the local index: {backup_id}")
@@ -146,8 +160,21 @@ class RestoreProjectService:
             ) from exc
 
     def plan(self, source: RestoreBackupSource, target: RestoreTarget) -> RestorePlanData:
-        """Validate the target and collect reviewed restore plan inputs."""
-        source_project = source.manifest.get("project")
+        """Validate the target and collect reviewed restore plan inputs.
+
+        Args:
+            source: Validated backup index entry and manifest.
+            target: Resolved target project name and configuration roots.
+
+        Returns:
+            Reviewed restore plan inputs bound to the backup and target context.
+
+        Raises:
+            SecurityBlock: The target reuses the source project name or has a
+                host-mounted workspace.
+            ConflictError: The target context is invalid or its sandbox exists.
+        """
+        source_project = cast("str | None", source.manifest.get("project"))
         if target.name == source_project:
             raise SecurityBlock("restore must target a different project name in v1")
         logger.info(
@@ -166,6 +193,7 @@ class RestoreProjectService:
         if ports.environment.find_sandbox(target.name) is not None:
             raise ConflictError(f"target sandbox already exists: {target.name}")
         _native_argv, native_output = ports.environment.plan_environment(context.files, target.name)
+        archive = cast("Mapping[str, object]", source.manifest.get("archive", {}))
         return RestorePlanData(
             backup_id=source.backup_id,
             source_project=source_project,
@@ -173,7 +201,7 @@ class RestoreProjectService:
             target_workspace=context.project.workspace.directory,
             entry=source.entry,
             native_output=native_output,
-            archive_sha256=source.manifest.get("archive", {}).get("sha256", ""),
+            archive_sha256=cast("str", archive.get("sha256", "")),
             manifest=source.manifest,
             context=context,
             commissioning_ports=ports,
@@ -186,11 +214,13 @@ class RestoreProjectService:
         target_name: str,
     ) -> tuple[SandboxInfo, list[GuardrailFinding], list[GuardrailFinding]]:
         creation_warnings = ports.environment.create_environment(
-            context.files,
-            target_name,
-            confirmed=True,
-            mode=context.mode,
-            workspace=context.project.workspace,
+            EnvironmentCreateRequest(
+                files=context.files,
+                name=target_name,
+                confirmation=Confirmation.CONFIRMED,
+                mode=context.mode,
+                workspace=context.project.workspace,
+            )
         )
         info = ports.environment.inspect_sandbox(target_name)
         inspection_warnings = assert_project_identity(info, context.project, mode=context.mode)
@@ -213,11 +243,8 @@ class RestoreProjectService:
     def _extract_restore(self, data: RestorePlanData) -> None:
         context = data.context
         ports = data.commissioning_ports
-        session_dir = (
-            Path(data.entry.path) / "sessions"
-            if data.manifest.get("sessions", {}).get("count")
-            else None
-        )
+        sessions = cast("Mapping[str, object]", data.manifest.get("sessions", {}))
+        session_dir = Path(data.entry.path) / "sessions" if sessions.get("count") else None
         guest_archive = str(
             _GUEST_TMP_ROOT / f"sandboxspec-restore-{context.state.now().replace(':', '')}.tar.gz"
         )
@@ -231,7 +258,28 @@ class RestoreProjectService:
             ports.guest.import_sessions(data.target_name, session_dir)
 
     def restore(self, data: RestorePlanData) -> RestoreResult:
-        """Create the target sandbox and restore policy, config, archive and receipt."""
+        """Create the target sandbox and restore policy, config, archive and receipt.
+
+        Runs preflight, holds the per-project lock while commissioning, creates a
+        mountless environment with explicit confirmation, applies reviewed policy
+        and OpenCode configuration, extracts the validated archive, imports
+        sessions when present and writes an unverified restored receipt.
+
+        Args:
+            data: Reviewed restore plan inputs returned by :meth:`plan`.
+
+        Returns:
+            Restored target sandbox identity bound to the backup ID.
+
+        Raises:
+            SecurityBlock: Preflight or environment/workspace assertions failed.
+            ConflictError: Policy conflicts or target creation failed.
+
+        Side effects:
+            Holds the project lock, creates and mutates a native sandbox, extracts
+            archive data into the guest, writes a receipt and appends a journal
+            event.
+        """
         context = data.context
         ports = data.commissioning_ports
         target_name = data.target_name

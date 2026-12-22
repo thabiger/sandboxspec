@@ -25,6 +25,11 @@ from sandboxspec.domain.network import (
     destination_covers,
     split_destination,
 )
+from sandboxspec.domain.operations import (
+    CommandFailureMode,
+    CommandOptions,
+    WhitespaceHandling,
+)
 from sandboxspec.domain.plan import Plan
 from sandboxspec.domain.project import SecretsSpec
 from sandboxspec.entrypoints import presentation
@@ -98,7 +103,7 @@ def test_shared_destination_splitting_and_coverage_parity() -> None:
     assert split_destination("[broken") == ("[broken", None)
     assert split_destination("EXAMPLE.com") == ("example.com", None)
     assert network._split_target("  EXAMPLE.com:443. ") == ("example.com", "443")
-    assert split_destination(" example.com:443 ", strip_whitespace=False) == (
+    assert split_destination(" example.com:443 ", whitespace=WhitespaceHandling.PRESERVE) == (
         " example.com",
         "443 ",
     )
@@ -128,7 +133,8 @@ def test_shared_destination_splitting_and_coverage_parity() -> None:
         "[::1]:443",
     ):
         assert security._deny_covers(denies, target) == any(
-            destination_covers(rule.destination, target, strip_whitespace=False) for rule in denies
+            destination_covers(rule.destination, target, whitespace=WhitespaceHandling.PRESERVE)
+            for rule in denies
         )
 
     spaced = [NetworkRule(" example.com:443 ", "deny")]
@@ -519,7 +525,10 @@ def test_adapter_check_preserves_argv_decisions_and_errors() -> None:
         [*base, "dns.example:53"],
         [*base, "--protocol", "udp", "dns.example:53"],
     ]
-    assert all(kwargs["check"] is False for _argv, kwargs in captured)
+    assert all(
+        kwargs["options"] == CommandOptions(failure_mode=CommandFailureMode.RETURN)
+        for _argv, kwargs in captured
+    )
 
     rich_payload = {
         "allowed": "yes",

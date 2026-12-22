@@ -16,6 +16,7 @@ from sandboxspec.domain import security as security_domain
 from sandboxspec.domain import settings as settings_domain
 from sandboxspec.domain.errors import ConfigError, ConflictError, SecurityBlock
 from sandboxspec.domain.network import NativeRule, PolicyApplyResult, PolicyPlan
+from sandboxspec.domain.operations import ReceiptAdoptionMode
 from sandboxspec.services import policy_reconciliation
 from sandboxspec.services import project_context as context_service
 from sandboxspec.services.ports import (
@@ -144,10 +145,19 @@ def adopted_rule_ids(
     context: ProjectContext,
     native_after: list[NativeRule],
     *,
-    only_without_receipt: bool,
+    adoption: ReceiptAdoptionMode,
 ) -> list[str]:
-    """Return managed native rule IDs observed after commissioning."""
-    if only_without_receipt and context.receipt is not None:
+    """Return managed native rule IDs observed after commissioning.
+
+    Args:
+        context: Loaded project context with desired composed rules.
+        native_after: Native rules observed after policy application.
+        adoption: Whether adoption is limited to contexts without a receipt.
+
+    Returns:
+        Sorted matching editable local native rule IDs.
+    """
+    if adoption is ReceiptAdoptionMode.WITHOUT_RECEIPT_ONLY and context.receipt is not None:
         return []
     return network_domain.matching_owned_rule_ids(
         native_after, context.composed, context.project.name

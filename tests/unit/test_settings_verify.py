@@ -16,6 +16,7 @@ from sandboxspec.domain import settings as domain_settings
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError
 from sandboxspec.domain.guardrails import GuardrailFinding
 from sandboxspec.domain.network import PolicyApplyResult
+from sandboxspec.domain.operations import Confirmation
 from sandboxspec.domain.project import Receipt, WorkspaceContract
 from sandboxspec.domain.settings import (
     ApplyResult,
@@ -26,7 +27,7 @@ from sandboxspec.domain.settings import (
 )
 from sandboxspec.entrypoints import presentation
 from sandboxspec.services import host_baseline, receipts, verify_project
-from sandboxspec.services.host_baseline import HostBaselineService
+from sandboxspec.services.host_baseline import HostBaselinePorts, HostBaselineService
 from sandboxspec.services.receipts import ReceiptBuilder, RestoreReceiptRequest
 from tests.fake_runner import FakeRunner, result, setting
 from tests.support import repository
@@ -359,11 +360,11 @@ def _recorded_host_apply(
         active_gateway: object,
         changes: list[SettingChange],
         *,
-        confirmed: bool,
+        confirmation: Confirmation,
         extra_keys: tuple[str, ...] = (),
     ) -> ApplyResult:
         events.append("apply")
-        calls.append((active_gateway, list(changes), confirmed, tuple(extra_keys)))
+        calls.append((active_gateway, list(changes), confirmation, tuple(extra_keys)))
         return ApplyResult(applied=[change], skipped=[], restart_required=True, post_metadata={})
 
     monkeypatch.setattr(host_baseline, "apply_settings_with_gateway", fake_apply)
@@ -378,11 +379,13 @@ def _recorded_host_apply(
         return []
 
     service = HostBaselineService(
-        catalog=_RecordingHostCatalog(events),
-        settings_gateway=gateway,
-        state=state,
-        security_issues=security_issues,
-        policy_issues=policy_issues,
+        HostBaselinePorts(
+            catalog=_RecordingHostCatalog(events),
+            settings_gateway=gateway,
+            state=state,
+            security_issues=security_issues,
+            policy_issues=policy_issues,
+        )
     )
     approved = SimpleNamespace(
         changes=(change,),
@@ -400,7 +403,9 @@ def test_host_baseline_apply_delegates_to_shared_apply_helper(
     applied, calls, _state, _events, gateway, change, platform_spec = _recorded_host_apply(
         repo_root, monkeypatch
     )
-    assert calls == [(gateway, [change], True, tuple(platform_keys(platform_spec)))]
+    assert calls == [
+        (gateway, [change], Confirmation.CONFIRMED, tuple(platform_keys(platform_spec)))
+    ]
     assert applied.plan_digest == "d" * 64
     assert applied.applied == (change,)
     assert applied.skipped == ()

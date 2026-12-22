@@ -20,6 +20,11 @@ from sandboxspec.adapters.capability_probe import CapabilityProbe
 from sandboxspec.adapters.state_store import StateStore
 from sandboxspec.adapters.workspace_files import WorkspaceFiles
 from sandboxspec.domain.errors import CapabilityError, ConfigError, ConflictError, RuntimeFailure
+from sandboxspec.domain.operations import (
+    CommandFailureMode,
+    CommandOptions,
+    UserConfigSeedMode,
+)
 from sandboxspec.entrypoints import presentation
 from sandboxspec.entrypoints.commands import config as config_command
 from sandboxspec.entrypoints.commands import discover as discover_command
@@ -178,6 +183,7 @@ def test_service_adapter_and_presentation_import_boundaries() -> None:
     manage_imports = _imports(_ROOT / "services" / "manage_user_config.py")
     assert _sandbox_imports(_ROOT / "services" / "manage_user_config.py") <= {
         "sandboxspec.domain.errors",
+        "sandboxspec.domain.operations",
         "sandboxspec.services.ports",
     }
     assert _stdlib_only(manage_imports)
@@ -190,7 +196,8 @@ def test_service_adapter_and_presentation_import_boundaries() -> None:
 
     probe_imports = _imports(_ROOT / "adapters" / "capability_probe.py")
     assert _sandbox_imports(_ROOT / "adapters" / "capability_probe.py") <= {
-        "sandboxspec.services.ports"
+        "sandboxspec.domain.operations",
+        "sandboxspec.services.ports",
     }
     assert _stdlib_only(probe_imports)
     assert not probe_imports & {"sandboxspec.config", "sandboxspec.entrypoints"}
@@ -200,6 +207,7 @@ def test_service_adapter_and_presentation_import_boundaries() -> None:
         "sandboxspec.domain",
         "sandboxspec.domain.errors",
         "sandboxspec.domain.values",
+        "sandboxspec.services.ports",
     }
     assert not workspace_imports & {
         "sandboxspec.config",
@@ -246,6 +254,7 @@ def test_thin_command_import_boundaries() -> None:
     config_imports = _imports(config_path)
     assert {name for name in config_imports if name.startswith("sandboxspec.")} <= {
         "sandboxspec.bootstrap",
+        "sandboxspec.domain.operations",
         "sandboxspec.entrypoints",
         "sandboxspec.entrypoints.cli",
         "sandboxspec.entrypoints.presentation",
@@ -273,7 +282,12 @@ def test_capability_probe_adapter_exact_command_and_error_propagation() -> None:
     probe = CapabilityProbe(FakeRunner(handler))
     assert isinstance(probe, CapabilityProbeGateway)
     assert probe.run(("uname", "-m")) is completed
-    assert calls == [(["uname", "-m"], {"check": False, "timeout": 60})]
+    assert calls == [
+        (
+            ["uname", "-m"],
+            {"options": CommandOptions(timeout=60, failure_mode=CommandFailureMode.RETURN)},
+        )
+    ]
 
     capability_error = CapabilityError("native tool missing")
 
@@ -681,7 +695,7 @@ def test_manage_user_config_service_locate_and_seed(tmp_path: Path) -> None:
     user_root.rmdir()
 
     target = user_root / "platform.yaml"
-    created = service.seed(force=False)
+    created = service.seed(mode=UserConfigSeedMode.REFUSE_EXISTING)
     assert created == [target]
     assert target.read_text(encoding="utf-8") == "schema_version: 1\nrun: first\n"
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
@@ -698,28 +712,28 @@ def test_manage_user_config_service_conflict_force_missing_and_no_catalog(
     user_root = tmp_path / "user-config"
     service = ManageUserConfigService(_ports(catalog, user_root))
     target = user_root / "platform.yaml"
-    assert service.seed(force=False) == [target]
+    assert service.seed(mode=UserConfigSeedMode.REFUSE_EXISTING) == [target]
 
     source.write_text("schema_version: 1\nrun: changed\n", encoding="utf-8")
     with pytest.raises(ConflictError) as conflict:
-        service.seed(force=False)
+        service.seed(mode=UserConfigSeedMode.REFUSE_EXISTING)
     assert str(conflict.value) == (
         f"user configuration file already exists: {target} (use --force to overwrite)"
     )
     assert target.read_text(encoding="utf-8") == "schema_version: 1\nrun: first\n"
-    assert service.seed(force=True) == [target]
+    assert service.seed(mode=UserConfigSeedMode.OVERWRITE) == [target]
     assert target.read_text(encoding="utf-8") == "schema_version: 1\nrun: changed\n"
 
     source.unlink()
     with pytest.raises(ConflictError):
-        service.seed(force=False)
+        service.seed(mode=UserConfigSeedMode.REFUSE_EXISTING)
     with pytest.raises(ConfigError) as missing_exc:
-        service.seed(force=True)
+        service.seed(mode=UserConfigSeedMode.OVERWRITE)
     assert str(missing_exc.value) == f"shipped catalog file is missing: {source}"
 
     service_without_catalog = ManageUserConfigService(_ports(None, user_root))
     with pytest.raises(ConfigError, match="catalog root is required"):
-        service_without_catalog.seed(force=False)
+        service_without_catalog.seed(mode=UserConfigSeedMode.REFUSE_EXISTING)
 
 
 def test_manage_user_config_service_partial_write_order(
@@ -735,7 +749,7 @@ def test_manage_user_config_service_partial_write_order(
     monkeypatch.setattr(manage_module, "_USER_FILES", ("a.yaml", "b.yaml"))
     service = ManageUserConfigService(_ports(catalog, user_root))
     with pytest.raises(ConfigError) as exc:
-        service.seed(force=False)
+        service.seed(mode=UserConfigSeedMode.REFUSE_EXISTING)
     assert str(exc.value) == f"shipped catalog file is missing: {second_source}"
     assert (user_root / "a.yaml").read_text(encoding="utf-8") == "a: 1\n"
     assert not (user_root / "b.yaml").exists()

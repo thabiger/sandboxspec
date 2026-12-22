@@ -36,8 +36,20 @@ from sandboxspec.domain.errors import (
     RuntimeFailure,
     SecurityBlock,
 )
+from sandboxspec.domain.operations import (
+    CommandFailureMode,
+    CommandOptions,
+    Confirmation,
+    NativePlanApproval,
+    ReferenceExistence,
+)
 from sandboxspec.domain.project import WorkspaceContract, WorkspaceGitSpec
-from sandboxspec.services.ports import CatalogReferenceResolver, NativeEnvironmentGateway
+from sandboxspec.services.ports import (
+    CatalogReferenceResolver,
+    EnvironmentCreateRequest,
+    EnvironmentRemoveRequest,
+    NativeEnvironmentGateway,
+)
 from tests.fake_runner import FakeRunner, inspect_payload, result, sandbox_list
 from tests.support import load_composition, load_native_env, plan_environment, repository
 
@@ -123,6 +135,7 @@ def test_domain_environment_is_pure_and_adapter_avoids_config_and_shim() -> None
         "sandboxspec.domain.environment",
         "sandboxspec.domain.errors",
         "sandboxspec.domain.guardrails",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.project",
         "sandboxspec.domain.secrets",
         "sandboxspec.services.ports",
@@ -138,7 +151,7 @@ def test_ports_are_runtime_checkable_and_structural() -> None:
             reference: str,
             *,
             project_root: str | Path | None = None,
-            must_exist: bool = True,
+            existence: object = ReferenceExistence.REQUIRED,
             allowed_suffixes: tuple[str, ...] | None = None,
         ) -> Path:
             return Path(reference)
@@ -531,9 +544,22 @@ def test_adapter_create_environment_preserves_argv_and_errors(tmp_path: Path) ->
     files = [_env_file(tmp_path)]
     gateway = SbxEnvironmentGateway(FakeRunner())
     with pytest.raises(SecurityBlock, match="explicit confirmation is required before creating"):
-        gateway.create_environment(files, "demo-api", confirmed=False)
+        gateway.create_environment(
+            EnvironmentCreateRequest(
+                files=files,
+                name="demo-api",
+                confirmation=Confirmation.UNCONFIRMED,
+            )
+        )
     with pytest.raises(ConfigError, match=r"security\.mode must be one of"):
-        gateway.create_environment(files, "demo-api", confirmed=False, mode="bogus")
+        gateway.create_environment(
+            EnvironmentCreateRequest(
+                files=files,
+                name="demo-api",
+                confirmation=Confirmation.UNCONFIRMED,
+                mode="bogus",
+            )
+        )
 
     handler_calls: list[tuple[list[str], dict[str, Any]]] = []
 
@@ -547,7 +573,12 @@ def test_adapter_create_environment_preserves_argv_and_errors(tmp_path: Path) ->
 
     create_runner = FakeRunner(handler)
     created = SbxEnvironmentGateway(create_runner).create_environment(
-        files, "demo-api", confirmed=True, native_plan_approved=True
+        EnvironmentCreateRequest(
+            files=files,
+            name="demo-api",
+            confirmation=Confirmation.CONFIRMED,
+            native_plan=NativePlanApproval.APPROVED,
+        )
     )
     assert created == []
     create_call = next(call for call in create_runner.calls if call[:3] == ["sbx", "env", "create"])
@@ -566,7 +597,13 @@ def test_adapter_create_environment_preserves_argv_and_errors(tmp_path: Path) ->
         lambda argv, _kwargs: result(argv, stdout=json.dumps(sandbox_list("demo-api")))
     )
     with pytest.raises(ConflictError, match="already exists"):
-        SbxEnvironmentGateway(existing_runner).create_environment(files, "demo-api", confirmed=True)
+        SbxEnvironmentGateway(existing_runner).create_environment(
+            EnvironmentCreateRequest(
+                files=files,
+                name="demo-api",
+                confirmation=Confirmation.CONFIRMED,
+            )
+        )
     failed_create = SbxEnvironmentGateway(
         FakeRunner(
             lambda argv, _kwargs: (
@@ -575,14 +612,26 @@ def test_adapter_create_environment_preserves_argv_and_errors(tmp_path: Path) ->
         )
     )
     with pytest.raises(ConflictError, match="creation failed with exit status 3"):
-        failed_create.create_environment(files, "demo-api", confirmed=True)
+        failed_create.create_environment(
+            EnvironmentCreateRequest(
+                files=files,
+                name="demo-api",
+                confirmation=Confirmation.CONFIRMED,
+            )
+        )
 
 
 def test_adapter_remove_environment_stops_and_checks_presence(tmp_path: Path) -> None:
     files = [_env_file(tmp_path)]
     gateway = SbxEnvironmentGateway(FakeRunner())
     with pytest.raises(SecurityBlock, match="explicit confirmation is required before removing"):
-        gateway.remove_environment(files, "demo-api", confirmed=False)
+        gateway.remove_environment(
+            EnvironmentRemoveRequest(
+                files=files,
+                name="demo-api",
+                confirmation=Confirmation.UNCONFIRMED,
+            )
+        )
 
     stop_calls: list[tuple[list[str], dict[str, Any]]] = []
 
@@ -590,7 +639,13 @@ def test_adapter_remove_environment_stops_and_checks_presence(tmp_path: Path) ->
         stop_calls.append((list(argv), dict(kwargs)))
         return result(argv, stdout="[]")
 
-    SbxEnvironmentGateway(FakeRunner(handler)).remove_environment(files, "demo-api", confirmed=True)
+    SbxEnvironmentGateway(FakeRunner(handler)).remove_environment(
+        EnvironmentRemoveRequest(
+            files=files,
+            name="demo-api",
+            confirmation=Confirmation.CONFIRMED,
+        )
+    )
     assert [call[0] for call in stop_calls] == [
         ["sbx", "stop", "demo-api"],
         [
@@ -603,12 +658,18 @@ def test_adapter_remove_environment_stops_and_checks_presence(tmp_path: Path) ->
         ],
         ["sbx", "ls", "--format", "json"],
     ]
-    assert stop_calls[0][1] == {"check": False}
+    assert stop_calls[0][1] == {"options": CommandOptions(failure_mode=CommandFailureMode.RETURN)}
     still_present = SbxEnvironmentGateway(
         FakeRunner(lambda argv, _kwargs: result(argv, stdout=json.dumps(sandbox_list("demo-api"))))
     )
     with pytest.raises(ConflictError, match="still present after native removal"):
-        still_present.remove_environment(files, "demo-api", confirmed=True)
+        still_present.remove_environment(
+            EnvironmentRemoveRequest(
+                files=files,
+                name="demo-api",
+                confirmation=Confirmation.CONFIRMED,
+            )
+        )
 
 
 def test_domain_and_adapter_exports_and_delegates(repo_root: Path) -> None:

@@ -15,6 +15,7 @@ from sandboxspec import runner as runner_facade
 from sandboxspec.adapters import native_runner
 from sandboxspec.domain import secrets
 from sandboxspec.domain.errors import SecurityBlock
+from sandboxspec.domain.operations import CommandOptions
 
 
 def _import_edges(path: Path) -> set[str]:
@@ -51,6 +52,7 @@ def test_adapter_module_imports_only_domain_and_stdlib() -> None:
     sandbox_edges = {edge for edge in edges if edge.startswith("sandboxspec.")}
     assert sandbox_edges == {
         "sandboxspec.domain.errors",
+        "sandboxspec.domain.operations",
         "sandboxspec.domain.secrets",
     }
     for edge in edges - sandbox_edges:
@@ -121,8 +123,8 @@ def test_adapter_preserves_timeout_defaults_and_interactive_no_timeout(
     assert native_runner.Runner().timeout == 120.0
     runner = native_runner.Runner(path_env=str(tmp_path), env={"PATH": str(tmp_path)}, timeout=7.5)
     runner.run(["sbx", "ls"])
-    runner.run(["sbx", "ls"], timeout=60)
-    runner.run(["sbx", "ls"], timeout=0)
+    runner.run(["sbx", "ls"], options=CommandOptions(timeout=60))
+    runner.run(["sbx", "ls"], options=CommandOptions(timeout=0))
     assert [call["timeout"] for call in captured] == [7.5, 60, 7.5]
 
     captured.clear()
