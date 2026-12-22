@@ -8,13 +8,14 @@ workspace file gateway.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from sandboxspec.domain import values
 from sandboxspec.domain.catalog import CatalogEntry
 from sandboxspec.domain.errors import ConfigError, ConflictError
+from sandboxspec.domain.project import ProjectSpec
 from sandboxspec.domain.scaffold import (
     LOCAL_DEFAULT_PROFILES,
     ProfileListingRow,
@@ -301,6 +302,83 @@ class ScaffoldProjectService:
             template_layer_exists=template_layer_exists,
         )
 
+    def _resolve_scaffold_target(
+        self, project_root: str | Path, *, host_workspace: bool
+    ) -> tuple[Path, Path]:
+        files = self._ports.files
+        root = files.resolve_project_root(project_root)
+        if not files.is_directory(root):
+            raise ConfigError(f"project directory does not exist: {root}")
+        if host_workspace and files.is_unsafe_host_workspace_root(root):
+            raise ConfigError("host workspace may not mount the filesystem root or home directory")
+        manifest_path = files.workspace_manifest_path(root)
+        if files.path_exists(manifest_path):
+            raise ConflictError(f"workspace is already initialized: {manifest_path}")
+        return root, manifest_path
+
+    def _resolve_template_name(self, root: Path, template: str | None) -> str:
+        template_name = template if template is not None else self.detect_template(root)
+        if not values.PROFILE_NAME_RE.fullmatch(template_name):
+            raise ConfigError(f"invalid template name: {template_name!r}")
+        load_template_chain(self._ports.catalog, template_name, project_root=root)
+        return template_name
+
+    def _select_scaffold_profiles(
+        self,
+        template_name: str,
+        root: Path,
+        *,
+        profiles: Sequence[str] | None,
+        extra_profiles: Sequence[str],
+        excluded_profiles: Sequence[str],
+        inference_mode: str,
+    ) -> list[str]:
+        if profiles is not None:
+            return self.validate_starter_profiles(
+                profiles,
+                project_root=root,
+                inference_mode=inference_mode,
+            )
+        return self.starter_profiles(
+            template_name,
+            project_root=root,
+            extra_profiles=extra_profiles,
+            excluded_profiles=excluded_profiles,
+            inference_mode=inference_mode,
+        )
+
+    def _require_environment_path(self, root: Path, project_name: str) -> tuple[Path, Path]:
+        config_dir = self._ports.files.workspace_config_dir(root)
+        environment_path = config_dir / f"{project_name}.sbxenv.yaml"
+        if self._ports.files.path_exists(environment_path):
+            raise ConflictError(f"project environment layer already exists: {environment_path}")
+        return config_dir, environment_path
+
+    def _write_and_load_project(
+        self,
+        root: Path,
+        config_dir: Path,
+        manifest_path: Path,
+        environment_path: Path,
+        *,
+        environment_data: Mapping[str, object],
+        manifest: Mapping[str, object],
+    ) -> ProjectSpec:
+        created: list[Path] = []
+        try:
+            created = self._ports.files.write_scaffold_files(
+                config_dir,
+                manifest_path,
+                environment_path,
+                environment_data=environment_data,
+                manifest_data=manifest,
+            )
+            return self._ports.catalog.project(None, project_root=root)
+        except Exception:
+            if created:
+                self._ports.files.remove_created(created)
+            raise
+
     def scaffold_project(
         self,
         project_root: str | Path,
@@ -320,35 +398,21 @@ class ScaffoldProjectService:
             raise ConfigError(
                 "profiles may not be combined with extra_profiles or excluded_profiles"
             )
-        root = self._ports.files.resolve_project_root(project_root)
-        if not self._ports.files.is_directory(root):
-            raise ConfigError(f"project directory does not exist: {root}")
-        if host_workspace and self._ports.files.is_unsafe_host_workspace_root(root):
-            raise ConfigError("host workspace may not mount the filesystem root or home directory")
-        manifest_path = self._ports.files.workspace_manifest_path(root)
-        if self._ports.files.path_exists(manifest_path):
-            raise ConflictError(f"workspace is already initialized: {manifest_path}")
+        root, manifest_path = self._resolve_scaffold_target(
+            project_root, host_workspace=host_workspace
+        )
         project_name = values.validate_project_name(
             name if name is not None else derive_project_name(root)
         )
-        template_name = template if template is not None else self.detect_template(root)
-        if not values.PROFILE_NAME_RE.fullmatch(template_name):
-            raise ConfigError(f"invalid template name: {template_name!r}")
-        load_template_chain(self._ports.catalog, template_name, project_root=root)
-        if profiles is not None:
-            final_profiles = self.validate_starter_profiles(
-                profiles,
-                project_root=root,
-                inference_mode=inference_mode,
-            )
-        else:
-            final_profiles = self.starter_profiles(
-                template_name,
-                project_root=root,
-                extra_profiles=extra_profiles,
-                excluded_profiles=excluded_profiles,
-                inference_mode=inference_mode,
-            )
+        template_name = self._resolve_template_name(root, template)
+        final_profiles = self._select_scaffold_profiles(
+            template_name,
+            root,
+            profiles=profiles,
+            extra_profiles=extra_profiles,
+            excluded_profiles=excluded_profiles,
+            inference_mode=inference_mode,
+        )
         manifest = self.starter_manifest(
             name=project_name,
             template=template_name,
@@ -359,35 +423,35 @@ class ScaffoldProjectService:
             inference_mode=inference_mode,
             local_endpoint=local_endpoint,
         )
-        config_dir = self._ports.files.workspace_config_dir(root)
-        environment_path = config_dir / f"{project_name}.sbxenv.yaml"
-        if self._ports.files.path_exists(environment_path):
-            raise ConflictError(f"project environment layer already exists: {environment_path}")
+        config_dir, environment_path = self._require_environment_path(root, project_name)
         environment_data = starter_environment(project_name, host_workspace=host_workspace)
-        created: list[Path] = []
-        try:
-            created = self._ports.files.write_scaffold_files(
-                config_dir,
-                manifest_path,
-                environment_path,
-                environment_data=environment_data,
-                manifest_data=manifest,
-            )
-            loaded = self._ports.catalog.project(None, project_root=root)
-        except Exception:
-            if created:
-                self._ports.files.remove_created(created)
-            raise
-        return ScaffoldResult(
-            project_root=root,
-            project_name=loaded.name,
-            template=loaded.template,
-            profiles=loaded.network.profiles,
-            manifest=manifest_path,
-            environment_file=environment_path,
-            workspace_mount=loaded.workspace.mount,
-            inference_mode=loaded.inference.mode,
-            local_endpoint=(
-                loaded.inference.local.endpoint if loaded.inference.local is not None else None
-            ),
+        loaded = self._write_and_load_project(
+            root,
+            config_dir,
+            manifest_path,
+            environment_path,
+            environment_data=environment_data,
+            manifest=manifest,
         )
+        return _scaffold_result(root, manifest_path, environment_path, loaded)
+
+
+def _scaffold_result(
+    root: Path,
+    manifest_path: Path,
+    environment_path: Path,
+    loaded: ProjectSpec,
+) -> ScaffoldResult:
+    return ScaffoldResult(
+        project_root=root,
+        project_name=loaded.name,
+        template=loaded.template,
+        profiles=loaded.network.profiles,
+        manifest=manifest_path,
+        environment_file=environment_path,
+        workspace_mount=loaded.workspace.mount,
+        inference_mode=loaded.inference.mode,
+        local_endpoint=(
+            loaded.inference.local.endpoint if loaded.inference.local is not None else None
+        ),
+    )

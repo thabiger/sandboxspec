@@ -226,6 +226,29 @@ def _validate_local_endpoint(endpoint: str) -> None:
         normalize_inference_endpoint(endpoint, _ENDPOINT_WHERE)
 
 
+def _local_inference_block(
+    local_endpoint: str | None,
+) -> tuple[dict[str, object], list[str]]:
+    endpoint = local_endpoint if local_endpoint is not None else DEFAULT_LOCAL_ENDPOINT
+    _validate_local_endpoint(endpoint)
+    block: dict[str, object] = {
+        "mode": "local-only",
+        "allow_hosted_data_transfer": False,
+        "local": {"endpoint": endpoint, "model_id": None},
+    }
+    return block, ["catalog:opencode/base.json", "catalog:opencode/local.json"]
+
+
+def _hosted_inference_block(
+    local_endpoint: str | None,
+) -> tuple[dict[str, object], list[str]]:
+    block: dict[str, object] = {"mode": "hosted", "allow_hosted_data_transfer": True}
+    if local_endpoint is not None:
+        _validate_local_endpoint(local_endpoint)
+        block["local"] = {"endpoint": local_endpoint, "model_id": None}
+    return block, ["catalog:opencode/base.json"]
+
+
 def build_inference_block(
     profiles: Sequence[str],
     *,
@@ -237,19 +260,8 @@ def build_inference_block(
     if inference_mode == "hosted" and "local-llm" in profiles and local_endpoint is None:
         raise ConfigError("profile 'local-llm' requires --endpoint in hosted mode")
     if inference_mode == "local-only":
-        endpoint = local_endpoint if local_endpoint is not None else DEFAULT_LOCAL_ENDPOINT
-        _validate_local_endpoint(endpoint)
-        block: dict[str, object] = {
-            "mode": "local-only",
-            "allow_hosted_data_transfer": False,
-            "local": {"endpoint": endpoint, "model_id": None},
-        }
-        return block, ["catalog:opencode/base.json", "catalog:opencode/local.json"]
-    block = {"mode": "hosted", "allow_hosted_data_transfer": True}
-    if local_endpoint is not None:
-        _validate_local_endpoint(local_endpoint)
-        block["local"] = {"endpoint": local_endpoint, "model_id": None}
-    return block, ["catalog:opencode/base.json"]
+        return _local_inference_block(local_endpoint)
+    return _hosted_inference_block(local_endpoint)
 
 
 def build_workspace_block(*, name: str, host_workspace: bool = False) -> dict[str, object]:
