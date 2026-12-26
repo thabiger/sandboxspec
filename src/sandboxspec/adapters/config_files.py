@@ -31,7 +31,7 @@ from sandboxspec.domain.values import (
 class _StrictSafeLoader(yaml.SafeLoader):
     """SafeLoader that rejects duplicate keys and YAML merge keys."""
 
-    def flatten_mapping(self, node: yaml.Node) -> None:
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
         """Reject YAML merge keys before delegating to the safe loader."""
         for key_node, _value_node in node.value:
             if key_node.tag == "tag:yaml.org,2002:merge":
