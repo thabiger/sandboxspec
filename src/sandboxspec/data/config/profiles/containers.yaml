@@ -12,5 +12,7 @@ sbx:
           reason: Docker Hub front door
         - destination: production.cloudflare.docker.com:443
           reason: Docker Hub blob CDN; verify current endpoint during live tests
+        - destination: production.cloudfront.docker.com:443
+          reason: Docker Hub image layer CDN
     deny:
       network: []

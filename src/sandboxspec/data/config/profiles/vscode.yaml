@@ -6,6 +6,8 @@ sbx:
       network:
         - destination: update.code.visualstudio.com:443
           reason: VS Code Server downloads
+        - destination: vscode.download.prss.microsoft.com:443
+          reason: VS Code Server download CDN
         - destination: marketplace.visualstudio.com:443
           reason: VS Code extension marketplace
         - destination: vscode.blob.core.windows.net:443

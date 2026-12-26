@@ -1,5 +1,5 @@
 schema_version: 1
-description: Python package index and artifact hosts.
+description: Python package index and artifact hosts, and the VS Code Python extensions.
 sbx:
   policy:
     allow:
@@ -8,5 +8,10 @@ sbx:
           reason: Python package index
         - destination: files.pythonhosted.org:443
           reason: Python package artifacts
+        # Marketplace hosts are per publisher; allow rules cannot use wildcards.
+        - destination: ms-python.gallery.vsassets.io:443
+          reason: VS Code Python extension metadata (publisher ms-python)
+        - destination: ms-python.gallerycdn.vsassets.io:443
+          reason: VS Code Python extension packages (publisher ms-python)
     deny:
       network: []

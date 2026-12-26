@@ -210,6 +210,29 @@ def test_repository_preserves_secret_catalog_validation_messages(
         repository.secrets_catalog()
 
 
+# Each host was blocked in a live run (2026-12-25/26, sbx 0.57.0) before it was added.
+@pytest.mark.parametrize(
+    ("profile", "destination"),
+    [
+        ("vscode", "vscode.download.prss.microsoft.com:443"),
+        ("containers", "production.cloudfront.docker.com:443"),
+        ("python", "ms-python.gallery.vsassets.io:443"),
+        ("python", "ms-python.gallerycdn.vsassets.io:443"),
+    ],
+)
+def test_packaged_profiles_allow_hosts_required_by_live_workflows(
+    profile: str,
+    destination: str,
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    repository = CatalogRepository(repo_root, settings=_settings(tmp_path))
+
+    rules = repository.profile(profile).allow
+
+    assert destination in {rule.destination for rule in rules}
+
+
 def test_config_public_wrappers_expose_typed_return_annotations() -> None:
     assert inspect.signature(CatalogRepository.platform).return_annotation == "PlatformSpec"
     assert inspect.signature(CatalogRepository.profile).return_annotation == "ProfileSpec"

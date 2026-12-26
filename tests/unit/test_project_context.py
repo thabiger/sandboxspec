@@ -1201,7 +1201,7 @@ def test_hash_helpers_goldens_and_fingerprint_payloads(repo_root: Path, tmp_path
         },
         "opencode": "7755faf47a8b259abcc6fa6c08242b13cc01a22c7bd0e4082b0a6951b5fbdaaa",
         "template": "8d6cf5ccbcbccd1824bdacb513db9045edd31f36d0df51f0ea0365274ff1243c",
-        "network": "841126a069c461ce622dabe0279f041acbfb726cb59ef9a71b54430baebb9761",
+        "network": "16c5da61247d60eddae7a447a55c896ec5ee9d45f3104281ec512f633b4ea59b",
     }
     assert config_hashes(context, ConfigFileHasher()) == hashes
     assert opencode_json(context) == opencode_json(context)

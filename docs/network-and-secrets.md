@@ -30,6 +30,12 @@ to the native command.
 - `python`, `golang`, `containers`, `os-packages`, `vscode`, `opencode`, `git`
   and `hosted-go` are candidate reviewed profiles. Endpoints change by version,
   region and CDN; verify them during live commissioning.
+- `vscode` covers the VS Code Server download, `containers` the Docker Hub layer
+  CDNs, and `python` also the marketplace hosts of the `ms-python` publisher
+  (Python, Pylance, debugpy). Extension hosts are per publisher because allow
+  rules cannot use wildcards; add another publisher's two
+  `<publisher>.gallery.vsassets.io:443` / `<publisher>.gallerycdn.vsassets.io:443`
+  hosts in the project's `network.allow`.
 
 The plan distinguishes missing desired rules, already-effective rules, inherited
 kit/global rules (listed in full, never truncated), unmanaged sandbox rules and
