@@ -65,8 +65,9 @@
     layer's `workspace` declaration to resolve to that root. Native inspection
     must report the root as both `workspace` and `effective_working_dir`; if a
     host mount populates `host_mounts`, only entries matching the project root
-    are accepted. Live shape confirmation is required before claiming a fully
-    verified release.
+    are accepted, plus one native addition observed live with `sbx` 0.57.0 on
+    Linux: a read-only mount of `<root>/.sandbox/*.sbxenv.yaml` at the same path.
+    Live shape confirmation is required before claiming a fully verified release.
 
 
 ## Not yet verified live

@@ -629,6 +629,18 @@ def _mount_entry_matches(entry: object, expected: str) -> bool:
     return False
 
 
+def _is_read_only_sbxenv_mount(entry: object, root: str) -> bool:
+    # sbx 0.57 re-mounts the project's environment file read-only over the writable
+    # root mount. It exposes nothing new; any other shape stays rejected.
+    if not isinstance(entry, dict) or entry.get("read_only") is not True:
+        return False
+    source = entry.get("host_path")
+    if not isinstance(source, str) or entry.get("container_target") != source:
+        return False
+    path = Path(source).resolve(strict=False)
+    return path.parent == Path(root) / ".sandbox" and path.name.endswith(".sbxenv.yaml")
+
+
 def _assert_host_workspace(
     info: SandboxInfo, expected_root: str, mode: str
 ) -> list[GuardrailFinding]:
@@ -659,7 +671,9 @@ def _assert_host_workspace(
             f"sandbox {info.name} has unexpected runtime mounts: {info.runtime_mounts!r}"
         )
     for mount in info.host_mounts:
-        if not _mount_entry_matches(mount, expected):
+        if not (
+            _mount_entry_matches(mount, expected) or _is_read_only_sbxenv_mount(mount, expected)
+        ):
             raise SecurityBlock(
                 f"sandbox {info.name} has unexpected host mounts beyond the project root: "
                 f"{info.host_mounts!r}"
@@ -680,7 +694,9 @@ def assert_workspace_contract(
     A host-mounted contract is verified against the resolved project root in
     both guardrail modes: a missing or different workspace mount, a mountless
     sandbox, a different effective working directory, or unexpected mounts are
-    hard failures. Mode-sensitive port and MCP findings continue to follow the
+    hard failures. The one extra mount accepted is a read-only
+    ``<root>/.sandbox/*.sbxenv.yaml`` file, which native ``sbx`` adds itself.
+    Mode-sensitive port and MCP findings continue to follow the
     project guardrail mode.
 
     Args:

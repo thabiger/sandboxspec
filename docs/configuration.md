@@ -188,7 +188,8 @@ workspace: ..
   one layer must declare the workspace.
 - Additional workspaces, kit mounts, runtime mounts and all other host-exposing
   fields keep their existing enforced/warn behavior; a host-mounted project
-  cannot smuggle extra mounts in `enforced` mode.
+  cannot smuggle extra mounts in `enforced` mode. The read-only
+  `.sandbox/*.sbxenv.yaml` mount that native `sbx` adds itself is accepted.
 - Mounted by native `sbx`, the same absolute path is the guest workspace, so
   `make connect`, OpenCode sessions and backup commands use the resolved project
   root directly. Guest package bootstrap and OpenCode JSON deployment still run

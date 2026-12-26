@@ -340,6 +340,70 @@ def test_workspace_contract_host_mismatches_are_hard_in_warn_mode(tmp_path: Path
             environment.assert_workspace_contract(info, contract, mode="warn")
 
 
+def _native_mount(host: Path, *, read_only: bool, target: Path | None = None) -> dict[str, Any]:
+    return {
+        "host_path": str(host),
+        "container_target": str(target or host),
+        "read_only": read_only,
+    }
+
+
+def test_workspace_contract_host_accepts_read_only_sbxenv_mount(tmp_path: Path) -> None:
+    """Native sbx 0.57 also mounts the project sbxenv file read-only inside the root."""
+    project_dir = (tmp_path / "project").resolve()
+    env_file = project_dir / ".sandbox" / "host-api.sbxenv.yaml"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text("name: host-api\n", encoding="utf-8")
+    contract = WorkspaceContract(
+        mount="host", directory=str(project_dir), git=WorkspaceGitSpec(mode="existing")
+    )
+    info = _info(
+        workspace=str(project_dir),
+        effective_working_dir=str(project_dir),
+        host_mounts=(
+            _native_mount(project_dir, read_only=False),
+            _native_mount(env_file, read_only=True),
+        ),
+    )
+    assert environment.assert_workspace_contract(info, contract, mode="enforced") == []
+
+
+@pytest.mark.parametrize(
+    ("relative", "read_only", "target"),
+    [
+        (".sandbox/host-api.sbxenv.yaml", False, None),
+        (".sandbox/host-api.sbxenv.yaml", True, "elsewhere"),
+        (".sandbox/sandbox.yaml", True, None),
+        ("host-api.sbxenv.yaml", True, None),
+        (".sandbox/nested/host-api.sbxenv.yaml", True, None),
+        ("../other/.sandbox/host-api.sbxenv.yaml", True, None),
+        (".sandbox/link.sbxenv.yaml", True, None),
+    ],
+)
+def test_workspace_contract_host_rejects_other_extra_mounts(
+    tmp_path: Path, relative: str, *, read_only: bool, target: str | None
+) -> None:
+    project_dir = (tmp_path / "project").resolve()
+    (project_dir / ".sandbox").mkdir(parents=True)
+    (project_dir / ".sandbox" / "link.sbxenv.yaml").symlink_to(tmp_path / "outside")
+    contract = WorkspaceContract(
+        mount="host", directory=str(project_dir), git=WorkspaceGitSpec(mode="existing")
+    )
+    info = _info(
+        workspace=str(project_dir),
+        effective_working_dir=str(project_dir),
+        host_mounts=(
+            _native_mount(
+                project_dir / relative,
+                read_only=read_only,
+                target=tmp_path / target if target else None,
+            ),
+        ),
+    )
+    with pytest.raises(SecurityBlock, match="unexpected host mounts"):
+        environment.assert_workspace_contract(info, contract, mode="warn")
+
+
 def test_create_environment_host_contract_inspects_expected_mount(
     repo_root: Path, tmp_path: Path
 ) -> None:
