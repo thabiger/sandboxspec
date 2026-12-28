@@ -18,8 +18,6 @@ AI coding agents need freedom to install dependencies, run commands, build conta
 
 In this demo, we start with an empty project directory, provision and verify the sandbox, connect via VS Code and OpenCode, and let the agent build, run and commit a simple web application.
 
-> The provisioning time is from the demo, not a guarantee. First-time setup, image availability and connectivity can affect it.
-
 ## Why sandboxspec?
 
 - **Reusable configuration.** Select reviewed environment layers, guest templates, network profiles and agent configuration fragments instead of repeating a long setup procedure for every project.
