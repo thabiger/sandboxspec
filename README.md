@@ -1,186 +1,154 @@
 # sandboxspec
 
-Project-owned sandbox configuration, catalog and verification for AI coding
-environments. The first backend is native-first automation for independent local
-Docker Sandboxes microVMs on macOS (Apple Silicon).
+**Sandbox as Code for AI coding agents.**
 
-The goal is not another sandbox runtime. Docker Sandboxes, SSH, OpenCode, VS Code,
-Git, Docker and Compose remain the primary tools. `sandboxspec` adds the
-composite workflows that span those tools: a reviewed catalog of profiles,
-templates and environment layers, project-owned `.sandbox/` configuration,
-plan/receipt/verification workflows, network-profile reconciliation, connection
-guidance, backup/restore and safe removal.
+Give every project its own isolated AI development environment — without configuring it by hand.
 
-## Install
+AI coding agents need freedom to install dependencies, run commands, build containers and test applications. You shouldn't have to choose between giving them that freedom and keeping your workstation protected.
 
-Published package with an isolated tool environment:
+**Sandboxspec makes sandbox provisioning quick and reliable by composing project-specific environments from a catalog of predefined, reusable building blocks.** Define what a project needs, review the plan, and provision a configured environment using Docker Sandboxes. Then get back to coding with the tools you already use.
+
+## See it in action
+
+**From zero to a working AI agent environment in under two minutes.**
+
+<!-- YOUTUBE_DEMO: replace the placeholder below with a clickable thumbnail.
+[![Watch the Sandboxspec demo](https://img.youtube.com/vi/VIDEO_ID/hqdefault.jpg)](https://www.youtube.com/watch?v=VIDEO_ID)
+-->
+
+*YouTube demo link to be added.*
+
+In this demo, we start with an empty project directory, provision and verify the sandbox, connect via VS Code and OpenCode, and let the agent build, run and commit a simple web application.
+
+> The provisioning time is from the demo, not a guarantee. First-time setup, image availability and connectivity can affect it.
+
+## Why sandboxspec?
+
+- **Reusable configuration.** Select reviewed environment layers, guest templates, network profiles and agent configuration fragments instead of repeating a long setup procedure for every project.
+- **A sandbox contract next to your code.** Each project owns its `.sandbox/` configuration. Version it, review changes and share it with contributors.
+- **Isolation without a new development workflow.** Give the agent its own Docker Sandboxes microVM, with scoped network access and a private Docker daemon. Work with VS Code, OpenCode, SSH, Git and Docker Compose as usual.
+- **Manage the entire lifecycle.** Review before provisioning, verify the live environment, reconcile supported changes, and back up, restore or remove environments explicitly.
+
+Sandboxspec is **not another sandbox runtime** or an agent framework. It is a lightweight management layer on top of native Docker Sandboxes that keeps the vendor's commands and configuration formats in your workflow.
+
+## How it works
+
+![One reusable catalog, project-specific sandbox contracts and independent Docker Sandboxes microVMs](docs/images/sandbox-as-code.png)
+
+Each project selects four kinds of building blocks:
+
+| Building block | What it defines |
+| --- | --- |
+| Environment files | Native sandbox resources, kits and port mappings |
+| Guest templates | Toolchain, packages, installation recipes and checks |
+| Network profiles | Explicit network access rules |
+| Agent config fragments | Native OpenCode settings: providers, models and permissions |
+
+A small project envelope brings them together. For example, a **short excerpt** from a Python project contract could look like this:
+
+```yaml
+# .sandbox/sandbox.yaml
+# Illustrative excerpt; sandboxspec init generates a complete contract.
+environment:
+  files:
+    - catalog:environments/base.sbxenv.yaml
+    - catalog:environments/python.sbxenv.yaml
+    - demo-api.sbxenv.yaml
+template: python
+network:
+  profiles: [base, python, local-llm, local-only]
+opencode:
+  files:
+    - catalog:opencode/base.json
+    - catalog:opencode/local.json
+```
+
+The packaged catalog is ready to use and can be extended with your own templates and profiles. Host settings and credential metadata remain separately managed. Sandboxspec resolves the references, uses native mechanisms to provision the environment and verifies the effective state.
+
+## Get started
+
+**Current backend:** local Docker Sandboxes on macOS (Apple Silicon). Install the standalone `sbx` runtime and sign in first; Docker Desktop is not required. See the [installation guide](docs/installation.md) for native prerequisites and first-time setup.
 
 ```bash
 uv tool install sandboxspec
-# or
-pipx install sandboxspec
+# or: pipx install sandboxspec
 ```
 
-Local development checkout (creates `.venv`, installs `requirements.lock` and
-the editable package; no native tool, daemon, global policy, credential or
-sandbox is changed):
+### 1. Prepare the host
+
+Once per host, establish and review the common security baseline before provisioning project environments. `host apply` changes host-global settings after your confirmation.
 
 ```bash
-./install.sh
-export PATH="$PWD/.venv/bin:$PATH"
-sandboxspec --help
-python -m sandboxspec --help
+sandboxspec config init
+sandboxspec discover
+sandboxspec host plan
+sandboxspec host apply
+sandboxspec host check
 ```
 
-Native prerequisites are operator-installed (`sbx` for Docker Sandboxes, plus
-`ssh`, `code` and `opencode` when those workflows are used). The tool never
-installs or upgrades native tools, restarts the daemon, logs in or creates a
-sandbox during installation.
+The default host contract lives at `~/.config/sandboxspec/platform.yaml`. See [host setup](docs/installation.md#first-host-baseline) for details.
 
-## Typical command flow
+### 2. Create a project sandbox
 
-Host configuration and baseline (once per host, from any directory):
+From the project directory, select a template, inference mode, network profiles and workspace configuration:
 
 ```bash
-sandboxspec config init        # copy shipped host baseline to ~/.config/sandboxspec
-sandboxspec discover           # read-only native capability evidence
-sandboxspec host plan          # review host settings and security assertions
-sandboxspec host apply         # after reviewing the plan and confirming
-sandboxspec host check         # verify mandatory baseline assertions
+sandboxspec init --interactive
 ```
 
-Project lifecycle (from the project directory):
+Review the generated `.sandbox/sandbox.yaml` and native environment layer. Local inference is the default: configure a model endpoint reachable from the sandbox, or explicitly select hosted inference and configure the provider and access rules. See [configuration](docs/configuration.md).
 
 ```bash
-sandboxspec init                     # local inference via ${LLM_ENDPOINT} seeded in the project sbxenv
-sandboxspec init --inference hosted  # external/hosted provider composition
-sandboxspec init --llm-endpoint 'http://127.0.0.1:11435/v1'  # literal URL or '${CUSTOM_ENDPOINT}'
-sandboxspec init --list-templates    # show shipped/user/project templates and detection markers
-sandboxspec init --interactive       # arrow-key picker for template, inference, profiles, connection and workspace
+sandboxspec plan       # Review the intended changes
+sandboxspec provision  # Confirm and provision
+sandboxspec verify     # Inspect the resulting native state
+sandboxspec connect    # Get native connection instructions
+```
 
-sandboxspec plan              # review the provisioning plan
-sandboxspec provision         # after reviewing and confirming
+That's it. Continue working with your normal tools, inside the sandbox.
+
+## Change the contract, not the setup procedure
+
+As a project evolves, change its contract or referenced building blocks, review the changes and apply supported updates to the existing environment:
+
+```bash
+sandboxspec plan
+sandboxspec reconcile
 sandboxspec verify
-sandboxspec connect           # native OpenCode Desktop/VS Code/SSH guidance
-# work natively, then:
-sandboxspec backup
-sandboxspec restore --backup <backup-id> --project <new-project>  # mountless target
-sandboxspec remove            # backup-gated, explicitly confirmed
 ```
 
-After changing mutable project configuration, run `sandboxspec plan` and
-`sandboxspec reconcile` (or `sandboxspec apply` inside the project) and then
-`verify` again. Every mutating command prints its reviewed plan and hash and
-requires confirmation; see `docs/workflows.md`.
+Network policy, guest package installation and agent configuration can be reconciled in place. Changes to native environment layers, workspace mounts, inference configuration or connection strategy require explicit migration. Unknown or conflicting native changes are reported for review. Sandboxspec never automatically deletes and recreates an environment, and guest reconciliation does not uninstall removed packages automatically.
 
-Project-owned sandbox configuration lives beside the project source and references
-the tool's shipped catalog. The project repository owns `.sandbox/sandbox.yaml`,
-its native environment layer and optional project-local profiles, templates and
-OpenCode fragments. Inference mode and local endpoint are project settings;
-`local-llm` / `local-only` are local defaults, not mandatory locks. Default
-scaffolding writes `${LLM_ENDPOINT}` and seeds `LLM_ENDPOINT` in the project
-sbxenv `env:` layer; endpoint and profile destinations may use strict `${NAME}`
-references resolved from those `env:` layers. Legacy `projects/<name>.yaml`
-compositions remain available with `--project` / `PROJECT=`.
+Backup, restore and removal are available as explicitly reviewed lifecycle operations. See [workflows](docs/workflows.md) and [backup and recovery](docs/backup-and-recovery.md).
 
-User host overrides and a user catalog overlay live outside the package under
-`~/.config/sandboxspec/` (override with `SANDBOXSPEC_CONFIG`; also XDG-aware).
-Add `templates/<name>.yaml`, `profiles/<name>.yaml`,
-`environments/<name>.sbxenv.yaml`, or `opencode/<name>.json` there; same-name
-files replace shipped catalog files entirely, and templates can declare
-`detect.files` for automatic selection during `init`. Runtime state defaults to
-`~/.local/state/sandboxspec` (override with `SANDBOXSPEC_STATE`).
+## The security boundary stays native
 
-Everyday work stays native:
+Docker Sandboxes provides the isolation and runtime enforcement. Sandboxspec manages reviewed intent, applies native configuration and checks what the native tools report. Its default design starts with deny-all egress, mountless workspaces and local-only inference, with additional access introduced explicitly through reviewed configuration.
 
-```bash
-sbx ls
-sbx inspect demo-api
-ssh -o ForwardAgent=no demo-api.sbx
-code --remote ssh-remote+demo-api.sbx /home/agent/workspace/demo-api
-```
+- Host configuration and project contracts are separate management domains.
+- Security assertions inspect effective native state independently of the desired contract.
+- Mutating operations require reviewed plans and confirmation; verification is on demand, not continuous monitoring.
+- Explicit host-project mounts are supported, but give the guest access to that project directory. Hosted inference and other reviewed exceptions have different risk profiles.
 
-## Design rules
+Isolation and allowlisting are not a guarantee against every form of misuse. See the [security model](docs/security-model.md) and [network and secrets](docs/network-and-secrets.md) for guardrails, limitations and the threat model.
 
-- **Native first.** `sbx env`, `sbx settings`, `sbx policy`, `sbx secret`,
-  `sbx port`, SSH, VS Code and OpenCode are used directly and documented.
-- **Configuration over code.** Native settings, environment layers, OpenCode JSON,
-  profiles, templates and projects are data. Adding an ordinary supported vendor
-  setting normally requires no Python change.
-- **Packaged catalog, project-owned config.** The reviewed catalog ships with the
-  package; each project repository owns only its `.sandbox/` configuration and
-  may extend the catalog locally without shadowing catalog names.
-- **Independent security checks.** Mandatory assertions inspect effective native
-  state; they are not derived from the configuration being checked.
-- **No silent fallback or widening.** Default `enforced` mode blocks host mounts,
-  host commands, passthroughs and other host-exposing native features. A
-  project-owned manifest may explicitly declare `workspace.mount: host` to mount
-  only its resolved project root as a first-class contract; native inspection
-  must match it exactly, source is host-owned (skipped by backups), and restore is
-  mountless-only. An explicit project-level `security.mode: warn` allows other
-  vendor features with warnings shown in the reviewed plan; cloud execution and
-  repository integrity safeguards remain rejected. Nothing is widened silently.
+## Documentation
 
-## Repository map
-
-```text
-src/sandboxspec/
-  config.py        immutable AppSettings snapshot, settings scope and UTC helpers
-  bootstrap.py     composition root wiring settings, adapters, ports and services
-  domain/          pure models and rules (no I/O, config, frameworks or outer layers)
-  services/        use cases and services/ports.py Protocol ports
-  adapters/        native argv, sbx gateways, catalog/files, state/archive, SSH
-  entrypoints/     CLI dispatch, thin commands, presentation and TUI
-  data/            packaged catalog and legacy example projects
-tests/             contract, unit, integration and opt-in live tests
-docs/              architecture, configuration, contracts, workflows, security, testing
-```
-
-Compatibility import facades (`app.py`, `cli.py`, `scaffold.py`,
-`errors.py`, `runner.py`, `commands/*`) exist only for
-`tests/contracts/` imports; target code imports the layered modules directly.
-
-| Concern | Use case / module |
-|---|---|
-| Settings snapshot and helpers | `config.py` |
-| Composition root and per-invocation app | `bootstrap.py` |
-| Capability discovery and user config | `services/discover_capabilities.py`, `services/manage_user_config.py`, `entrypoints/commands/discover.py`, `entrypoints/commands/config.py` |
-| Host baseline | `services/host_baseline.py`, `entrypoints/commands/host.py` |
-| Project scaffold and context | `services/scaffold_project.py`, `services/project_context.py`, `entrypoints/commands/init.py` |
-| Plan, provision, reconcile and receipts | `services/project_commissioning.py`, `services/provision_project.py`, `services/reconcile_project.py`, `services/receipts.py`, `entrypoints/commands/plan.py`, `entrypoints/commands/apply.py`, `entrypoints/commands/provision.py`, `entrypoints/commands/reconcile.py` |
-| Verify and connect | `services/verify_project.py`, `services/connect_project.py`, `entrypoints/commands/verify.py`, `entrypoints/commands/connect.py` |
-| Backup, restore and remove | `services/backup_project.py`, `services/restore_project.py`, `services/remove_project.py`, `entrypoints/commands/backup.py`, `entrypoints/commands/restore.py`, `entrypoints/commands/remove.py` |
-| Policy reconciliation and guest bootstrap | `services/policy_reconciliation.py`, `services/guest_bootstrap.py`, `services/ports.py` |
-| Pure domain rules | `domain/` (`plan.py`, `network.py`, `security.py`, `settings.py`, `environment.py`, `opencode.py`, `templates.py`, `backup.py`, `verification.py`, `operations.py`, `urls.py`, and sibling models) |
-| Native and file adapters | `adapters/` (`native_runner.py`, `sbx_*.py`, `catalog_repository.py`, `config_files.py`, `state_store.py`, `archive_store.py`, `opencode_store.py`, `workspace_files.py`, `capability_probe.py`, `disk_space.py`, `ssh_config.py`) |
-| CLI, presentation and TUI | `entrypoints/cli.py`, `entrypoints/commands/`, `entrypoints/presentation.py`, `entrypoints/tui.py` |
+| I want to… | Read |
+| --- | --- |
+| Install and configure Sandboxspec | [Installation](docs/installation.md) |
+| Customize my catalog or project contract | [Configuration](docs/configuration.md) · [Schemas and contracts](docs/contracts.md) |
+| Manage the environment lifecycle | [Workflows](docs/workflows.md) · [Backup and recovery](docs/backup-and-recovery.md) |
+| Understand the security boundary and credentials | [Security model](docs/security-model.md) · [Network and secrets](docs/network-and-secrets.md) |
+| Use native development tools | [OpenCode Desktop](docs/opencode-desktop.md) · [VS Code and Compose](docs/vscode-and-compose.md) |
+| Diagnose a problem or check compatibility | [Troubleshooting](docs/troubleshooting.md) · [Compatibility](docs/compatibility.md) |
+| Understand or contribute to the implementation | [Architecture](docs/architecture.md) · [Testing](docs/testing.md) · [Contribution rules](AGENTS.md) |
 
 ## Development
 
 ```bash
-./install.sh          # local .venv, requirements, editable package install
-./check.sh            # strict gates: format, lint, types, architecture, complexity, tests
-./check.sh --fix      # safe Ruff autofixes/formatting, then run all gates
-make check            # same gates through make
-make lint             # single check: Ruff lint across the repository
-make test             # single check: pytest suite
+./install.sh   # Local .venv and editable package; no native changes
+./check.sh     # Strict quality gates and tests
 ```
 
-`./check.sh` uses the local `.venv` tools and runs every gate even when an
-earlier one fails. All six gates are strict: no report-only mode and no
-import-linter ignore exemptions; only permanent policy and CLI contract test
-exceptions documented in `docs/testing.md` remain. `./install.sh` can be rerun
-safely; it installs only
-the local `.venv` tools and editable package.
-
-## Documentation
-
-- `docs/installation.md` — native prerequisites, package install and first host baseline
-- `docs/architecture.md` — trust boundaries, module layers and authority/drift model
-- `docs/configuration.md` and `docs/contracts.md` — configuration layout and schemas
-- `docs/workflows.md` — command flow, planning/confirmation, drift and exit codes
-- `docs/security-model.md`, `docs/network-and-secrets.md`, `docs/opencode-desktop.md`,
-  `docs/vscode-and-compose.md`, `docs/backup-and-recovery.md` — security and native workflows
-- `docs/testing.md` — quality gates, offline suite layout, live acceptance and remaining risks
-- `docs/compatibility.md` and `docs/troubleshooting.md` — verified native baseline and recovery
-- `AGENTS.md` — contribution, documentation and architecture rules for coding agents
+See the [architecture](docs/architecture.md) and [testing documentation](docs/testing.md) for the module layout, test suites and contribution requirements.
