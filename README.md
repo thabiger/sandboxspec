@@ -12,9 +12,9 @@ AI coding agents need freedom to install dependencies, run commands, build conta
 
 **From zero to a working AI agent environment in under two minutes.**
 
-[![Sandboxspec in Action](https://img.youtube.com/vi/GddFEDYd_A0/hqdefault.jpg)](https://youtu.be/GddFEDYd_A0)
+[![Sandboxspec in Action](https://img.youtube.com/vi/VJ_X1AhIzyw/hqdefault.jpg)](https://youtu.be/VJ_X1AhIzyw)
 
-[Watch the demo on YouTube →](https://youtu.be/GddFEDYd_A0)
+[Watch the demo on YouTube →](https://youtu.be/VJ_X1AhIzyw)
 
 In this demo, we start with an empty project directory, provision and verify the sandbox, connect via VS Code and OpenCode, and let the agent build, run and commit a simple web application.
 
